@@ -1,11 +1,13 @@
 //! The window: search entry, result columns, status bar.
 
 use crate::client::{Cancel, Conn, Error};
+use crate::frame;
 use crate::input::{Changed, SearchInput};
 use crate::text;
+use crate::theme::{self, Theme};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, Hsla, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ScrollEvent, SharedString, StyledText, Subscription, Task, Window, actions, div, prelude::*, px, rgb, svg,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ScrollEvent, StyledText, Subscription, Task, Window, actions, div, prelude::*, px, svg,
 };
 use kestrel_index::Sort;
 use kestrel_index::proto::{Hit, Request, Response};
@@ -41,14 +43,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-q", Quit, c),
         KeyBinding::new("ctrl-w", Quit, c),
     ]);
-}
-
-/// GPUI's default font is often not installed on Linux, and its last resort has no bold face, which
-/// the highlighting needs. Segoe UI is what Everything uses; the others come with most desktops.
-fn ui_font(cx: &App) -> SharedString {
-    let installed = cx.text_system().all_font_names();
-    let wanted = ["Segoe UI", "Noto Sans", "Cantarell", "Ubuntu", "DejaVu Sans", "Liberation Sans"];
-    wanted.into_iter().find(|w| installed.iter().any(|i| i == w)).unwrap_or(".SystemUIFont").into()
 }
 
 /// How long to wait after a keystroke before searching. Another keystroke starts the wait over,
@@ -95,7 +89,6 @@ impl Results {
 
 pub struct SearchView {
     input: Entity<SearchInput>,
-    font: SharedString,
     sort: Sort,
     desc: bool,
     results: Option<Results>,
@@ -114,7 +107,7 @@ pub struct SearchView {
     selected: Option<usize>,
     /// While the scrollbar is dragged: where on the thumb it was grabbed.
     drag: Option<f64>,
-    _changed: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl SearchView {
@@ -130,7 +123,6 @@ impl SearchView {
         });
         let mut this = SearchView {
             input,
-            font: ui_font(cx),
             sort: Sort::Name,
             desc: false,
             results: None,
@@ -144,7 +136,7 @@ impl SearchView {
             top: 0.,
             selected: None,
             drag: None,
-            _changed: changed,
+            _subscriptions: [changed, window.observe_button_layout_changed(|window, _| window.refresh())],
         };
         let query = this.input.read(cx).text();
         this.set_title(&query, window);
@@ -153,11 +145,7 @@ impl SearchView {
     }
 
     fn set_title(&self, query: &str, window: &mut Window) {
-        window.set_window_title(&if query.is_empty() {
-            "Grackle".to_string()
-        } else {
-            format!("{query} - Grackle")
-        });
+        window.set_window_title(&title(query));
     }
 
     /// Search for what is in the entry now, abandoning any search under way. The old results stay
@@ -348,7 +336,7 @@ impl SearchView {
 
     fn on_scrollbar_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let thumb = Thumb::new(self.top, self.total(), list_height(window));
-        let y = list_y(e.position.y);
+        let y = list_y(e.position.y, window);
         let on_thumb = (thumb.y..thumb.y + thumb.h).contains(&y);
         self.drag = Some(if on_thumb { y - thumb.y } else { thumb.h / 2. });
         self.drag_to(y, window, cx);
@@ -358,7 +346,7 @@ impl SearchView {
         if !e.dragging() {
             self.drag = None;
         }
-        self.drag_to(list_y(e.position.y), window, cx);
+        self.drag_to(list_y(e.position.y, window), window, cx);
     }
 
     fn drag_to(&mut self, y: f64, window: &Window, cx: &mut Context<Self>) {
@@ -372,14 +360,15 @@ impl SearchView {
 
     fn render_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let empty = self.input.read(cx).text().is_empty();
+        let c = theme::colors(cx);
         div().h(px(SEARCH_H)).flex_none().p(px(4.)).child(
             div()
                 .size_full()
                 .flex()
                 .items_center()
-                .bg(rgb(0x000000))
+                .bg(c.base)
                 .border_1()
-                .border_color(rgb(0x5a5a5a))
+                .border_color(c.entry_border)
                 .child(div().flex_1().h_full().min_w_0().px(px(6.)).child(self.input.clone()))
                 .when(!empty, |d| {
                     d.child(
@@ -390,8 +379,8 @@ impl SearchView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_color(rgb(0xb0b0b0))
-                            .hover(|s| s.bg(rgb(0x333333)).text_color(rgb(0xffffff)))
+                            .text_color(c.dim_text)
+                            .hover(|s| s.bg(c.hover).text_color(c.strong_text))
                             .on_click(cx.listener(|this, _, w, cx| this.clear(w, cx)))
                             .child("✕"),
                     )
@@ -400,12 +389,13 @@ impl SearchView {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = theme::colors(cx);
         div()
             .h(px(HEADER_H))
             .flex_none()
             .flex()
             .border_b_1()
-            .border_color(rgb(0x3c3c3c))
+            .border_color(c.border)
             .children(COLUMNS.map(|(title, sort)| {
                 let sorted = self.sort == sort;
                 let arrow = if self.desc { "▾" } else { "▴" };
@@ -417,12 +407,12 @@ impl SearchView {
                     .gap_1()
                     .when(sort == Sort::Size, |d| d.justify_end())
                     .border_r_1()
-                    .border_color(rgb(0x3c3c3c))
-                    .when(sorted, |d| d.bg(rgb(0x383838)))
-                    .hover(|s| s.bg(rgb(0x444444)))
+                    .border_color(c.border)
+                    .when(sorted, |d| d.bg(c.header_sorted))
+                    .hover(|s| s.bg(c.hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.sort_by(sort, cx)))
                     .child(title)
-                    .when(sorted, |d| d.child(div().text_color(rgb(0xa0a0a0)).child(arrow)))
+                    .when(sorted, |d| d.child(div().text_color(c.dim_text).child(arrow)))
             }))
             .child(div().flex_none().w(px(SCROLLBAR_W)))
     }
@@ -440,23 +430,20 @@ impl SearchView {
         let Some((r, hit)) = self.results.as_ref().and_then(|r| Some((r, r.hit(ix)?))) else {
             return row.into_any_element(); // its page is on the way
         };
+        let c = theme::colors(cx);
         let (name, dir) = text::split_path(&hit.path);
         let name = text::printable(name);
+        let selected = self.selected == Some(ix);
         let bold = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
-            color: Some(rgb(0xffffff).into()),
+            color: Some(if selected { c.match_selected } else { c.match_text }.into()),
             ..Default::default()
         };
         let marks: Vec<_> = text::highlights(&name, &r.terms).into_iter().map(|m| (m, bold)).collect();
-        let (icon, tint): (_, Hsla) = if hit.dir {
-            ("folder.svg", rgb(0xffca4b).into())
-        } else {
-            ("file.svg", rgb(0xd0d0d0).into())
-        };
-        let selected = self.selected == Some(ix);
+        let (icon, tint) = if hit.dir { ("folder.svg", c.folder) } else { ("file.svg", c.file) };
 
-        row.when(selected, |d| d.bg(rgb(0x264f78)))
-            .when(!selected, |d| d.hover(|s| s.bg(rgb(0x2a2a2a))))
+        row.when(selected, |d| d.bg(c.row_selected))
+            .when(!selected, |d| d.hover(|s| s.bg(c.row_hover)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -498,12 +485,13 @@ impl SearchView {
         self.fetch_visible(first, last, cx);
         let rows: Vec<_> = (first..last).map(|ix| self.render_row(ix, cx)).collect();
         let thumb = Thumb::new(self.top, total, height);
+        let c = theme::colors(cx);
 
         div()
             .flex_1()
             .min_h_0()
             .flex()
-            .bg(rgb(0x000000))
+            .bg(c.base)
             .on_scroll(cx.listener(Self::on_wheel))
             .child(
                 div()
@@ -517,7 +505,7 @@ impl SearchView {
                             .absolute()
                             .size_full()
                             .flex()
-                            .children(COLUMNS.map(|(_, sort)| column(sort).h_full().when(self.sort == sort, |d| d.bg(rgb(0x191919))))),
+                            .children(COLUMNS.map(|(_, sort)| column(sort).h_full().when(self.sort == sort, |d| d.bg(c.sorted_column)))),
                     )
                     .children(rows),
             )
@@ -527,7 +515,7 @@ impl SearchView {
                     .flex_none()
                     .w(px(SCROLLBAR_W))
                     .h_full()
-                    .bg(rgb(0x191919))
+                    .bg(c.sorted_column)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_scrollbar_down))
                     .when(thumb.h < height, |d| {
                         d.child(
@@ -538,13 +526,14 @@ impl SearchView {
                                 .w(px(SCROLLBAR_W - 8.))
                                 .h(px(thumb.h as f32))
                                 .rounded(px(3.))
-                                .bg(if self.drag.is_some() { rgb(0xb0b0b0) } else { rgb(0x808080) }),
+                                .bg(if self.drag.is_some() { c.thumb_dragged } else { c.thumb }),
                         )
                     }),
             )
     }
 
-    fn render_status(&self) -> impl IntoElement + use<> {
+    fn render_status(&self, cx: &App) -> impl IntoElement + use<> {
+        let c = theme::colors(cx);
         let count = self
             .results
             .as_ref()
@@ -564,16 +553,24 @@ impl SearchView {
             .gap_4()
             .px(px(8.))
             .border_t_1()
-            .border_color(rgb(0x3c3c3c))
+            .border_color(c.border)
             .children(count)
-            .children(error.map(|e| div().flex_1().min_w_0().truncate().text_color(rgb(0xff9b8a)).child(e)))
-            .when(self.searching, |d| d.child(div().text_color(rgb(0xa0a0a0)).child("Searching…")))
+            .children(error.map(|e| div().flex_1().min_w_0().truncate().text_color(c.error_text).child(e)))
+            .when(self.searching, |d| d.child(div().text_color(c.dim_text).child("Searching…")))
             .child(div().ml_auto().flex_none().children(bytes))
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.clear(window, cx));
         self.focus_handle(cx).focus(window, cx);
+    }
+}
+
+fn title(query: &str) -> String {
+    if query.is_empty() {
+        "Grackle".to_string()
+    } else {
+        format!("{query} - Grackle")
     }
 }
 
@@ -591,11 +588,12 @@ fn column(sort: Sort) -> Div {
 
 /// The parts around the list have fixed heights, so its height follows from the window's.
 fn list_height(window: &Window) -> f64 {
-    (f32::from(window.viewport_size().height) - SEARCH_H - HEADER_H - STATUS_H).max(0.) as f64
+    let (above, below) = frame::insets(window);
+    (f32::from(window.viewport_size().height) - above - below - SEARCH_H - HEADER_H - STATUS_H).max(0.) as f64
 }
 
-fn list_y(window_y: gpui::Pixels) -> f64 {
-    (f32::from(window_y) - SEARCH_H - HEADER_H) as f64
+fn list_y(window_y: gpui::Pixels, window: &Window) -> f64 {
+    (f32::from(window_y) - frame::insets(window).0 - SEARCH_H - HEADER_H) as f64
 }
 
 fn max_top(total: usize, height: f64) -> f64 {
@@ -629,17 +627,14 @@ impl Focusable for SearchView {
 
 impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Theme { colors, font } = cx.global();
+        let (c, font) = (*colors, font.clone());
         let page = (list_height(window) / ROW_H as f64).max(1.) as isize;
-        div()
+        let title = title(&self.input.read(cx).text()).into();
+        let content = div()
             .key_context("Grackle")
-            .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x202020))
-            .text_color(rgb(0xf0f0f0))
-            .font_family(self.font.clone())
-            .text_size(px(14.))
-            .line_height(px(20.))
             .on_action(cx.listener(|this, _: &Up, w, cx| this.step(-1, w, cx)))
             .on_action(cx.listener(|this, _: &Down, w, cx| this.step(1, w, cx)))
             .on_action(cx.listener(move |this, _: &PageUp, w, cx| this.step(-page, w, cx)))
@@ -653,7 +648,14 @@ impl Render for SearchView {
             .child(self.render_search(cx))
             .child(self.render_header(cx))
             .child(self.render_list(window, cx))
-            .child(self.render_status())
+            .child(self.render_status(cx));
+        div()
+            .size_full()
+            .text_color(c.text)
+            .font_family(font)
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .child(frame::frame(content, title, window, cx))
     }
 }
 
@@ -704,6 +706,7 @@ mod tests {
         const TOTAL: usize = 2_400_256;
         fake_daemon(TOTAL);
         cx.update(|cx| {
+            theme::apply(&theme::System::default(), cx);
             crate::input::bind_keys(cx);
             bind_keys(cx);
         });
@@ -785,6 +788,15 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert_eq!((v.error.clone(), v.results.as_ref().unwrap().req.q.as_str()), (None, "")));
+
+        // with Grackle's own frame, the mouse still hits the row it points at and the last row fits
+        cx.simulate_window_decorations_change(cx.window_handle(), gpui::Decorations::Client { tiling: Default::default() });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.simulate_click(point(px(200.), px(16. + 46. + 68. + 30.)), Default::default());
+        assert_eq!(selected(&view, cx).unwrap(), "/d/-1");
+        cx.simulate_keystrokes("ctrl-end");
+        view.read_with(cx, |v, _| assert!((v.top + (600. - 96. - 46. - 32.) / 25. - TOTAL as f64).abs() < 1e-6));
     }
 
     #[test]

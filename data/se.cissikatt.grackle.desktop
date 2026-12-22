@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Grackle
+GenericName=File Search
+GenericName[sv]=Filsökning
+Comment=Find files by name as you type
+Comment[sv]=Hitta filer efter namn medan du skriver
+Exec=grackle
+Icon=se.cissikatt.grackle
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=search;find;files;kestrel;
+StartupWMClass=se.cissikatt.grackle

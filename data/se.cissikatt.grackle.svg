@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eaf6ff"/>
+      <stop offset="1" stop-color="#b9d9f2"/>
+    </linearGradient>
+    <linearGradient id="bird" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f7a8c"/>
+      <stop offset="0.45" stop-color="#3a3478"/>
+      <stop offset="1" stop-color="#1b1830"/>
+    </linearGradient>
+    <clipPath id="glass"><circle cx="54" cy="54" r="41"/></clipPath>
+  </defs>
+  <path d="M88 88 114 114" stroke="#c8641e" stroke-width="15" stroke-linecap="round"/>
+  <circle cx="54" cy="54" r="41" fill="url(#lens)"/>
+  <g clip-path="url(#glass)">
+    <path d="M22 100C20 74 22 34 50 31c13-1 21 6 24 15l22 7-23 6c-3 8-1 14 3 22l8 22z" fill="url(#bird)"/>
+    <path d="M73 46.500 96 53 74 55z" fill="#0f0d1c"/>
+    <circle cx="60" cy="45" r="5.500" fill="#ffd23f"/>
+    <circle cx="61" cy="45" r="2.500" fill="#0f0d1c"/>
+  </g>
+  <circle cx="54" cy="54" r="44" fill="none" stroke="#4a5568" stroke-width="8"/>
+</svg>

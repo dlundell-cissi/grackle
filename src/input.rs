@@ -1,9 +1,10 @@
 //! A single-line text field, adapted from GPUI's `input` example. Emits `Changed` on every edit.
 
+use crate::theme;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString,
-    Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -419,7 +420,7 @@ impl Element for TextElement {
             let (a, b) = (line.x_for_index(input.selected.start), line.x_for_index(input.selected.end));
             fill(
                 Bounds::from_corners(point(origin.x + a, bounds.top()), point(origin.x + b, bounds.bottom())),
-                rgba(0x0078d4aa),
+                theme::colors(cx).text_selected,
             )
         });
         Some(Prepaint {
@@ -472,7 +473,7 @@ impl Render for SearchInput {
             .flex()
             .items_center()
             .overflow_hidden()
-            .text_color(rgb(0xffffff))
+            .text_color(theme::colors(cx).strong_text)
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::copy))

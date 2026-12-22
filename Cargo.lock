@@ -2361,7 +2361,9 @@ dependencies = [
 name = "grackle"
 version = "0.1.0"
 dependencies = [
+ "ashpd 0.13.13",
  "chrono",
+ "futures",
  "gpui",
  "gpui_platform",
  "kestrel-index",

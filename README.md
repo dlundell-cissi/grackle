@@ -8,11 +8,26 @@ Grackle only talks to the `kestrel-indexd` that is installed on the system. It d
 cargo run --release
 ```
 
+Grackle follows the desktop's light or dark style, accent colour and font through xdg-desktop-portal, also while it is running. Without a portal it is dark with a blue accent.
+
+## Installing
+
+This puts Grackle in the application menu, for your user only:
+
+```sh
+cargo install --path .
+install -Dm644 data/se.cissikatt.grackle.desktop -t ~/.local/share/applications
+install -Dm644 data/se.cissikatt.grackle.svg -t ~/.local/share/icons/hicolor/scalable/apps
+```
+
+`~/.cargo/bin` must be in the desktop session's `PATH`. The window's `app_id`, the `.desktop` file and the icon share the name `se.cissikatt.grackle`; the desktop needs that to show the icon.
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/`, `assets/` | Grackle |
+| `data/` | menu entry and icon |
 | `docs/protocol.md` | how a client talks to the daemon |
 | `kestrel/` | upstream Kestrel, a git submodule; don't edit it here |
 | `everything/` | reference screenshots, not in git |
