@@ -10,6 +10,15 @@ cargo run --release
 
 Grackle follows the desktop's light or dark style, accent colour and font through xdg-desktop-portal, also while it is running. Without a portal it is dark with a blue accent.
 
+## Keys
+
+| Key | What |
+|---|---|
+| Enter | opens the selected file, or repeats the search when none is selected |
+| Esc, Ctrl+W, Ctrl+Q | quits |
+
+Whether Esc quits or clears the search is set in `src/settings.rs`, until there is a Preferences dialog.
+
 ## Installing
 
 This puts Grackle in the application menu, for your user only:

@@ -3,6 +3,7 @@
 mod client;
 mod frame;
 mod input;
+mod settings;
 mod text;
 mod theme;
 mod view;
@@ -15,12 +16,13 @@ use std::borrow::Cow;
 
 struct Assets;
 
-const ASSETS: [(&str, &[u8]); 7] = [
+const ASSETS: [(&str, &[u8]); 8] = [
     ("folder.svg", include_bytes!("../assets/folder.svg")),
     ("file.svg", include_bytes!("../assets/file.svg")),
     ("minimize.svg", include_bytes!("../assets/minimize.svg")),
     ("maximize.svg", include_bytes!("../assets/maximize.svg")),
     ("restore.svg", include_bytes!("../assets/restore.svg")),
+    ("clear.svg", include_bytes!("../assets/clear.svg")),
     ("close.svg", include_bytes!("../assets/close.svg")),
     ("icon.svg", include_bytes!("../data/se.cissikatt.grackle.svg")),
 ];
@@ -39,6 +41,7 @@ fn main() {
     // `grackle foo ext:pdf` opens with that search
     let query = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
     gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
+        cx.set_global(settings::Settings::default());
         input::bind_keys(cx);
         view::bind_keys(cx);
         let theme = theme::follow_system(cx);

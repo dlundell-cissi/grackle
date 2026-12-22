@@ -3,6 +3,7 @@
 use crate::client::{Cancel, Conn, Error};
 use crate::frame;
 use crate::input::{Changed, SearchInput};
+use crate::settings::Settings;
 use crate::text;
 use crate::theme::{self, Theme};
 use gpui::{
@@ -27,7 +28,7 @@ const PAGE: usize = 500;
 /// Pages kept in memory while scrolling through a huge result.
 const MAX_PAGES: usize = 100;
 
-actions!(grackle, [Up, Down, PageUp, PageDown, First, Last, Open, Clear, Quit]);
+actions!(grackle, [Up, Down, PageUp, PageDown, First, Last, Open, Escape, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some("Grackle");
@@ -39,7 +40,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-home", First, c),
         KeyBinding::new("ctrl-end", Last, c),
         KeyBinding::new("enter", Open, c),
-        KeyBinding::new("escape", Clear, c),
+        KeyBinding::new("escape", Escape, c),
         KeyBinding::new("ctrl-q", Quit, c),
         KeyBinding::new("ctrl-w", Quit, c),
     ]);
@@ -379,10 +380,9 @@ impl SearchView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_color(c.dim_text)
-                            .hover(|s| s.bg(c.hover).text_color(c.strong_text))
+                            .hover(|s| s.bg(c.hover))
                             .on_click(cx.listener(|this, _, w, cx| this.clear(w, cx)))
-                            .child("✕"),
+                            .child(svg().path("clear.svg").size(px(16.)).text_color(c.text)),
                     )
                 }),
         )
@@ -642,7 +642,13 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &First, w, cx| this.select(0, w, cx)))
             .on_action(cx.listener(|this, _: &Last, w, cx| this.select(usize::MAX, w, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.enter(cx)))
-            .on_action(cx.listener(|this, _: &Clear, w, cx| this.clear(w, cx)))
+            .on_action(cx.listener(|this, _: &Escape, w, cx| {
+                if cx.global::<Settings>().esc_closes {
+                    w.remove_window();
+                } else {
+                    this.clear(w, cx);
+                }
+            }))
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .child(self.render_search(cx))
@@ -707,6 +713,7 @@ mod tests {
         fake_daemon(TOTAL);
         cx.update(|cx| {
             theme::apply(&theme::System::default(), cx);
+            cx.set_global(Settings::default());
             crate::input::bind_keys(cx);
             bind_keys(cx);
         });
@@ -784,8 +791,8 @@ mod tests {
         assert_eq!(ran_at(&view, cx), before);
         view.read_with(cx, |v, _| assert_eq!((v.phase, v.selected), (Phase::Idle, Some(0))));
 
-        // Escape empties the entry and lists everything again
-        cx.simulate_keystrokes("escape");
+        // the clear button empties the entry and lists everything again
+        cx.simulate_click(point(px(882.), px(19.)), Default::default());
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert_eq!((v.error.clone(), v.results.as_ref().unwrap().req.q.as_str()), (None, "")));
 
@@ -797,6 +804,15 @@ mod tests {
         assert_eq!(selected(&view, cx).unwrap(), "/d/-1");
         cx.simulate_keystrokes("ctrl-end");
         view.read_with(cx, |v, _| assert!((v.top + (600. - 96. - 46. - 32.) / 25. - TOTAL as f64).abs() < 1e-6));
+
+        // Escape clears the entry or closes the window, as set
+        cx.simulate_input("x");
+        cx.update(|_, cx| cx.global_mut::<Settings>().esc_closes = false);
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), ""));
+        cx.update(|_, cx| cx.global_mut::<Settings>().esc_closes = true);
+        cx.simulate_keystrokes("escape");
+        cx.cx.update(|cx| assert!(cx.windows().is_empty()));
     }
 
     #[test]
