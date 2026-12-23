@@ -12,9 +12,9 @@ use crate::text;
 use crate::theme;
 use ashpd::WindowIdentifier;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, ScrollEvent, StyledText, Subscription, Task, Window, WindowHandle, actions, div, point, popup::PopupNotSupportedError,
-    prelude::*, px, svg,
+    AnyElement, App, Context, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, ScrollEvent, SharedString, StyledText, Subscription, Task, Window, WindowHandle, actions, div, point,
+    popup::PopupNotSupportedError, prelude::*, px, svg,
 };
 use kestrel_index::Sort;
 use kestrel_index::proto::{Hit, Request, Response};
@@ -30,6 +30,8 @@ const STATUS_H: f32 = 28.;
 const ROW_H: f32 = 25.;
 const SCROLLBAR_W: f32 = 14.;
 const MIN_THUMB_H: f64 = 28.;
+/// Between the mouse and the tooltip.
+const TOOLTIP_GAP: f32 = 16.;
 
 const PAGE: usize = 500;
 /// Pages kept in memory while scrolling through a huge result.
@@ -748,8 +750,11 @@ impl SearchView {
     }
 
     fn render_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let found = self.results.as_ref().and_then(|r| Some((r, r.hit(ix)?)));
+        // named after the file, so that a tooltip goes when another file takes the row
+        let id = found.map_or(ix.into(), |(_, hit)| ElementId::from(hit.path.clone()));
         let row = div()
-            .id(ix)
+            .id(id)
             .absolute()
             .left_0()
             .right_0()
@@ -757,7 +762,7 @@ impl SearchView {
             .h(px(ROW_H))
             .flex()
             .items_center();
-        let Some((r, hit)) = self.results.as_ref().and_then(|r| Some((r, r.hit(ix)?))) else {
+        let Some((r, hit)) = found else {
             return row.into_any_element(); // its page is on the way
         };
         let c = theme::colors(cx);
@@ -773,7 +778,11 @@ impl SearchView {
         let marks: Vec<_> = text::highlights(&name, &r.terms).into_iter().map(|m| (m, bold)).collect();
         let (icon, tint) = if hit.dir { ("folder.svg", c.folder) } else { ("file.svg", c.file) };
 
+        let path = SharedString::from(text::printable(&hit.path));
+
         row.when(selected, |d| d.bg(c.row_selected))
+            // the menu and a tooltip would lie over each other
+            .when(self.menu.is_none(), |d| d.tooltip(move |_, cx| cx.new(|_| PathTooltip(path.clone())).into()))
             .when(!selected, |d| d.hover(|s| s.bg(c.row_hover)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -908,6 +917,28 @@ impl SearchView {
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.clear(window, cx));
         self.focus_handle(cx).focus(window, cx);
+    }
+}
+
+/// The complete path of the file under the mouse.
+struct PathTooltip(SharedString);
+
+impl Render for PathTooltip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = theme::colors(cx);
+        // GPUI puts the corner at the mouse, and keeps all of this inside the window. The padding
+        // makes room for the pointer, and for the shadow of Grackle's own frame.
+        theme::text(div(), cx).max_w(window.viewport_size().width).p(px(TOOLTIP_GAP)).child(
+            div()
+                .px(px(8.))
+                .py(px(4.))
+                .bg(c.window)
+                .border_1()
+                .border_color(c.border)
+                .rounded(px(5.))
+                .shadow_md()
+                .child(self.0.clone()),
+        )
     }
 }
 
