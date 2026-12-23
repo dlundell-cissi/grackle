@@ -28,6 +28,15 @@ pub fn kind(path: &str, dir: bool) -> Kind {
     Kind::File(ext.to_string_lossy().to_lowercase())
 }
 
+/// What the Type column says: "Folder", "PDF File" or, without an extension, "File".
+pub fn type_name(kind: &Kind) -> String {
+    match kind {
+        Kind::Folder => "Folder".to_string(),
+        Kind::File(ext) if ext.is_empty() => "File".to_string(),
+        Kind::File(ext) => format!("{} File", printable(&ext.to_uppercase())),
+    }
+}
+
 /// Limit `query` to results of `kind`. The answer can hold other kinds too: a query can't say "no
 /// extension", or hold every character that an extension can.
 pub fn of_kind(query: &str, kind: &Kind) -> String {
@@ -88,12 +97,12 @@ pub fn size_short(bytes: u64) -> String {
 }
 
 /// Local time; empty for 0, which the daemon uses for unknown.
-pub fn date(mtime: i64) -> String {
-    if mtime == 0 {
+pub fn date(seconds: i64) -> String {
+    if seconds == 0 {
         return String::new();
     }
     Local
-        .timestamp_opt(mtime, 0)
+        .timestamp_opt(seconds, 0)
         .single()
         .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
@@ -157,6 +166,8 @@ mod tests {
         assert_eq!(kind("/d.x/A.PDF", false), Kind::File("pdf".into()));
         assert_eq!(kind("/d.x/Makefile", false), Kind::File("".into()));
         assert_eq!(kind("/d/a.pdf", true), Kind::Folder);
+        let types = [("/d/A.pdf", false), ("/d/.hidden", false), ("/d/x.d", true)].map(|(path, dir)| type_name(&kind(path, dir)));
+        assert_eq!(types, ["PDF File", "File", "Folder"]);
         assert_eq!(of_kind("a|b", &kind("/a.pdf", false)), "ext:pdf <a|b >");
         assert_eq!(of_kind(" ", &kind("/a.pdf", false)), "ext:pdf");
         assert_eq!(of_kind("a", &kind("/a.x y", false)), "file: <a >");

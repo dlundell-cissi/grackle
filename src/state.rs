@@ -1,6 +1,7 @@
-//! What Grackle remembers between runs: the window and the last searches. It isn't meant to be edited;
+//! What Grackle remembers between runs: the window, the columns and the last searches. It isn't meant to be edited;
 //! what the user can choose is in settings.rs.
 
+use crate::columns::{Column, Columns};
 use gpui::Global;
 use std::fmt::Display;
 use std::fs;
@@ -19,6 +20,7 @@ pub struct State {
     pub height: f32,
     /// Only where the desktop tells a window its place, so not on Wayland.
     pub position: Option<(f32, f32)>,
+    pub columns: Columns,
     /// The last searches, the newest first.
     history: Vec<String>,
 }
@@ -29,6 +31,7 @@ impl Default for State {
             width: 950.,
             height: 650.,
             position: None,
+            columns: Columns::default(),
             history: Vec::new(),
         }
     }
@@ -72,6 +75,18 @@ impl State {
             Some(_) => warn("\"history\" is not a list"),
         }
 
+        match table.get("columns") {
+            None => {}
+            Some(Value::Array(list)) => {
+                let column = |v: &Value| Column::ALL.into_iter().find(|c| v.as_str() == Some(c.key()));
+                if list.iter().any(|v| column(v).is_none()) {
+                    warn("\"columns\" has something that is not a column");
+                }
+                state.columns = list.iter().filter_map(column).collect();
+            }
+            Some(_) => warn("\"columns\" is not a list"),
+        }
+
         let none = Table::new();
         let window = match table.get("window") {
             None => &none,
@@ -109,7 +124,9 @@ impl State {
             window.insert("x".into(), number(x));
             window.insert("y".into(), number(y));
         }
+        let columns: Vec<_> = self.columns.iter().map(Column::key).collect();
         let rest = Table::from_iter([
+            ("columns".to_string(), Value::from(columns)),
             ("history".to_string(), Value::from(self.history.clone())),
             ("window".to_string(), window.into()),
         ]);
@@ -272,6 +289,7 @@ pub mod tests {
         let file = TempFile::new("round-trip");
         let mut store = file.store();
         store.change(|s| (s.width, s.height, s.position) = (1200., 700., Some((-30., 40.))));
+        store.change(|s| s.columns = [Column::Type, Column::Created].into_iter().collect());
         store.record("ext:pdf \"annual report\"");
         store.record("C:\\år\t'x'");
         assert_eq!(file.store().state(), store.state());
@@ -333,7 +351,7 @@ pub mod tests {
 
     #[test]
     fn one_bad_value() {
-        let good = "version = 1\nhistory = [\"a\", \"b\"]\nlater = true\n[window]\nwidth = 800\nheight = 500.5\nx = 1\ny = 2\n";
+        let good = "version = 1\nhistory = [\"a\", \"b\"]\ncolumns = [\"type\"]\nlater = true\n[window]\nwidth = 800\nheight = 500.5\nx = 1\ny = 2\n";
         let (all, warnings) = parse(good);
         assert_eq!((all.width, all.height, all.position, all.history.len()), (800., 500.5, Some((1., 2.)), 2));
         assert_eq!(warnings, [""; 0], "unknown keys are ignored");
@@ -374,12 +392,29 @@ pub mod tests {
                 },
             ),
             ("[\"a\", \"b\"]", "[\"a\", 3, \"b\"]", all.clone()),
+            (
+                "[\"type\"]",
+                "true",
+                State {
+                    columns: d().columns,
+                    ..all.clone()
+                },
+            ),
+            ("[\"type\"]", "[\"type\", \"colour\", 3]", all.clone()),
             ("version = 1", "version = \"one\"", all.clone()),
         ] {
             let (state, warnings) = parse(&good.replace(from, to));
             assert_eq!((state, warnings.len()), (expected, 1), "{to}");
         }
         assert_eq!(parse("window = 1\nhistory = [\"a\"]").0.history, ["a"]);
+    }
+
+    #[test]
+    fn columns() {
+        let shown = |text| parse(text).0.columns.iter().collect::<Vec<_>>();
+        assert_eq!(shown(""), [Column::Name, Column::Path, Column::Size, Column::Modified]);
+        assert_eq!(shown("columns = []"), [Column::Name]);
+        assert_eq!(shown("columns = [\"accessed\", \"path\"]"), [Column::Name, Column::Path, Column::Accessed]);
     }
 
     #[test]

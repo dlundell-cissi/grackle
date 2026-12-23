@@ -3,6 +3,7 @@
 use crate::activation::{Display, Presses};
 use crate::client::{Cancel, Conn, Error};
 use crate::clipboard;
+use crate::columns::{Column, Columns, Dates};
 use crate::files;
 use crate::frame;
 use crate::input::{Changed, Edit, SearchInput};
@@ -14,11 +15,10 @@ use crate::text;
 use crate::theme;
 use ashpd::WindowIdentifier;
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText, Subscription, Task, Window,
-    WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, svg,
+    AnyElement, App, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText, Subscription, Task, Window, WindowBounds,
+    WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, svg,
 };
-use kestrel_index::Sort;
 use kestrel_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use std::collections::{HashMap, HashSet};
@@ -42,6 +42,8 @@ const TOOLTIP_GAP: f32 = 16.;
 const PAGE: usize = 500;
 /// Pages kept in memory while scrolling through a huge result.
 const MAX_PAGES: usize = 100;
+/// Files whose dates are kept in memory.
+const MAX_DATES: usize = 10_000;
 
 actions!(
     grackle,
@@ -169,6 +171,8 @@ struct OpenedMenu {
 enum Target {
     /// The text in the search entry.
     Entry,
+    /// The columns. The focus goes back to the results or to the entry.
+    Columns { from_results: bool },
     /// The row it was opened on: by the time a command is picked, other files may have taken that row.
     File { path: String, marked: Option<Arc<Marked>> },
 }
@@ -187,6 +191,17 @@ struct Marked {
     set: HashSet<String>,
 }
 
+/// The dates that the daemon doesn't send, for the rows that were on screen.
+#[derive(Default)]
+struct FileDates {
+    /// With the search they were read for. Older ones are read again, and shown until then.
+    known: HashMap<String, (usize, Dates)>,
+    search: usize,
+    /// One at a time, also across searches: where a network share doesn't answer, this can hang, and
+    /// must not take more than one of the threads that the searches need as well.
+    reading: Option<Task<()>>,
+}
+
 /// The most files to select at once.
 const MAX_MARKED: usize = 50_000;
 
@@ -198,7 +213,11 @@ pub struct SearchView {
     input: Entity<SearchInput>,
     /// Of the results. The search entry has its own.
     list: FocusHandle,
-    sort: Sort,
+    /// This window's own. The state can change when another window has saved.
+    columns: Columns,
+    dates: FileDates,
+    /// One that the daemon can sort by.
+    sort: Column,
     desc: bool,
     results: Option<Results>,
     error: Option<Error>,
@@ -257,14 +276,16 @@ impl SearchView {
             // GPUI tells this while it draws, and would ignore that the window has to be drawn again
             cx.defer_in(window, |this, _, cx| this.close_recent(cx));
             // its own menu takes the keyboard, but that doesn't end the search
-            if !this.menu.as_ref().is_some_and(|m| matches!(m.target, Target::Entry)) {
+            if !this.menu.as_ref().is_some_and(|m| matches!(m.target, Target::Entry | Target::Columns { .. })) {
                 this.record(cx);
             }
         });
         let mut this = SearchView {
             input,
             list: cx.focus_handle(),
-            sort: Sort::Name,
+            columns: cx.global::<Store>().state().columns,
+            dates: FileDates::default(),
+            sort: Column::Name,
             desc: false,
             results: None,
             error: None,
@@ -328,7 +349,7 @@ impl SearchView {
         let page = if keep { self.top as usize / PAGE } else { 0 };
         let req = Request {
             q: self.input.read(cx).text().to_string(),
-            sort: self.sort,
+            sort: self.sort.sort().unwrap_or_default(),
             desc: self.desc,
             offset: page * PAGE,
             limit: Some(PAGE),
@@ -371,6 +392,7 @@ impl SearchView {
                     self.set_selected(None);
                 }
                 self.selected = self.selected.filter(|s| *s < resp.total);
+                self.dates.search += 1;
                 self.results = Some(Results {
                     terms: text::highlight_terms(&req.q),
                     total: resp.total,
@@ -445,14 +467,61 @@ impl SearchView {
         cx.notify();
     }
 
-    fn sort_by(&mut self, sort: Sort, cx: &mut Context<Self>) {
-        // biggest and newest first is what one looks for in those columns
-        self.desc = if self.sort == sort {
-            !self.desc
-        } else {
-            matches!(sort, Sort::Size | Sort::Mtime)
+    /// Read the dates of the visible rows, if a column shows them.
+    fn fetch_dates(&mut self, first: usize, last: usize, cx: &mut Context<Self>) {
+        let wanted = [Column::Created, Column::Accessed].iter().any(|c| self.columns.has(*c));
+        let Some(r) = self.results.as_ref().filter(|_| wanted && self.dates.reading.is_none()) else {
+            return;
         };
-        self.sort = sort;
+        let search = self.dates.search;
+        let paths: Vec<_> = (first..last)
+            .filter_map(|ix| r.hit(ix))
+            .filter(|h| self.dates.known.get(&h.path).is_none_or(|(s, _)| *s != search))
+            .map(|h| h.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let read = cx.background_executor().spawn(async move {
+            let read = |path: String| {
+                let dates = Dates::read(Path::new(&path));
+                (path, (search, dates))
+            };
+            paths.into_iter().map(read).collect::<Vec<_>>()
+        });
+        self.dates.reading = Some(cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |this, cx| {
+                this.dates.reading = None;
+                if this.dates.known.len() > MAX_DATES {
+                    this.dates.known.clear();
+                }
+                this.dates.known.extend(read);
+                // also gets those of rows that came into view meanwhile
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn show_column(&mut self, column: Column, show: bool, cx: &mut Context<Self>) {
+        self.columns.set(column, show);
+        cx.global_mut::<Store>().change(|s| s.columns.set(column, show));
+        if !self.columns.has(self.sort) {
+            // nothing would tell how the results are sorted
+            self.sort_by(Column::Name, cx);
+        }
+        cx.notify();
+    }
+
+    fn sort_by(&mut self, column: Column, cx: &mut Context<Self>) {
+        if column.sort().is_none() {
+            self.notice = Some(format!("The search service can't sort by {}", column.title()));
+            return cx.notify();
+        }
+        self.notice = None;
+        self.desc = if self.sort == column { !self.desc } else { column.descends() };
+        self.sort = column;
         self.start_search(Duration::ZERO, false, cx);
         cx.notify();
     }
@@ -675,6 +744,16 @@ impl SearchView {
         self.show_menu(menu, Target::Entry, Task::ready(None), window, cx);
     }
 
+    /// Open the menu of the column headers.
+    fn open_column_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_recent(cx);
+        let target = Target::Columns {
+            from_results: self.list.is_focused(window),
+        };
+        let menu = cx.new(|cx| Menu::for_columns(at, &self.columns, cx));
+        self.show_menu(menu, target, Task::ready(None), window, cx);
+    }
+
     fn show_menu(&mut self, menu: Entity<Menu>, target: Target, presses: Task<Option<Presses>>, window: &mut Window, cx: &mut Context<Self>) {
         let done = cx.subscribe_in(&menu, window, |this, _, Done(command), window, cx| {
             let Some(mut opened) = this.menu.take() else { return };
@@ -682,6 +761,7 @@ impl SearchView {
             // desktop forgets the click with the popup
             match (command, &opened.target) {
                 (Some(Command::Edit(edit)), Target::Entry) => this.input.update(cx, |i, cx| i.run(*edit, window, cx)),
+                (Some(Command::ShowColumn(column, show)), Target::Columns { .. }) => this.show_column(*column, *show, cx),
                 (Some(command), Target::File { path, marked }) => {
                     let presses = std::mem::replace(&mut opened.presses, Task::ready(None));
                     this.run(command.clone(), path.clone(), marked.clone(), presses, window, cx);
@@ -791,8 +871,8 @@ impl SearchView {
             close_popup(popup, cx);
         }
         match opened.target {
-            Target::Entry => self.focus_handle(cx).focus(window, cx),
-            Target::File { .. } => self.list.focus(window, cx),
+            Target::Entry | Target::Columns { from_results: false } => self.focus_handle(cx).focus(window, cx),
+            Target::File { .. } | Target::Columns { from_results: true } => self.list.focus(window, cx),
         }
         cx.notify();
     }
@@ -897,7 +977,7 @@ impl SearchView {
                     this.update(cx, |this, cx| this.after_trash(cx)).ok();
                     done
                 }
-                (Command::OpenFolder | Command::SelectAll | Command::SelectType | Command::Edit(_), _) => Ok(()),
+                (Command::OpenFolder | Command::SelectAll | Command::SelectType | Command::Edit(_) | Command::ShowColumn(..), _) => Ok(()),
             };
             this.update(cx, |this, cx| {
                 this.notice = done.err();
@@ -1163,22 +1243,27 @@ impl SearchView {
             .flex()
             .border_b_1()
             .border_color(c.border)
-            .children(COLUMNS.map(|(title, sort)| {
-                let sorted = self.sort == sort;
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, w, cx| this.open_column_menu(e.position, w, cx)),
+            )
+            .children(self.columns.iter().map(|column| {
+                let sorted = self.sort == column;
                 let arrow = if self.desc { "▾" } else { "▴" };
-                column(sort)
-                    .id(title)
+                column
+                    .sized(div())
+                    .id(column.title())
                     .h_full()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .when(sort == Sort::Size, |d| d.justify_end())
+                    .when(column == Column::Size, |d| d.justify_end())
                     .border_r_1()
                     .border_color(c.border)
                     .when(sorted, |d| d.bg(c.header_sorted))
                     .hover(|s| s.bg(c.hover))
-                    .on_click(cx.listener(move |this, _, _, cx| this.sort_by(sort, cx)))
-                    .child(title)
+                    .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
+                    .child(column.title())
                     .when(sorted, |d| d.child(div().text_color(c.dim_text).child(arrow)))
             }))
             .child(div().flex_none().w(px(SCROLLBAR_W)))
@@ -1214,6 +1299,7 @@ impl SearchView {
         let (icon, tint) = if hit.dir { ("folder.svg", c.folder) } else { ("file.svg", c.file) };
 
         let path = SharedString::from(text::printable(&hit.path));
+        let dates = self.dates.known.get(&hit.path).map(|(_, dates)| *dates).unwrap_or_default();
 
         row.when(selected, |d| d.bg(c.row_selected))
             // the menu and a tooltip would lie over each other
@@ -1246,22 +1332,32 @@ impl SearchView {
                 }
             }))
             .child(
-                column(Sort::Name)
+                Column::Name
+                    .sized(div())
                     .flex()
                     .items_center()
                     .gap(px(5.))
                     .child(svg().path(icon).size(px(16.)).flex_none().text_color(tint))
                     .child(div().flex_1().min_w_0().truncate().child(StyledText::new(name).with_highlights(marks))),
             )
-            .child(column(Sort::Path).truncate().child(text::printable(dir)))
-            // the daemon only knows the size of a folder's own inode, which says nothing about its contents
-            .child(
-                column(Sort::Size)
-                    .text_right()
-                    .whitespace_nowrap()
-                    .child(if hit.dir { String::new() } else { text::size_kb(hit.size) }),
-            )
-            .child(column(Sort::Mtime).whitespace_nowrap().child(text::date(hit.mtime)))
+            .children(self.columns.iter().filter(|c| *c != Column::Name).map(|column| {
+                let cell = match column {
+                    Column::Name => String::new(), // above
+                    Column::Path => text::printable(dir),
+                    Column::Extension => match text::kind(&hit.path, hit.dir) {
+                        text::Kind::File(ext) => text::printable(&ext),
+                        text::Kind::Folder => String::new(),
+                    },
+                    Column::Type => text::type_name(&text::kind(&hit.path, hit.dir)),
+                    // the daemon only knows the size of a folder's own inode, which says nothing about its contents
+                    Column::Size if hit.dir => String::new(),
+                    Column::Size => text::size_kb(hit.size),
+                    Column::Modified => text::date(hit.mtime),
+                    Column::Created => text::date(dates.created),
+                    Column::Accessed => text::date(dates.accessed),
+                };
+                column.sized(div()).truncate().when(column == Column::Size, |d| d.text_right()).child(cell)
+            }))
             .into_any_element()
     }
 
@@ -1272,6 +1368,7 @@ impl SearchView {
         let first = self.top as usize;
         let last = ((self.top + height / ROW_H as f64).ceil() as usize).min(total);
         self.fetch_visible(first, last, cx);
+        self.fetch_dates(first, last, cx);
         let rows: Vec<_> = (first..last).map(|ix| self.render_row(ix, cx)).collect();
         let thumb = Thumb::new(self.top, total, height);
         let c = theme::colors(cx);
@@ -1293,11 +1390,11 @@ impl SearchView {
                     .overflow_hidden()
                     // the sorted column is tinted all the way down, also below the last row
                     .child(
-                        div()
-                            .absolute()
-                            .size_full()
-                            .flex()
-                            .children(COLUMNS.map(|(_, sort)| column(sort).h_full().when(self.sort == sort, |d| d.bg(c.sorted_column)))),
+                        div().absolute().size_full().flex().children(
+                            self.columns
+                                .iter()
+                                .map(|column| column.sized(div()).h_full().when(self.sort == column, |d| d.bg(c.sorted_column))),
+                        ),
                     )
                     .children(rows),
             )
@@ -1399,18 +1496,6 @@ fn title(query: &str) -> String {
         "Grackle".to_string()
     } else {
         format!("{query} - Grackle")
-    }
-}
-
-const COLUMNS: [(&str, Sort); 4] = [("Name", Sort::Name), ("Path", Sort::Path), ("Size", Sort::Size), ("Date Modified", Sort::Mtime)];
-
-/// The box of one column, the same in the header, the rows and the background.
-fn column(sort: Sort) -> Div {
-    let d = div().px(px(8.)).overflow_hidden();
-    match sort {
-        Sort::Size => d.flex_none().w(px(120.)),
-        Sort::Mtime => d.flex_none().w(px(150.)),
-        _ => d.flex_1().min_w_0(),
     }
 }
 
@@ -1903,6 +1988,7 @@ mod tests {
                 v.menu.as_ref().map(|m| match &m.target {
                     Target::File { path, .. } => path.clone(),
                     Target::Entry => "entry".into(),
+                    Target::Columns { .. } => "columns".into(),
                 })
             })
         };
@@ -2117,6 +2203,68 @@ mod tests {
         cx.run_until_parked();
         assert_eq!((text(cx).as_str(), cx.windows().len()), ("report", 2), "a key opens it too");
         view.read_with(cx, |v, _| assert!(matches!(v.menu.as_ref().unwrap().target, Target::Entry)));
+    }
+
+    #[gpui::test]
+    fn columns(cx: &mut TestAppContext) {
+        let file = TempFile::new("columns");
+        set_up(file.store(), cx);
+        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("few".into(), window, cx));
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let shown = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.columns.iter().skip(1).collect::<Vec<_>>());
+        let request = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.results.as_ref().map(|r| (r.req.sort, r.req.desc)).unwrap());
+        // opens the menu on a header and presses keys in it
+        let pick = |x: f32, keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_down(point(px(x), px(50.)), MouseButton::Right, Default::default());
+            cx.simulate_mouse_up(point(px(x), px(50.)), MouseButton::Right, Default::default());
+            cx.run_until_parked();
+            let popup = view.read_with(cx, |v, _| match v.menu.as_ref().unwrap().place {
+                MenuPlace::Popup(w) => w,
+                _ => panic!("no popup"),
+            });
+            VisualTestContext::from_window(popup.into(), cx).simulate_keystrokes(keys);
+            cx.run_until_parked();
+            assert_eq!(cx.windows().len(), 1);
+        };
+        let click = |x: f32, cx: &mut VisualTestContext| {
+            cx.simulate_click(point(px(x), px(50.)), Default::default());
+            cx.run_until_parked();
+        };
+
+        // Name is skipped, so the first is Path. Each change is saved, but the search is not
+        pick(100., "down enter", cx);
+        assert_eq!(shown(cx), [Column::Size, Column::Modified]);
+        pick(100., "up enter", cx);
+        pick(100., "escape", cx);
+        assert_eq!(shown(cx), [Column::Size, Column::Modified, Column::Accessed]);
+        assert_eq!(file.store().state().columns, view.read_with(cx, |v, _| v.columns));
+        assert_eq!(file.store().history(), [""; 0]);
+        assert_eq!(request(cx).0, kestrel_index::Sort::Name, "a right click doesn't sort");
+        view.read_with(cx, |v, _| assert_eq!(v.dates.known.len(), 3, "the visible rows were read"));
+
+        // the focus goes back to where it was
+        view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
+        cx.simulate_keystrokes("tab");
+        pick(100., "escape", cx);
+        view.update_in(cx, |v, window, _| assert!(v.list.is_focused(window)));
+
+        // the daemon can't sort by the last one, 150 wide beside the scrollbar
+        click(800., cx);
+        assert_eq!(request(cx), (kestrel_index::Sort::Name, false));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.notice.as_deref(), Some("The search service can't sort by Date Accessed"))
+        });
+        click(660., cx);
+        assert_eq!(request(cx), (kestrel_index::Sort::Mtime, true));
+        view.read_with(cx, |v, _| assert_eq!(v.notice, None));
+
+        // hiding the sorted column sorts by name again
+        pick(100., "up up up enter", cx);
+        assert_eq!(shown(cx), [Column::Size, Column::Accessed]);
+        assert_eq!(request(cx), (kestrel_index::Sort::Name, false));
     }
 
     #[test]

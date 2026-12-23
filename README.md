@@ -52,6 +52,16 @@ Tab selects the first visible result if none is selected, and the whole search o
 
 Whether Esc quits or clears the search is set in `src/settings.rs`, until there is a Preferences dialog.
 
+## Columns
+
+A right click on the column headers opens a menu to show or hide columns: Path, Extension, Type, Size, Date Modified, Date Created and Date Accessed. Name is always there. Grackle remembers the choice.
+
+- A click on a header sorts by that column, except for Date Created and Date Accessed: the daemon can't sort by those. Hiding the column that the results are sorted by sorts them by name again.
+- "Type" is named after the extension, such as "PDF File", and both sort by the extension.
+- The daemon doesn't send the last two dates, so Grackle reads them from the disk, for the rows on screen. The filters `dc:` and `da:` use the daemon's own copy, which can be older than the date in the row.
+- Not every file system knows when a file was created; the cell is then empty. Most systems don't update the accessed date at every read.
+- In a narrow window the other columns shrink before Name and Path get too small.
+
 ## Sizes
 
 Sizes are decimal: 1 KB is 1000 bytes, 1 MB is 1000 KB, and so on. This goes for the sizes that Grackle shows and for filters such as `size:>1mb` or `size:1.5gb..2gb`.
@@ -60,7 +70,7 @@ The daemon itself counts in 1024s, so Grackle turns the units into bytes before 
 
 ## Search history and window
 
-Grackle remembers the size of its window and the last 10 searches in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is.
+Grackle remembers the size of its window, the columns and the last 10 searches in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is.
 
 - A search is remembered when Enter is pressed, when a result is opened, when the search entry loses the focus and when Grackle closes; not while typing.
 - In the search entry, Up recalls older searches and Down goes back, at last to what was typed before.

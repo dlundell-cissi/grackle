@@ -50,6 +50,13 @@ What has been done, oldest first. The newest step goes at the end.
    - The entry, the history and the daemon's error messages keep what was typed.
    - It splits a search into terms as the daemon does, so text in `content:` or in an unknown modifier is left alone. A test runs the results through the daemon's own parser.
    - Named sizes such as `size:large` still have the daemon's binary limits.
+17. **A column menu, and more columns.** A right click on the headers shows or hides columns. Extension, Type, Date Created and Date Accessed are new; the ones that were there are still the default (`src/columns.rs`).
+   - The choice is in `state.toml`. A window changes only the column that was picked, so two open windows don't undo each other's choices.
+   - The daemon keeps the created and accessed dates, but doesn't send them and can't sort by them. Grackle reads them from the disk, only for the rows on screen and outside the UI thread. It reads one batch at a time, so that a network share that hangs can't take the threads that searches need.
+   - A click on those two headers says in the status bar that the daemon can't sort by them. Sorting only the rows that are loaded would show a wrong order.
+   - Hiding the sorted column sorts by name, because nothing would show the order otherwise.
+   - The menu keeps half-typed searches out of the history, as the entry's menu does, and gives the focus back to where it was.
+   - Tried with made-up files in nested sessions: KDE on X11 and GNOME on Wayland.
 
 ## Later
 

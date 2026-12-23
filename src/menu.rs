@@ -1,9 +1,10 @@
-//! The context menu of a search result, and the one of the search entry. GPUI has no menu of its own. On Wayland this one gets
+//! The context menus of a search result, of the search entry and of the column headers. GPUI has no menu of its own. On Wayland this one gets
 //! native popups, which can reach outside the window. GPUI has no popups on X11, so there it is
 //! drawn inside the window.
 //!
 //! `Menu` holds all levels and has the keyboard. The popup of a submenu only draws its level.
 
+use crate::columns::{Column, Columns};
 use crate::files::{self, Program, Script};
 use crate::input::Edit;
 use crate::theme;
@@ -13,7 +14,7 @@ use gpui::{
     img, point,
     popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions},
     prelude::*,
-    px, size,
+    px, size, svg,
 };
 use std::path::PathBuf;
 use std::time::Duration;
@@ -52,8 +53,10 @@ pub enum Command {
     SelectType,
     Trash,
     Properties,
-    /// On the text in the search entry; all others are for files.
+    /// On the text in the search entry.
     Edit(Edit),
+    /// Show or hide a column of the results. All but these last two are for files.
+    ShowColumn(Column, bool),
 }
 
 impl Command {
@@ -153,6 +156,15 @@ fn text_entries(can: impl Fn(Edit) -> bool) -> Vec<Entry> {
     ]
 }
 
+/// Those that are shown have a tick, and picking one switches it. Name can't be hidden.
+fn column_entries(shown: &Columns) -> Vec<Entry> {
+    let entry = |column| {
+        let command = Command::ShowColumn(column, !shown.has(column));
+        if column == Column::Name { Disabled(command) } else { Item(command) }
+    };
+    Column::ALL.map(entry).into()
+}
+
 fn script_entries(scripts: &[Script]) -> Vec<Entry> {
     let entry = |script: &Script| match script {
         Script::File(path) => Item(Command::Script(path.clone())),
@@ -203,6 +215,7 @@ fn label(command: &Command, count: usize) -> SharedString {
         Command::Edit(Edit::Paste) => "Paste".into(),
         Command::Edit(Edit::Delete) => "Delete".into(),
         Command::Edit(Edit::SelectAll) => "Select All".into(),
+        Command::ShowColumn(column, _) => column.title().into(),
     }
 }
 
@@ -357,6 +370,11 @@ impl Menu {
     /// For the text in the search entry.
     pub fn for_text(at: Point<Pixels>, can: impl Fn(Edit) -> bool, cx: &mut Context<Self>) -> Self {
         Self::with_entries(at, text_entries(can), 1, Task::ready(()), cx)
+    }
+
+    /// For the column headers.
+    pub fn for_columns(at: Point<Pixels>, shown: &Columns, cx: &mut Context<Self>) -> Self {
+        Self::with_entries(at, column_entries(shown), 1, Task::ready(()), cx)
     }
 
     fn with_entries(at: Point<Pixels>, entries: Vec<Entry>, count: usize, load: Task<()>, cx: &mut Context<Self>) -> Self {
@@ -575,9 +593,13 @@ impl Menu {
             }
             Item(command) | Disabled(command) => {
                 let icon = match command {
-                    Command::OpenIn(program) => Some(program.icon.clone()),
+                    Command::OpenIn(program) => Some(program.icon.clone().map(|path| img(path).size_full().into_any_element())),
                     // in line with the programs
                     Command::OpenWith => Some(None),
+                    Command::ShowColumn(_, show) => Some((!show).then(|| {
+                        let color = if matches!(entry, Disabled(_)) { c.dim_text } else { c.text };
+                        svg().path("check.svg").size_full().text_color(color).into_any_element()
+                    })),
                     _ => None,
                 };
                 (label(command, self.count), command.keys().map(key_label), icon)
@@ -598,7 +620,7 @@ impl Menu {
             .whitespace_nowrap()
             .when(disabled, |d| d.text_color(c.dim_text))
             .when(self.levels[level].active == Some(ix) && !disabled, |d| d.bg(c.row_selected))
-            .children(icon.map(|icon| div().flex_none().size(px(16.)).children(icon.map(|path| img(path).size_full()))))
+            .children(icon.map(|icon| div().flex_none().size(px(16.)).children(icon)))
             .child(div().flex_1().min_w_0().truncate().child(label))
             .children(right.map(|keys| div().flex_none().text_color(c.dim_text).child(keys)))
             .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| {
@@ -795,6 +817,18 @@ mod tests {
         assert_eq!([(None, true), (Some(5), true), (Some(5), false)].map(|(a, f)| next(&entries, a, f)), [5; 3]);
         let entries = text_entries(|edit| edit != Edit::Paste);
         assert_eq!((next(&entries, Some(1), true), next(&entries, Some(3), false)), (3, 1));
+    }
+
+    #[test]
+    fn columns() {
+        let entries = column_entries(&Columns::default());
+        assert!(matches!(entries[0], Disabled(Command::ShowColumn(Column::Name, false))));
+        assert!(
+            matches!(entries[1], Item(Command::ShowColumn(Column::Path, false))),
+            "it is shown, so this hides it"
+        );
+        assert!(matches!(entries[2], Item(Command::ShowColumn(Column::Extension, true))));
+        assert_eq!(entries.len(), Column::ALL.len());
     }
 
     #[test]
