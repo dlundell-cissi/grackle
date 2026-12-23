@@ -1,10 +1,11 @@
-//! The context menu of a search result. GPUI has no menu of its own. On Wayland this one gets
+//! The context menu of a search result, and the one of the search entry. GPUI has no menu of its own. On Wayland this one gets
 //! native popups, which can reach outside the window. GPUI has no popups on X11, so there it is
 //! drawn inside the window.
 //!
 //! `Menu` holds all levels and has the keyboard. The popup of a submenu only draws its level.
 
 use crate::files::{self, Program, Script};
+use crate::input::Edit;
 use crate::theme;
 use gpui::{
     Action, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseMoveEvent, Pixels, Point,
@@ -50,6 +51,8 @@ pub enum Command {
     SelectType,
     Trash,
     Properties,
+    /// On the text in the search entry; all others are for files.
+    Edit(Edit),
 }
 
 impl Command {
@@ -63,6 +66,7 @@ impl Command {
             Command::CopyPath => "ctrl-shift-c",
             Command::Trash => "delete",
             Command::Properties => "alt-enter",
+            Command::Edit(edit) => return edit.keys(),
             _ => return None,
         })
     }
@@ -89,6 +93,8 @@ pub struct Run(pub Command);
 #[derive(Clone)]
 enum Entry {
     Item(Command),
+    /// It would do nothing now.
+    Disabled(Command),
     Submenu(SharedString, Submenu),
     Separator,
 }
@@ -123,6 +129,25 @@ fn main_entries(scripts: Vec<Script>) -> Vec<Entry> {
         entries.insert(4, Submenu("Scripts".into(), Submenu::Scripts(scripts)));
     }
     entries
+}
+
+/// `can` tells whether a command would do anything now.
+fn text_entries(can: impl Fn(Edit) -> bool) -> Vec<Entry> {
+    let entry = |edit| {
+        if can(edit) {
+            Item(Command::Edit(edit))
+        } else {
+            Disabled(Command::Edit(edit))
+        }
+    };
+    vec![
+        entry(Edit::Cut),
+        entry(Edit::Copy),
+        entry(Edit::Paste),
+        entry(Edit::Delete),
+        Separator,
+        entry(Edit::SelectAll),
+    ]
 }
 
 fn script_entries(scripts: &[Script]) -> Vec<Entry> {
@@ -169,6 +194,11 @@ fn label(command: &Command, count: usize) -> SharedString {
         Command::Trash if many => format!("Move {count} Items to Trash").into(),
         Command::Trash => "Move to Trash".into(),
         Command::Properties => "Properties".into(),
+        Command::Edit(Edit::Cut) => "Cut".into(),
+        Command::Edit(Edit::Copy) => "Copy".into(),
+        Command::Edit(Edit::Paste) => "Paste".into(),
+        Command::Edit(Edit::Delete) => "Delete".into(),
+        Command::Edit(Edit::SelectAll) => "Select All".into(),
     }
 }
 
@@ -317,13 +347,22 @@ impl Menu {
             })
             .ok();
         });
+        Self::with_entries(at, main_entries(files::scripts()), count, load, cx)
+    }
+
+    /// For the text in the search entry.
+    pub fn for_text(at: Point<Pixels>, can: impl Fn(Edit) -> bool, cx: &mut Context<Self>) -> Self {
+        Self::with_entries(at, text_entries(can), 1, Task::ready(()), cx)
+    }
+
+    fn with_entries(at: Point<Pixels>, entries: Vec<Entry>, count: usize, load: Task<()>, cx: &mut Context<Self>) -> Self {
         Menu {
             focus: cx.focus_handle(),
             at,
             count,
             levels: vec![Level {
                 id: 0,
-                entries: main_entries(files::scripts()),
+                entries,
                 active: None,
                 parent: 0,
                 popup: None,
@@ -530,7 +569,7 @@ impl Menu {
                 let line = div().w_full().h(px(1.)).bg(c.border);
                 return div().flex_none().h(px(SEPARATOR_H)).flex().items_center().child(line).into_any_element();
             }
-            Item(command) => {
+            Item(command) | Disabled(command) => {
                 let icon = match command {
                     Command::OpenIn(program) => Some(program.icon.clone()),
                     // in line with the programs
@@ -541,6 +580,7 @@ impl Menu {
             }
             Submenu(label, _) => (label.clone(), Some("▸".to_string()), None),
         };
+        let disabled = matches!(entry, Disabled(_));
         div()
             .id(ix)
             .flex_none()
@@ -552,7 +592,8 @@ impl Menu {
             .items_center()
             .gap(px(8.))
             .whitespace_nowrap()
-            .when(self.levels[level].active == Some(ix), |d| d.bg(c.row_selected))
+            .when(disabled, |d| d.text_color(c.dim_text))
+            .when(self.levels[level].active == Some(ix) && !disabled, |d| d.bg(c.row_selected))
             .children(icon.map(|icon| div().flex_none().size(px(16.)).children(icon.map(|path| img(path).size_full()))))
             .child(div().flex_1().min_w_0().truncate().child(label))
             .children(right.map(|keys| div().flex_none().text_color(c.dim_text).child(keys)))
@@ -568,6 +609,7 @@ impl Menu {
                 this.point_at(level, ix, cx);
                 match &this.levels[level].entries[ix] {
                     Item(command) => cx.emit(Done(Some(command.clone()))),
+                    Disabled(_) => {}
                     _ => this.open_submenu(level, false, cx),
                 }
             }))
@@ -658,13 +700,13 @@ impl Render for SubmenuView {
     }
 }
 
-/// The item after or before `active`, skipping separators and going round at the ends.
+/// The item after or before `active`, skipping separators and disabled items and going round at the ends.
 fn next(entries: &[Entry], active: Option<usize>, forward: bool) -> usize {
     let n = entries.len();
     let start = active.unwrap_or(if forward { n - 1 } else { 0 });
     (1..=n)
         .map(|i| if forward { (start + i) % n } else { (start + n - i) % n })
-        .find(|ix| !matches!(entries[*ix], Separator))
+        .find(|ix| !matches!(entries[*ix], Separator | Disabled(_)))
         .unwrap_or(start)
 }
 
@@ -740,6 +782,15 @@ mod tests {
         assert_eq!(n(Some(5), false), 3);
         assert_eq!(n(Some(entries.len() - 1), true), 0);
         assert_eq!(n(None, false), entries.len() - 1);
+    }
+
+    #[test]
+    fn steps_over_disabled_items() {
+        // nothing is selected and there is nothing to paste
+        let entries = text_entries(|edit| edit == Edit::SelectAll);
+        assert_eq!([(None, true), (Some(5), true), (Some(5), false)].map(|(a, f)| next(&entries, a, f)), [5; 3]);
+        let entries = text_entries(|edit| edit != Edit::Paste);
+        assert_eq!((next(&entries, Some(1), true), next(&entries, Some(3), false)), (3, 1));
     }
 
     #[test]

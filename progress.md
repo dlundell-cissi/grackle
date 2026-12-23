@@ -28,6 +28,12 @@ What has been done, oldest first. The newest step goes at the end.
 10. **Dragging the scrollbar outside the window.** The list stopped moving when the pointer left the window, because GPUI calls an element's `on_mouse_move` only while the pointer is over that element. The desktop still sends the movements, so the scrollbar now listens on the window itself, until the button is released. The thumb also gets its normal colour back at the release, not at the next movement. Tried in nested KDE and GNOME sessions, on Wayland and X11, on all four sides of the window.
 11. **Selecting text outside the search entry.** The same fault and the same cure as in step 10: the selection stopped at the entry's edge, and now follows the mouse anywhere until the button is released. Tried in the same four sessions.
 12. **A hint and a magnifier in the search entry.** An empty entry without the focus shows "Search..." in dimmed text, so that it is clear what it is for. The magnifier at the left is always there. It is part of the entry, so a click on it focuses the entry, and a long query is cut off beside it instead of scrolling over it. Tried in nested sessions: KDE on X11 and GNOME on Wayland.
+13. **A context menu and primary selection in the search entry.** A right click, the Menu key or Shift+F10 gives Cut, Copy, Paste, Delete and Select All, with their keys at the right as in the results menu. It is the same menu code, so it is a popup on Wayland and drawn in the window on X11.
+   - Items that would do nothing are dimmed, and the arrow keys skip them.
+   - Text selected with the mouse, the keys or Select All becomes the primary selection, and a middle click in the entry pastes it where the mouse is. A drag sets it only when it ends. Tab also selects the text, but leaves the primary selection alone, because the user didn't ask to select anything.
+   - The menu's popup takes the keyboard from the window, which used to count as leaving the entry. It doesn't save the search now, so half-typed searches stay out of the history.
+   - Known fault, in both menus: on GNOME with Wayland, a quick Shift+F10 opens nothing. GPUI takes about 200 ms to show a popup, and GNOME refuses it if both keys are up by then. The Menu key works.
+   - Tried in nested KDE and GNOME sessions, on Wayland and X11, with two Grackle windows and `wl-paste` or `xclip` as the other program.
 
 ## Later
 

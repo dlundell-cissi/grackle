@@ -28,6 +28,11 @@ In the search entry, besides the usual keys for editing text:
 |---|---|
 | Enter | searches again |
 | Up, Down | goes to older and newer searches |
+| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cuts, copies, pastes, selects all |
+| Menu, Shift+F10 | opens the entry's context menu |
+| Middle click | pastes what was last selected, in any program |
+
+Text that is selected in the entry can be pasted in other programs with a middle click too.
 
 In the results:
 
@@ -57,7 +62,9 @@ Grackle remembers the size of its window and the last 10 searches in `$XDG_STATE
 
 ## Context menu
 
-A right click on a result opens it. "Copy" and "Cut" put the file itself on the clipboard, to paste in a file manager.
+A right click in the search entry opens a menu for its text: Cut, Copy, Paste, Delete and Select All. What can't be done at the moment is dimmed.
+
+A right click on a result opens the menu for files. "Copy" and "Cut" put the file itself on the clipboard, to paste in a file manager.
 
 "Select All of This Type" selects every result with the same extension, or every folder. Copy, Cut and Move to Trash then work on all of them; the menu shows how many. The other commands are for the file that was clicked.
 

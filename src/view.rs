@@ -5,7 +5,7 @@ use crate::client::{Cancel, Conn, Error};
 use crate::clipboard;
 use crate::files;
 use crate::frame;
-use crate::input::{Changed, SearchInput};
+use crate::input::{Changed, Edit, SearchInput};
 use crate::menu::{self, Command, Done, Menu, Run, close_popup};
 use crate::place;
 use crate::settings::Settings;
@@ -67,6 +67,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", Older, entry),
         KeyBinding::new("down", Newer, entry),
         KeyBinding::new("enter", Search, entry),
+        KeyBinding::new("menu", OpenMenu, entry),
+        KeyBinding::new("shift-f10", OpenMenu, entry),
         KeyBinding::new("up", Up, list),
         KeyBinding::new("down", Down, list),
         KeyBinding::new("pageup", PageUp, list),
@@ -138,16 +140,21 @@ impl Results {
     }
 }
 
-/// The context menu, and the row it was opened on: by the time a command is picked, other files may
-/// have taken that row.
 struct OpenedMenu {
     menu: Entity<Menu>,
-    path: String,
-    marked: Option<Arc<Marked>>,
+    target: Target,
     place: MenuPlace,
     /// Hears the click on an item, for the program it starts.
     presses: Task<Option<Presses>>,
     _subscriptions: [Subscription; 2],
+}
+
+/// What the context menu is for.
+enum Target {
+    /// The text in the search entry.
+    Entry,
+    /// The row it was opened on: by the time a command is picked, other files may have taken that row.
+    File { path: String, marked: Option<Arc<Marked>> },
 }
 
 enum MenuPlace {
@@ -222,7 +229,12 @@ impl SearchView {
             this.set_selected(None);
             this.start_search(typing_delay(&query), false, cx);
         });
-        let left = cx.on_blur(&input.focus_handle(cx), window, |this, _, cx| this.record(cx));
+        let left = cx.on_blur(&input.focus_handle(cx), window, |this, _, cx| {
+            // its own menu takes the keyboard, but that doesn't end the search
+            if !this.menu.as_ref().is_some_and(|m| matches!(m.target, Target::Entry)) {
+                this.record(cx);
+            }
+        });
         let mut this = SearchView {
             input,
             list: cx.focus_handle(),
@@ -556,13 +568,32 @@ impl SearchView {
         let menu = cx.new(|cx| Menu::new(at, PathBuf::from(&path), marked.as_ref().map_or(1, |m| m.paths.len()), cx));
         let display = window.display_handle().ok().and_then(|d| Display::new(d.as_raw()));
         let presses = cx.background_executor().spawn(async move { Presses::listen(display?) });
+        self.show_menu(menu, Target::File { path, marked }, presses, window, cx);
+    }
+
+    /// Open the context menu of the search entry.
+    fn open_entry_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_handle(cx).focus(window, cx);
+        let input = self.input.clone();
+        let menu = cx.new(|cx| {
+            let can = Edit::ALL.map(|edit| (edit, input.read(cx).can(edit, cx)));
+            Menu::for_text(at, |edit| can.contains(&(edit, true)), cx)
+        });
+        self.show_menu(menu, Target::Entry, Task::ready(None), window, cx);
+    }
+
+    fn show_menu(&mut self, menu: Entity<Menu>, target: Target, presses: Task<Option<Presses>>, window: &mut Window, cx: &mut Context<Self>) {
         let done = cx.subscribe_in(&menu, window, |this, _, Done(command), window, cx| {
             let Some(mut opened) = this.menu.take() else { return };
             // before the menu closes: only a click lets another program come to the front, and the
             // desktop forgets the click with the popup
-            if let Some(command) = command {
-                let presses = std::mem::replace(&mut opened.presses, Task::ready(None));
-                this.run(command.clone(), opened.path.clone(), opened.marked.clone(), presses, window, cx);
+            match (command, &opened.target) {
+                (Some(Command::Edit(edit)), Target::Entry) => this.input.update(cx, |i, cx| i.run(*edit, window, cx)),
+                (Some(command), Target::File { path, marked }) => {
+                    let presses = std::mem::replace(&mut opened.presses, Task::ready(None));
+                    this.run(command.clone(), path.clone(), marked.clone(), presses, window, cx);
+                }
+                _ => {}
             }
             if command.as_ref().is_some_and(Command::activates)
                 && let MenuPlace::Popup(popup) = opened.place
@@ -603,8 +634,7 @@ impl SearchView {
         .detach();
         self.menu = Some(OpenedMenu {
             menu,
-            path,
-            marked,
+            target,
             place: MenuPlace::Opening,
             presses,
             _subscriptions: [done, closed],
@@ -638,7 +668,16 @@ impl SearchView {
         cx.notify();
     }
 
-    /// For the keyboard: at the selected row instead of the mouse.
+    /// For the keyboard: the menu of what has the focus, at the cursor or the selected row.
+    fn open_menu_with_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list.is_focused(window) {
+            self.open_menu_at_row(window, cx);
+        } else if let Some(at) = self.input.read(cx).below_cursor() {
+            self.open_entry_menu(at, window, cx);
+        }
+    }
+
+    /// At the selected row instead of the mouse.
     fn open_menu_at_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.selected else { return };
         let marked = self.marked.take();
@@ -658,7 +697,10 @@ impl SearchView {
         if let MenuPlace::Popup(popup) = opened.place {
             close_popup(popup, cx);
         }
-        self.list.focus(window, cx);
+        match opened.target {
+            Target::Entry => self.focus_handle(cx).focus(window, cx),
+            Target::File { .. } => self.list.focus(window, cx),
+        }
         cx.notify();
     }
 
@@ -754,7 +796,7 @@ impl SearchView {
                     this.update(cx, |this, cx| this.after_trash(cx)).ok();
                     done
                 }
-                (Command::OpenFolder | Command::SelectType, _) => Ok(()),
+                (Command::OpenFolder | Command::SelectType | Command::Edit(_), _) => Ok(()),
             };
             this.update(cx, |this, cx| {
                 this.notice = done.err();
@@ -883,7 +925,18 @@ impl SearchView {
                 .bg(c.base)
                 .border_1()
                 .border_color(if self.focus_handle(cx).is_focused(window) { c.focused } else { c.border })
-                .child(div().flex_1().h_full().min_w_0().px(px(6.)).child(self.input.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .px(px(6.))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, e: &MouseDownEvent, w, cx| this.open_entry_menu(e.position, w, cx)),
+                        )
+                        .child(self.input.clone()),
+                )
                 .when(!empty, |d| {
                     d.child(
                         div()
@@ -1220,7 +1273,7 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &Last, w, cx| this.select(usize::MAX, w, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.open(cx)))
             .on_action(cx.listener(|this, Run(command), w, cx| this.run_on_selected(command.clone(), w, cx)))
-            .on_action(cx.listener(|this, _: &OpenMenu, w, cx| this.open_menu_at_row(w, cx)))
+            .on_action(cx.listener(|this, _: &OpenMenu, w, cx| this.open_menu_with_key(w, cx)))
             .on_action(cx.listener(|this, _: &Escape, w, cx| {
                 if cx.global::<Settings>().esc_closes {
                     w.remove_window();
@@ -1545,7 +1598,14 @@ mod tests {
         view.read_with(cx, |v, _| assert_eq!((v.error.clone(), v.results.as_ref().unwrap().req.q.as_str()), (None, "")));
 
         // a right click opens the menu on that row, in a popup with the keyboard
-        let menu = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.menu.as_ref().map(|m| m.path.clone()));
+        let menu = |view: &Entity<SearchView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.menu.as_ref().map(|m| match &m.target {
+                    Target::File { path, .. } => path.clone(),
+                    Target::Entry => "entry".into(),
+                })
+            })
+        };
         let right_click = |cx: &mut VisualTestContext, y| {
             cx.simulate_mouse_down(point(px(200.), px(y)), MouseButton::Right, Default::default());
             cx.simulate_mouse_up(point(px(200.), px(y)), MouseButton::Right, Default::default());
@@ -1677,6 +1737,54 @@ mod tests {
         cx.update(|_, cx| cx.global_mut::<Settings>().esc_closes = true);
         cx.simulate_keystrokes("escape");
         cx.cx.update(|cx| assert_eq!(cx.windows(), []));
+    }
+
+    #[gpui::test]
+    fn entry_menu(cx: &mut TestAppContext) {
+        let file = TempFile::new("entry-menu");
+        set_up(file.store(), cx);
+        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("report".into(), window, cx));
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text().to_string());
+        let clipboard = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|i| i.text());
+        // opens the menu on the entry and presses keys in it
+        let pick = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_down(point(px(200.), px(19.)), MouseButton::Right, Default::default());
+            cx.simulate_mouse_up(point(px(200.), px(19.)), MouseButton::Right, Default::default());
+            cx.run_until_parked();
+            let popup = view.read_with(cx, |v, _| match v.menu.as_ref().unwrap().place {
+                MenuPlace::Popup(w) => w,
+                _ => panic!("no popup"),
+            });
+            VisualTestContext::from_window(popup.into(), cx).simulate_keystrokes(keys);
+            cx.run_until_parked();
+            assert_eq!(cx.windows().len(), 1);
+        };
+
+        // nothing is selected and there is nothing to paste, so the first item to reach is Select All
+        pick("down enter", cx);
+        pick("down down enter", cx); // Copy
+        assert_eq!((text(cx).as_str(), clipboard(cx).as_deref()), ("report", Some("report")));
+        pick("down enter", cx); // Cut
+        assert_eq!(text(cx), "");
+        pick("down enter", cx); // Paste
+        assert_eq!(text(cx), "report");
+        view.read_with(cx, |v, _| assert_eq!(v.results.as_ref().unwrap().req.q, "report", "it searches"));
+        assert_eq!(file.store().history(), [""; 0], "the menu doesn't end the search");
+
+        // the entry keeps the focus, also when the menu is opened from the results
+        cx.simulate_keystrokes("tab");
+        pick("escape", cx);
+        cx.simulate_keystrokes("ctrl-a");
+        pick("up up enter", cx); // Delete
+        assert_eq!(text(cx), "");
+        cx.simulate_keystrokes("ctrl-v shift-f10");
+        cx.run_until_parked();
+        assert_eq!((text(cx).as_str(), cx.windows().len()), ("report", 2), "a key opens it too");
+        view.read_with(cx, |v, _| assert!(matches!(v.menu.as_ref().unwrap().target, Target::Entry)));
     }
 
     #[test]

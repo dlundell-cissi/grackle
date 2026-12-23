@@ -64,6 +64,31 @@ pub fn bind_keys(cx: &mut App) {
 
 pub struct Changed;
 
+/// What the context menu can do with the text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edit {
+    Cut,
+    Copy,
+    Paste,
+    Delete,
+    SelectAll,
+}
+
+impl Edit {
+    pub const ALL: [Edit; 5] = [Edit::Cut, Edit::Copy, Edit::Paste, Edit::Delete, Edit::SelectAll];
+
+    /// The key that does the same, for the menu to show. `bind_keys` binds it.
+    pub fn keys(self) -> Option<&'static str> {
+        match self {
+            Edit::Cut => Some("ctrl-x"),
+            Edit::Copy => Some("ctrl-c"),
+            Edit::Paste => Some("ctrl-v"),
+            Edit::SelectAll => Some("ctrl-a"),
+            Edit::Delete => None,
+        }
+    }
+}
+
 pub struct SearchInput {
     focus: FocusHandle,
     content: SharedString,
@@ -143,9 +168,52 @@ impl SearchInput {
         cx.notify();
     }
 
+    /// Without telling other programs: this is also for Tab, which shouldn't replace what the user
+    /// selected elsewhere.
     pub fn select_all(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.move_to(0, window, cx);
         self.select_to(self.content.len(), window, cx);
+    }
+
+    /// The user selected text: a middle click pastes it, here or in another program.
+    fn offer_selection(&self, cx: &mut App) {
+        if !self.selected.is_empty() {
+            cx.write_to_primary(ClipboardItem::new_string(self.content[self.selected.clone()].to_string()));
+        }
+    }
+
+    /// Select with the keyboard.
+    fn extend_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        self.select_to(offset, window, cx);
+        self.offer_selection(cx);
+    }
+
+    /// Whether `edit` would do anything now.
+    pub fn can(&self, edit: Edit, cx: &App) -> bool {
+        match edit {
+            Edit::Cut | Edit::Copy | Edit::Delete => !self.selected.is_empty(),
+            Edit::Paste => cx.read_from_clipboard().and_then(|i| i.text()).is_some_and(|t| !t.is_empty()),
+            Edit::SelectAll => true,
+        }
+    }
+
+    pub fn run(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        match edit {
+            Edit::Cut => self.cut(&Cut, window, cx),
+            Edit::Copy => self.copy(&Copy, window, cx),
+            Edit::Paste => self.paste(&Paste, window, cx),
+            Edit::Delete => self.delete_to(self.cursor(), window, cx),
+            Edit::SelectAll => {
+                self.select_all(window, cx);
+                self.offer_selection(cx);
+            }
+        }
+    }
+
+    /// The lower end of the cursor in the window, for a menu that is opened with the keyboard.
+    pub fn below_cursor(&self) -> Option<Point<Pixels>> {
+        let (line, painted) = self.painted.as_ref()?;
+        Some(point(painted.left() + line.x_for_index(self.cursor()), painted.bottom()))
     }
 
     fn delete_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -225,7 +293,7 @@ impl SearchInput {
         let at = self.index_at(e.position);
         if e.click_count >= 2 {
             self.select_all(window, cx);
-            self.selecting = false;
+            self.end_selecting(cx);
         } else if e.modifiers.shift {
             self.select_to(at, window, cx);
         } else {
@@ -234,9 +302,27 @@ impl SearchInput {
     }
 
     fn on_mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.selecting &= e.dragging();
+        if !e.dragging() {
+            self.end_selecting(cx);
+        }
         if self.selecting {
             self.select_to(self.index_at(e.position), window, cx);
+        }
+    }
+
+    /// Other programs hear of the selection only now, not at every movement.
+    fn end_selecting(&mut self, cx: &mut App) {
+        if std::mem::take(&mut self.selecting) {
+            self.offer_selection(cx);
+        }
+    }
+
+    /// Puts what was last selected, in any program, where the mouse is.
+    fn on_middle_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        self.move_to(self.index_at(e.position), window, cx);
+        if let Some(text) = cx.read_from_primary().and_then(|i| i.text()).filter(|t| !t.is_empty()) {
+            self.replace_text_in_range(None, &text, window, cx);
         }
     }
 
@@ -482,7 +568,7 @@ impl Element for TextElement {
         let input = self.0.clone();
         window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
             if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                input.update(cx, |input, _| input.selecting = false);
+                input.update(cx, |input, cx| input.end_selecting(cx));
             }
         });
     }
@@ -514,14 +600,15 @@ impl Render for SearchInput {
             .on_action(cx.listener(|this, _: &WordRight, w, cx| this.move_to(this.next_word(), w, cx)))
             .on_action(cx.listener(|this, _: &Home, w, cx| this.move_to(0, w, cx)))
             .on_action(cx.listener(|this, _: &End, w, cx| this.move_to(this.content.len(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectLeft, w, cx| this.select_to(this.prev_char(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectRight, w, cx| this.select_to(this.next_char(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectWordLeft, w, cx| this.select_to(this.prev_word(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectWordRight, w, cx| this.select_to(this.next_word(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectHome, w, cx| this.select_to(0, w, cx)))
-            .on_action(cx.listener(|this, _: &SelectEnd, w, cx| this.select_to(this.content.len(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectAll, w, cx| this.select_all(w, cx)))
+            .on_action(cx.listener(|this, _: &SelectLeft, w, cx| this.extend_to(this.prev_char(), w, cx)))
+            .on_action(cx.listener(|this, _: &SelectRight, w, cx| this.extend_to(this.next_char(), w, cx)))
+            .on_action(cx.listener(|this, _: &SelectWordLeft, w, cx| this.extend_to(this.prev_word(), w, cx)))
+            .on_action(cx.listener(|this, _: &SelectWordRight, w, cx| this.extend_to(this.next_word(), w, cx)))
+            .on_action(cx.listener(|this, _: &SelectHome, w, cx| this.extend_to(0, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectEnd, w, cx| this.extend_to(this.content.len(), w, cx)))
+            .on_action(cx.listener(|this, _: &SelectAll, w, cx| this.run(Edit::SelectAll, w, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down))
             .child(svg().path("search.svg").flex_none().size(px(16.)).text_color(c.text))
             .child(
                 // clips a long query, so that it doesn't scroll over the magnifier
@@ -586,6 +673,59 @@ mod tests {
         cx.simulate_mouse_move(point(x, px(15.)), None, Default::default());
         cx.simulate_mouse_move(point(px(300.), px(15.)), left, Default::default());
         assert_eq!(selected(cx), 0..6, "a drag that began elsewhere selects nothing");
+    }
+
+    /// What is selected by hand can be pasted with a middle click, here and in other programs.
+    #[gpui::test]
+    fn primary_selection(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            theme::apply(&theme::System::default(), cx);
+            bind_keys(cx);
+        });
+        let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("report 2026".into(), cx));
+        cx.simulate_resize(size(px(400.), px(30.)));
+        cx.run_until_parked();
+        let x = |ix, cx: &mut gpui::VisualTestContext| {
+            input.read_with(cx, |i, _| {
+                let (line, painted) = i.painted.as_ref().unwrap();
+                point(painted.left() + line.x_for_index(ix), px(15.))
+            })
+        };
+        let primary = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.read_from_primary().and_then(|i| i.text()));
+        let text = |cx: &mut gpui::VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
+        let middle_click = |at, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_mouse_down(at, MouseButton::Middle, Default::default());
+            cx.simulate_mouse_up(at, MouseButton::Middle, Default::default());
+            cx.run_until_parked();
+        };
+
+        // a drag offers its text once it ends, and a click offers nothing
+        let (from, to) = (x(0, cx), x(6, cx));
+        cx.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        assert_eq!(primary(cx), None);
+        cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        assert_eq!(primary(cx).unwrap(), "report");
+        cx.simulate_click(to, Default::default());
+        assert_eq!(primary(cx).unwrap(), "report");
+
+        // so do the keys, but not the selecting that Tab does
+        cx.simulate_keystrokes("end shift-left shift-left");
+        assert_eq!(primary(cx).unwrap(), "26");
+        input.update_in(cx, |i, window, cx| i.select_all(window, cx));
+        assert_eq!(primary(cx).unwrap(), "26");
+        cx.simulate_keystrokes("ctrl-a");
+        assert_eq!(primary(cx).unwrap(), "report 2026");
+
+        // a middle click pastes at the mouse, and leaves the selected text and the clipboard alone
+        cx.update(|_, cx| cx.write_to_primary(ClipboardItem::new_string("old\n".into())));
+        let start = x(0, cx);
+        middle_click(start, cx);
+        assert_eq!(text(cx), "oldreport 2026");
+        cx.simulate_input("er ");
+        assert_eq!(text(cx), "older report 2026", "the cursor is after what was pasted");
+        assert_eq!(primary(cx).unwrap(), "old\n");
+        assert!(cx.read_from_clipboard().is_none());
     }
 
     /// The hint is there only while the entry is empty and doesn't have the focus.
