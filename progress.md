@@ -68,7 +68,8 @@ What has been done, oldest first. The newest step goes at the end.
    - The licence is now MIT OR Apache-2.0 instead of GPL-3, the same as Kestrel's. Only the search entry differs: it is adapted from a GPUI example, which is Apache-2.0 only. A comparison with the seven files of Zed's editor that are closest to what Grackle does, which are GPL, found no copied code. [ATTRIBUTION.md](ATTRIBUTION.md) has the details.
    - `cargo deny` checks the licences of the dependencies, and known faults in them. `serde_json` was updated because of three of those.
    - New tests start the real daemon without root and search it, both with the window's client and with plain requests.
-   - Not tested: live updates, because they need root, and the daemon as an installed service.
+   - Tried as an installed service, with 2.5 million files: creating, changing, renaming and deleting files shows up in searches at once, `content:` works, and other users' files stay hidden. The scripted tests don't cover live updates, because those need root.
+   - Timeshift snapshots on a second disk made the first index ten times too large for the service's memory limit. `docs/install.md` now says to exclude them.
 
 ## Later
 

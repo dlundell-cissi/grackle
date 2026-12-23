@@ -24,7 +24,15 @@ If you only use Kestrel for its daemon, turn that off once Grackle's works (step
    test -e /etc/grackle/excludes || sudo install -Dm644 packaging/excludes /etc/grackle/excludes
    ```
 
-   If you have changed `/etc/kestrel/excludes`, make the same changes in `/etc/grackle/excludes`.
+   Look through `/etc/grackle/excludes` before the first start. If you have changed `/etc/kestrel/excludes`, make the same changes here. Add the folder of every backup that keeps whole copies of the system, such as Timeshift's on another disk: the list only has `/timeshift`. A few dozen snapshots can make the index ten times as large. It then doesn't fit in the service's memory limit of 1 GB, and searches take so long that they seem to hang.
+
+   If that has happened, add the folder, and remove the saved index so that it isn't loaded again:
+
+   ```sh
+   sudo systemctl stop grackle-indexd
+   sudo rm -f /var/lib/grackle/index.bin
+   sudo systemctl start grackle-indexd
+   ```
 
 3. Start it, now and at every start of the computer:
 
