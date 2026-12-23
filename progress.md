@@ -58,6 +58,10 @@ What has been done, oldest first. The newest step goes at the end.
    - The menu keeps half-typed searches out of the history, as the entry's menu does, and gives the focus back to where it was.
    - Tried with made-up files in nested sessions: KDE on X11 and GNOME on Wayland.
 
+18. **Kestrel's daemon and index, with their history.** Grackle is to have a daemon of its own, so that it doesn't depend on the Kestrel project. This step only brings the code in; nothing uses it yet.
+   - The base is Kestrel 0.9.43, `caec5b7cbc59d9fd83b85d61f63ceebc9dffdee2`.
+   - Kestrel's whole history is merged with its original commits, so that the hashes are the same as upstream's and later fixes can be cherry-picked. One commit on top of it moves the files into place, unchanged, and leaves out the rest. It comes before the merge, because `git log --follow` doesn't see a file that is moved in a merge.
+
 ## Later
 
 - A Preferences dialog, for what is in `src/settings.rs` now.
