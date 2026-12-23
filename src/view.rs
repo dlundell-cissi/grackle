@@ -15,8 +15,8 @@ use crate::theme;
 use ashpd::WindowIdentifier;
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, StyledText, Subscription, Task, Window, WindowBounds,
-    WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, svg,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText, Subscription, Task, Window,
+    WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, svg,
 };
 use kestrel_index::Sort;
 use kestrel_index::proto::{Hit, Request, Response};
@@ -31,6 +31,10 @@ const HEADER_H: f32 = 30.;
 const STATUS_H: f32 = 28.;
 const ROW_H: f32 = 25.;
 const SCROLLBAR_W: f32 = 14.;
+/// Around the search entry.
+const SEARCH_PADDING: f32 = 4.;
+/// A row in the list of recent searches.
+const RECENT_H: f32 = 27.;
 const MIN_THUMB_H: f64 = 28.;
 /// Between the mouse and the tooltip.
 const TOOLTIP_GAP: f32 = 16.;
@@ -46,6 +50,7 @@ actions!(
         Older,
         Newer,
         Search,
+        ToggleRecent,
         Up,
         Down,
         PageUp,
@@ -67,6 +72,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", Older, entry),
         KeyBinding::new("down", Newer, entry),
         KeyBinding::new("enter", Search, entry),
+        KeyBinding::new("alt-down", ToggleRecent, entry),
+        KeyBinding::new("alt-up", ToggleRecent, entry),
         KeyBinding::new("menu", OpenMenu, entry),
         KeyBinding::new("shift-f10", OpenMenu, entry),
         KeyBinding::new("up", Up, list),
@@ -108,6 +115,15 @@ struct Recall {
     at: usize,
     /// What was in the entry before.
     draft: SharedString,
+}
+
+/// The open list of recent searches. The entry keeps the keyboard, so that one can type on. That is
+/// also why the list is drawn in the window: a popup would take the keyboard.
+struct Recent {
+    /// A copy, as in `Recall`.
+    list: Vec<String>,
+    active: Option<usize>,
+    scroll: ScrollHandle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,6 +226,7 @@ pub struct SearchView {
     /// Why the last command from the menu failed.
     notice: Option<String>,
     recall: Option<Recall>,
+    recent: Option<Recent>,
     /// The history was cleared with the search that is still in the entry, which must not bring that back.
     cleared: bool,
     /// The window as it was last drawn, unless it was maximized.
@@ -228,6 +245,7 @@ impl SearchView {
             this.failures = 0;
             this.notice = None;
             this.cleared = false;
+            this.recent = None;
             if this.recall.as_ref().is_some_and(|r| r.list[r.at] != query.as_ref()) {
                 this.recall = None; // it was edited
             }
@@ -235,7 +253,9 @@ impl SearchView {
             this.set_selected(None);
             this.start_search(typing_delay(&query), false, cx);
         });
-        let left = cx.on_blur(&input.focus_handle(cx), window, |this, _, cx| {
+        let left = cx.on_blur(&input.focus_handle(cx), window, |this, window, cx| {
+            // GPUI tells this while it draws, and would ignore that the window has to be drawn again
+            cx.defer_in(window, |this, _, cx| this.close_recent(cx));
             // its own menu takes the keyboard, but that doesn't end the search
             if !this.menu.as_ref().is_some_and(|m| matches!(m.target, Target::Entry)) {
                 this.record(cx);
@@ -263,6 +283,7 @@ impl SearchView {
             menu: None,
             notice: None,
             recall: None,
+            recent: None,
             cleared: false,
             bounds: None,
             fitted: false,
@@ -469,6 +490,7 @@ impl SearchView {
     /// Enter in the search entry searches at once: it cuts a wait short, or repeats a finished search
     /// to pick up changes on disk.
     fn search_now(&mut self, cx: &mut Context<Self>) {
+        self.close_recent(cx);
         self.record(cx);
         self.recall = None; // the recalled search is the current one now
         match self.phase {
@@ -505,6 +527,9 @@ impl SearchView {
     }
 
     fn older(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recent.is_some() {
+            return self.step_recent(false, cx);
+        }
         if !cx.global::<Settings>().keep_history {
             return;
         }
@@ -526,6 +551,9 @@ impl SearchView {
     }
 
     fn newer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recent.is_some() {
+            return self.step_recent(true, cx);
+        }
         let Some(r) = &mut self.recall else { return };
         let first = usize::from(r.list[0] == r.draft.trim());
         if r.at > first {
@@ -542,6 +570,61 @@ impl SearchView {
         }
     }
 
+    /// Open or close the list of recent searches.
+    fn toggle_recent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recent.is_some() {
+            return self.close_recent(cx);
+        }
+        let list = cx.global::<Store>().history().to_vec();
+        if cx.global::<Settings>().keep_history && !list.is_empty() {
+            self.focus_handle(cx).focus(window, cx);
+            self.recent = Some(Recent {
+                list,
+                active: None,
+                scroll: ScrollHandle::new(),
+            });
+            cx.notify();
+        }
+    }
+
+    fn close_recent(&mut self, cx: &mut Context<Self>) {
+        if self.recent.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Up and Down in the open list go round at the ends, as in the menus.
+    fn step_recent(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(recent) = &mut self.recent else { return };
+        let n = recent.list.len();
+        let ix = match recent.active {
+            Some(ix) if forward => (ix + 1) % n,
+            Some(ix) => (ix + n - 1) % n,
+            None if forward => 0,
+            None => n - 1,
+        };
+        recent.active = Some(ix);
+        recent.scroll.scroll_to_item(ix);
+        cx.notify();
+    }
+
+    /// Search for a recent search again, as if it was typed and Enter was pressed.
+    fn pick_recent(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(recent) = self.recent.take() else { return };
+        self.input.update(cx, |i, cx| i.set_text(&recent.list[ix], window, cx));
+        // after the entry has told of the change, which starts a search that may wait
+        cx.defer_in(window, |this, _, cx| this.search_now(cx));
+        cx.notify();
+    }
+
+    /// Enter in the search entry.
+    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.recent.as_ref().and_then(|r| r.active) {
+            Some(ix) => self.pick_recent(ix, window, cx),
+            None => self.search_now(cx),
+        }
+    }
+
     /// What is in the entry was a search, not only the start of one: remember it.
     fn record(&self, cx: &mut App) {
         if cx.global::<Settings>().keep_history && !self.cleared {
@@ -553,6 +636,7 @@ impl SearchView {
     fn clear_history(&mut self, cx: &mut Context<Self>) {
         cx.global_mut::<Store>().clear_history();
         self.recall = None;
+        self.recent = None;
         self.cleared = true;
         cx.notify();
     }
@@ -581,6 +665,7 @@ impl SearchView {
 
     /// Open the context menu of the search entry.
     fn open_entry_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_recent(cx);
         self.focus_handle(cx).focus(window, cx);
         let input = self.input.clone();
         let menu = cx.new(|cx| {
@@ -962,7 +1047,8 @@ impl SearchView {
     fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let empty = self.input.read(cx).text().is_empty();
         let c = theme::colors(cx);
-        div().h(px(SEARCH_H)).flex_none().p(px(4.)).child(
+        let any_recent = !cx.global::<Store>().history().is_empty();
+        div().h(px(SEARCH_H)).flex_none().p(px(SEARCH_PADDING)).child(
             div()
                 .size_full()
                 .flex()
@@ -995,7 +1081,77 @@ impl SearchView {
                             .on_click(cx.listener(|this, _, w, cx| this.clear(w, cx)))
                             .child(svg().path("clear.svg").size(px(16.)).text_color(c.text)),
                     )
+                })
+                .when(cx.global::<Settings>().keep_history, |d| {
+                    d.child(
+                        div()
+                            .id("recent")
+                            .w(px(24.))
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(self.recent.is_some(), |d| d.bg(c.hover))
+                            .when(any_recent, |d| d.hover(|s| s.bg(c.hover)))
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle_recent(w, cx)))
+                            .child(svg().path("down.svg").size(px(16.)).text_color(if any_recent { c.text } else { c.dim_text })),
+                    )
                 }),
+        )
+    }
+
+    /// The list of recent searches, below the entry and as wide.
+    fn render_recent(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let recent = self.recent.as_ref()?;
+        let c = theme::colors(cx);
+        let area = frame::area(window);
+        // over the lower edge of the entry, so that there is one line between them
+        let top = px(frame::insets(window).0 + SEARCH_H - SEARCH_PADDING - 1.);
+        let rows = recent.list.iter().enumerate().map(|(ix, query)| {
+            div()
+                .id(ix)
+                .flex_none()
+                .h(px(RECENT_H))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .when(recent.active == Some(ix), |d| d.bg(c.row_selected))
+                .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| {
+                    if let Some(recent) = this.recent.as_mut().filter(|r| r.active != Some(ix)) {
+                        recent.active = Some(ix);
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, w, cx| this.pick_recent(ix, w, cx)))
+                .child(div().flex_1().min_w_0().truncate().child(text::printable(query)))
+        });
+        let list = div()
+            .id("recent searches")
+            .absolute()
+            .left(area.left())
+            .top(top)
+            .w(area.size.width)
+            // the whole list, unless the window is very low
+            .max_h((area.bottom() - top).max(px(RECENT_H)))
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&recent.scroll)
+            .bg(c.window)
+            .border_1()
+            .border_color(c.border)
+            .shadow_md()
+            .occlude()
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .children(rows);
+        // covers the window, so that a press outside the list closes it and does nothing else
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_any_mouse_down(cx.listener(|this, _, _, cx| this.close_recent(cx)))
+                .child(list),
         )
     }
 
@@ -1061,7 +1217,9 @@ impl SearchView {
 
         row.when(selected, |d| d.bg(c.row_selected))
             // the menu and a tooltip would lie over each other
-            .when(self.menu.is_none(), |d| d.tooltip(move |_, cx| cx.new(|_| PathTooltip(path.clone())).into()))
+            .when(self.menu.is_none() && self.recent.is_none(), |d| {
+                d.tooltip(move |_, cx| cx.new(|_| PathTooltip(path.clone())).into())
+            })
             .when(!selected, |d| d.hover(|s| s.bg(c.row_hover)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -1309,7 +1467,8 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &SwitchFocus, w, cx| this.switch_focus(w, cx)))
             .on_action(cx.listener(|this, _: &Older, w, cx| this.older(w, cx)))
             .on_action(cx.listener(|this, _: &Newer, w, cx| this.newer(w, cx)))
-            .on_action(cx.listener(|this, _: &Search, _, cx| this.search_now(cx)))
+            .on_action(cx.listener(|this, _: &Search, w, cx| this.enter(w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleRecent, w, cx| this.toggle_recent(w, cx)))
             .on_action(cx.listener(|this, _: &Up, w, cx| this.step(-1, w, cx)))
             .on_action(cx.listener(|this, _: &Down, w, cx| this.step(1, w, cx)))
             .on_action(cx.listener(move |this, _: &PageUp, w, cx| this.step(-page, w, cx)))
@@ -1320,7 +1479,9 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, Run(command), w, cx| this.run_on_selected(command.clone(), w, cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, w, cx| this.open_menu_with_key(w, cx)))
             .on_action(cx.listener(|this, _: &Escape, w, cx| {
-                if cx.global::<Settings>().esc_closes {
+                if this.recent.is_some() {
+                    this.close_recent(cx);
+                } else if cx.global::<Settings>().esc_closes {
                     w.remove_window();
                 } else {
                     this.clear(w, cx);
@@ -1347,6 +1508,7 @@ impl Render for SearchView {
             .relative()
             .child(frame::frame(content, title, window, cx))
             .children(menu)
+            .children(self.render_recent(window, cx))
     }
 }
 
@@ -1519,6 +1681,99 @@ mod tests {
     }
 
     #[gpui::test]
+    fn recent_searches(cx: &mut TestAppContext) {
+        let file = TempFile::new("recent");
+        let mut store = file.store();
+        for query in ["third", "content:second", "first"] {
+            store.record(query);
+        }
+        set_up(store, cx);
+        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new(String::new(), window, cx));
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+
+        let saved = || file.store().history().to_vec();
+        let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text().to_string());
+        // whether the list is open, and its active row
+        let open = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.recent.as_ref().map(|r| r.active));
+        let keys = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+        let click = |x, y, cx: &mut VisualTestContext| {
+            cx.simulate_click(point(px(x), px(y)), Default::default());
+            cx.run_until_parked();
+        };
+        let button = (884., 19.);
+
+        // the button opens and closes the list, and gives the entry the focus
+        keys("tab", cx);
+        click(button.0, button.1, cx);
+        assert_eq!(open(cx), Some(None));
+        view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
+        click(button.0, button.1, cx);
+        assert_eq!(open(cx), None);
+
+        // a click on a row searches for it at once, also for contents, and puts it first
+        click(button.0, button.1, cx);
+        click(200., 33. + 1. + 27. * 1.5, cx);
+        assert_eq!((open(cx), text(cx).as_str()), (None, "content:second"));
+        view.read_with(cx, |v, _| assert_eq!(v.results.as_ref().unwrap().req.q, "content:second"));
+        assert_eq!(saved(), ["content:second", "first", "third"]);
+
+        // so does Enter on a row; the arrows go round and leave the entry alone
+        keys("alt-down up", cx);
+        assert_eq!((open(cx), text(cx).as_str()), (Some(Some(2)), "content:second"));
+        keys("down down", cx);
+        assert_eq!(open(cx), Some(Some(1)));
+        keys("enter", cx);
+        assert_eq!((open(cx), text(cx).as_str()), (None, "first"));
+        assert_eq!(saved(), ["first", "content:second", "third"]);
+
+        // Escape, typing, Tab and a press elsewhere close only the list
+        keys("alt-down down escape", cx);
+        assert_eq!((open(cx), text(cx).as_str(), cx.windows().len()), (None, "first", 1));
+        keys("alt-down", cx);
+        cx.simulate_input("s");
+        cx.run_until_parked();
+        assert_eq!((open(cx), text(cx).as_str()), (None, "firsts"));
+        keys("alt-down tab", cx);
+        assert_eq!(open(cx), None);
+        view.update_in(cx, |v, window, _| {
+            assert!(v.list.is_focused(window));
+            v.set_selected(None);
+        });
+        click(button.0, button.1, cx);
+        click(200., 400., cx);
+        assert_eq!(open(cx), None);
+        view.read_with(cx, |v, _| assert_eq!(v.selected, None));
+
+        // Enter without a row searches for what is in the entry
+        keys("alt-down enter", cx);
+        assert_eq!((open(cx), text(cx).as_str()), (None, "firsts"));
+
+        // in a low window the list scrolls
+        cx.simulate_resize(size(px(900.), px(100.)));
+        keys("alt-down up", cx);
+        click(200., 100. - 4. - 1. - 13., cx);
+        assert_eq!(text(cx), "third");
+
+        // there is nothing to open without a history
+        keys("alt-down ctrl-shift-delete", cx);
+        assert_eq!(open(cx), None);
+        keys("alt-down", cx);
+        assert_eq!(open(cx), None);
+        cx.update(|_, cx| {
+            cx.global_mut::<Store>().record("kept");
+            cx.global_mut::<Settings>().keep_history = false;
+        });
+        keys("alt-down", cx);
+        assert_eq!(open(cx), None);
+    }
+
+    #[gpui::test]
     fn search_scroll_and_errors(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
         let (view, cx) = cx.add_window_view(|window, cx| SearchView::new(String::new(), window, cx));
@@ -1638,7 +1893,7 @@ mod tests {
         view.read_with(cx, |v, _| assert_eq!((v.phase, v.selected), (Phase::Idle, Some(0))));
 
         // the clear button empties the entry and lists everything again
-        cx.simulate_click(point(px(882.), px(19.)), Default::default());
+        cx.simulate_click(point(px(858.), px(19.)), Default::default());
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert_eq!((v.error.clone(), v.results.as_ref().unwrap().req.q.as_str()), (None, "")));
 

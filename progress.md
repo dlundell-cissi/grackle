@@ -38,6 +38,13 @@ What has been done, oldest first. The newest step goes at the end.
    - The daemon looks the files up, because only the pages that were on screen are loaded. The limit is the same 50,000 files as for one type. With more, nothing is selected and the status bar says so, because a command on only a part of them would be a trap.
    - The answer takes a moment, so a file command that is pressed before it is there now waits for it. Otherwise a quick Ctrl+A, Ctrl+C would copy one file. This goes for "Select All of This Type" too.
    - Tried with 1,200 and 60,000 made-up results in nested KDE and GNOME sessions, on Wayland and X11.
+15. **A list of recent searches.** An arrow at the right end of the search entry opens the history below it, as in Everything; Alt+Down and Alt+Up do the same. Up and Down choose one and Enter or a click searches for it at once, which also makes it the newest.
+   - The list is drawn in the window, not in a popup like the menus. A popup takes the keyboard, and here one should be able to type on. It also avoids the fault with quick keys on GNOME (step 13).
+   - While the list is open, Up and Down move in it and leave the entry alone. Esc closes only the list. Typing, Tab and a click elsewhere close it too, and that click does nothing else.
+   - Text that was typed but not searched for is dropped when a recent search is chosen, so that half-typed searches stay out of the history.
+   - The arrow is dimmed without a history, and gone when `keep_history` is off.
+   - GPUI reports a lost focus while it draws, and ignores a request to draw again that is made then. The list is therefore closed just after, or it would stay on screen after Tab.
+   - Tried with made-up searches in nested sessions: KDE on X11 and GNOME on Wayland.
 
 ## Later
 

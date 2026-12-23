@@ -19,7 +19,7 @@ use std::borrow::Cow;
 
 struct Assets;
 
-const ASSETS: [(&str, &[u8]); 9] = [
+const ASSETS: [(&str, &[u8]); 10] = [
     ("folder.svg", include_bytes!("../assets/folder.svg")),
     ("file.svg", include_bytes!("../assets/file.svg")),
     ("minimize.svg", include_bytes!("../assets/minimize.svg")),
@@ -28,6 +28,7 @@ const ASSETS: [(&str, &[u8]); 9] = [
     ("clear.svg", include_bytes!("../assets/clear.svg")),
     ("close.svg", include_bytes!("../assets/close.svg")),
     ("search.svg", include_bytes!("../assets/search.svg")),
+    ("down.svg", include_bytes!("../assets/down.svg")),
     ("icon.svg", include_bytes!("../data/se.cissikatt.grackle.svg")),
 ];
 

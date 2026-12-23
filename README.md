@@ -28,6 +28,7 @@ In the search entry, besides the usual keys for editing text:
 |---|---|
 | Enter | searches again |
 | Up, Down | goes to older and newer searches |
+| Alt+Down, Alt+Up | opens or closes the list of recent searches |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cuts, copies, pastes, selects all |
 | Menu, Shift+F10 | opens the entry's context menu |
 | Middle click | pastes what was last selected, in any program |
@@ -57,8 +58,9 @@ Grackle remembers the size of its window and the last 10 searches in `$XDG_STATE
 
 - A search is remembered when Enter is pressed, when a result is opened, when the search entry loses the focus and when Grackle closes; not while typing.
 - In the search entry, Up recalls older searches and Down goes back, at last to what was typed before.
+- The arrow at the right end of the entry opens a list of the remembered searches, the newest first. Click one, or choose with Up and Down and press Enter, to search for it again. Typing, Esc, Tab or a click elsewhere closes the list.
 - Ctrl+Shift+Delete clears the history, and nothing else in the file. What is in the entry then is not remembered unless it is changed.
-- `keep_history` in `src/settings.rs` switches the history off. Searches that were saved before stay until they are cleared.
+- `keep_history` in `src/settings.rs` switches the history off, and removes the arrow. Searches that were saved before stay until they are cleared.
 - A file that Grackle can't understand is renamed to `state.broken.toml`. Clearing the history leaves that one alone, so searches in it stay until you delete it.
 
 ## Context menu
