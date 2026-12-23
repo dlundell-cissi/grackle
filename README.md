@@ -52,6 +52,12 @@ Tab selects the first visible result if none is selected, and the whole search o
 
 Whether Esc quits or clears the search is set in `src/settings.rs`, until there is a Preferences dialog.
 
+## Sizes
+
+Sizes are decimal: 1 KB is 1000 bytes, 1 MB is 1000 KB, and so on. This goes for the sizes that Grackle shows and for filters such as `size:>1mb` or `size:1.5gb..2gb`.
+
+The daemon itself counts in 1024s, so Grackle turns the units into bytes before it sends a search. The named sizes, such as `size:large`, are the daemon's own and still binary.
+
 ## Search history and window
 
 Grackle remembers the size of its window and the last 10 searches in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is.

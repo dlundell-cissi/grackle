@@ -1,5 +1,6 @@
 //! Blocking kestrel-indexd client (see docs/protocol.md). Call it from the background executor.
 
+use crate::units;
 use kestrel_index::proto::{Request, Response, socket_path};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::Shutdown;
@@ -59,9 +60,14 @@ impl Conn {
         Ok((conn, resp))
     }
 
-    /// After `Error::Down`, drop the connection.
+    /// Sizes in `req` are decimal, and `req` stays as it was typed; only what is sent has them in
+    /// bytes. After `Error::Down`, drop the connection.
     pub fn ask(&mut self, req: &Request) -> Result<Response, Error> {
-        let reply = self.round_trip(req).map_err(|_| Error::Down)?;
+        let req = Request {
+            q: units::sizes_to_bytes(&req.q),
+            ..req.clone()
+        };
+        let reply = self.round_trip(&req).map_err(|_| Error::Down)?;
         let resp: Response = serde_json::from_slice(&reply).map_err(|e| Error::Query(format!("Unexpected answer from the search service: {e}")))?;
         // `error` is set while indexing too, so this check comes first
         if resp.indexing {
@@ -84,5 +90,27 @@ impl Conn {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         Ok(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sends_sizes_in_bytes() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let daemon = std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(&theirs).read_line(&mut line).unwrap();
+            (&theirs).write_all(b"{\"total\":0,\"hits\":[]}\n").unwrap();
+            serde_json::from_str::<Request>(&line).unwrap().q
+        });
+        let req = Request {
+            q: "size:>1mb".into(),
+            ..Default::default()
+        };
+        Conn(BufReader::new(ours)).ask(&req).unwrap();
+        assert_eq!(daemon.join().unwrap(), "size:>1000000");
     }
 }

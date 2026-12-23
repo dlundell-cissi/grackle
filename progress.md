@@ -45,6 +45,11 @@ What has been done, oldest first. The newest step goes at the end.
    - The arrow is dimmed without a history, and gone when `keep_history` is off.
    - GPUI reports a lost focus while it draws, and ignores a request to draw again that is made then. The list is therefore closed just after, or it would stay on screen after Tab.
    - Tried with made-up searches in nested sessions: KDE on X11 and GNOME on Wayland.
+16. **Decimal sizes.** 1 KB is now 1000 bytes, both in the sizes that are shown and in `size:` filters.
+   - The daemon counts in 1024s, but also takes plain bytes. `src/units.rs` therefore turns `size:>1mb` into `size:>1000000` just before a search is sent. That needs no daemon of our own; forking Kestrel is left for when larger changes are wanted.
+   - The entry, the history and the daemon's error messages keep what was typed.
+   - It splits a search into terms as the daemon does, so text in `content:` or in an unknown modifier is left alone. A test runs the results through the daemon's own parser.
+   - Named sizes such as `size:large` still have the daemon's binary limits.
 
 ## Later
 

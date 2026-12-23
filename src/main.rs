@@ -12,6 +12,7 @@ mod settings;
 mod state;
 mod text;
 mod theme;
+mod units;
 mod view;
 
 use gpui::{App, AssetSource, Focusable, SharedString, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, prelude::*};

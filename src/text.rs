@@ -62,12 +62,12 @@ pub fn thousands(n: u64) -> String {
     out
 }
 
-/// Whole KB, rounded up, like Everything's size column.
+/// Whole KB of 1000 bytes, rounded up, like Everything's size column.
 pub fn size_kb(bytes: u64) -> String {
-    format!("{} KB", thousands(bytes.div_ceil(1024)))
+    format!("{} KB", thousands(bytes.div_ceil(1000)))
 }
 
-/// Three significant digits, for the status bar: "61.8 KB", "138 GB".
+/// Three significant digits, for the status bar: "63.3 KB", "138 GB".
 pub fn size_short(bytes: u64) -> String {
     let mut n = bytes as f64;
     let mut unit = "bytes";
@@ -75,7 +75,7 @@ pub fn size_short(bytes: u64) -> String {
         if n < 1000. {
             break;
         }
-        n /= 1024.;
+        n /= 1000.;
         unit = u;
     }
     let decimals = match n {
@@ -184,9 +184,9 @@ mod tests {
     #[test]
     fn sizes() {
         assert_eq!(size_kb(1), "1 KB");
-        assert_eq!(size_kb(91_445_248), "89\u{a0}302 KB");
-        assert_eq!(size_short(63_283), "61.8 KB");
+        assert_eq!(size_kb(91_445_248), "91\u{a0}446 KB");
+        assert_eq!(size_short(63_283), "63.3 KB");
         assert_eq!(size_short(512), "512 bytes");
-        assert_eq!(size_short(4_703_286_229_754), "4.28 TB");
+        assert_eq!(size_short(4_703_286_229_754), "4.70 TB");
     }
 }
