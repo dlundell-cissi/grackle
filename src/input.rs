@@ -4,7 +4,7 @@ use crate::theme;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size, svg,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -489,7 +489,9 @@ impl Element for TextElement {
 }
 
 impl Render for SearchInput {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = theme::colors(cx);
+        let hint = self.content.is_empty() && !self.focus.is_focused(window);
         div()
             .key_context("SearchInput")
             .track_focus(&self.focus)
@@ -497,8 +499,8 @@ impl Render for SearchInput {
             .size_full()
             .flex()
             .items_center()
-            .overflow_hidden()
-            .text_color(theme::colors(cx).strong_text)
+            .gap(px(6.))
+            .text_color(c.strong_text)
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::copy))
@@ -520,7 +522,32 @@ impl Render for SearchInput {
             .on_action(cx.listener(|this, _: &SelectEnd, w, cx| this.select_to(this.content.len(), w, cx)))
             .on_action(cx.listener(|this, _: &SelectAll, w, cx| this.select_all(w, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .child(TextElement(cx.entity()))
+            .child(svg().path("search.svg").flex_none().size(px(16.)).text_color(c.text))
+            .child(
+                // clips a long query, so that it doesn't scroll over the magnifier
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(TextElement(cx.entity()))
+                    .when(hint, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "hint".into())
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .whitespace_nowrap()
+                                .text_color(c.dim_text)
+                                .child("Search..."),
+                        )
+                    }),
+            )
     }
 }
 
@@ -543,7 +570,10 @@ mod tests {
         cx.simulate_resize(size(px(400.), px(30.)));
         cx.run_until_parked();
         let selected = |cx: &mut gpui::VisualTestContext| input.read_with(cx, |i, _| i.selected.clone());
-        let x = input.read_with(cx, |i, _| i.painted.as_ref().unwrap().0.x_for_index(6));
+        let x = input.read_with(cx, |i, _| {
+            let (line, painted) = i.painted.as_ref().unwrap();
+            painted.left() + line.x_for_index(6)
+        });
         let left = MouseButton::Left;
 
         cx.simulate_mouse_down(point(x, px(15.)), left, Default::default());
@@ -556,5 +586,29 @@ mod tests {
         cx.simulate_mouse_move(point(x, px(15.)), None, Default::default());
         cx.simulate_mouse_move(point(px(300.), px(15.)), left, Default::default());
         assert_eq!(selected(cx), 0..6, "a drag that began elsewhere selects nothing");
+    }
+
+    /// The hint is there only while the entry is empty and doesn't have the focus.
+    #[gpui::test]
+    fn hint(cx: &mut TestAppContext) {
+        cx.update(|cx| theme::apply(&theme::System::default(), cx));
+        let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("".into(), cx));
+        cx.simulate_resize(size(px(400.), px(30.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("hint").is_some());
+
+        // a click on the magnifier focuses the entry too
+        cx.simulate_click(point(px(8.), px(15.)), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("hint").is_none(), "empty, but focused");
+
+        input.update_in(cx, |i, window, cx| i.set_text("report", window, cx));
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("hint").is_none(), "unfocused, but not empty");
+
+        input.update_in(cx, |i, window, cx| i.clear(window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("hint").is_some());
     }
 }
