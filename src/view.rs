@@ -174,6 +174,10 @@ struct Marked {
 /// The most files to select at once.
 const MAX_MARKED: usize = 50_000;
 
+fn too_many(total: usize) -> String {
+    format!("{} files are too many to select. Narrow the search first", text::thousands(total as u64))
+}
+
 pub struct SearchView {
     input: Entity<SearchInput>,
     /// Of the results. The search entry has its own.
@@ -196,8 +200,10 @@ pub struct SearchView {
     selected: Option<usize>,
     /// Selected as well, together with that row.
     marked: Option<Arc<Marked>>,
-    /// The search for files to mark.
+    /// The search for files to mark, while it runs.
     marking: Option<Task<()>>,
+    /// A key that was pressed meanwhile. It is meant for all of those files.
+    queued: Option<Command>,
     /// While the scrollbar is dragged: where on the thumb it was grabbed.
     drag: Option<f64>,
     menu: Option<OpenedMenu>,
@@ -252,6 +258,7 @@ impl SearchView {
             selected: None,
             marked: None,
             marking: None,
+            queued: None,
             drag: None,
             menu: None,
             notice: None,
@@ -442,6 +449,7 @@ impl SearchView {
         self.selected = ix;
         self.marked = None;
         self.marking = None;
+        self.queued = None;
     }
 
     fn select(&mut self, ix: usize, window: &Window, cx: &mut Context<Self>) {
@@ -706,6 +714,13 @@ impl SearchView {
 
     /// For the keys that do the same as the menu.
     fn run_on_selected(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if command == Command::SelectAll {
+            return self.select_all(window, cx); // needs no selected row
+        }
+        if self.marking.is_some() {
+            self.queued = Some(command);
+            return;
+        }
         let Some(path) = self.selected_hit().map(|h| h.path.clone()) else { return };
         self.notice = None;
         let trash = command == Command::Trash;
@@ -734,7 +749,8 @@ impl SearchView {
         // only the program chooser needs it, to stay on top of this window
         let handles = (command == Command::OpenWith).then(|| raw_handles(window)).flatten();
         match command {
-            Command::SelectType => return self.select_type(&target, cx),
+            Command::SelectAll => return self.select_all(window, cx),
+            Command::SelectType => return self.select_type(&target, window, cx),
             // This ends in ShowItems of org.freedesktop.FileManager1, by way of the desktop portal. A
             // direct call can't bring a file manager that is already open to the front: that takes an
             // activation token, which only GPUI can get.
@@ -796,7 +812,7 @@ impl SearchView {
                     this.update(cx, |this, cx| this.after_trash(cx)).ok();
                     done
                 }
-                (Command::OpenFolder | Command::SelectType | Command::Edit(_), _) => Ok(()),
+                (Command::OpenFolder | Command::SelectAll | Command::SelectType | Command::Edit(_), _) => Ok(()),
             };
             this.update(cx, |this, cx| {
                 this.notice = done.err();
@@ -814,18 +830,42 @@ impl SearchView {
         self.start_search(Duration::from_millis(300), true, cx);
     }
 
-    /// Select every result with the same extension as `path`, or every folder if it is one. The
-    /// daemon looks them up, because only the pages that were on screen are here.
-    fn select_type(&mut self, path: &str, cx: &mut Context<Self>) {
+    fn select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = self.results.as_ref().filter(|r| r.total > 0) else { return };
+        let (q, total) = (r.req.q.clone(), r.total);
+        self.notice = None;
+        if total > MAX_MARKED {
+            self.notice = Some(too_many(total));
+            return cx.notify();
+        }
+        // the keys and the menu need a row to start from
+        if self.selected.is_none() {
+            self.select(self.top.ceil() as usize, window, cx);
+        }
+        self.mark(q, |_| true, window, cx);
+    }
+
+    /// Select every result with the same extension as `path`, or every folder if it is one.
+    fn select_type(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(r), Some(hit)) = (&self.results, self.selected_hit()) else { return };
         let kind = text::kind(path, hit.dir);
+        let q = text::of_kind(&r.req.q, &kind);
+        // the daemon's filter can be wider, see `of_kind`
+        self.mark(q, move |h| text::kind(&h.path, h.dir) == kind, window, cx);
+    }
+
+    /// Select the results of `q` that `wanted` accepts. The daemon looks them up, because only the
+    /// pages that were on screen are here.
+    fn mark(&mut self, q: String, wanted: impl Fn(&Hit) -> bool + Send + 'static, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = &self.results else { return };
         let req = Request {
-            q: text::of_kind(&r.req.q, &kind),
+            q,
             offset: 0,
             limit: Some(MAX_MARKED),
             ..r.req.clone()
         };
-        self.marking = Some(cx.spawn(async move |this, cx| {
+        self.queued = None;
+        self.marking = Some(cx.spawn_in(window, async move |this, cx| {
             let found = cx.background_executor().spawn(async move {
                 let resp = match Conn::search(&req, &Cancel::default()) {
                     Ok((_, resp)) => resp,
@@ -833,20 +873,25 @@ impl SearchView {
                     Err(_) => return Err("The search service didn't answer".to_string()),
                 };
                 if resp.total > MAX_MARKED {
-                    let n = text::thousands(resp.total as u64);
-                    return Err(format!("{n} files are too many to select. Narrow the search first"));
+                    return Err(too_many(resp.total));
                 }
-                // the daemon's filter can be wider, see `of_kind`
-                let paths: Vec<_> = resp.hits.into_iter().filter(|h| text::kind(&h.path, h.dir) == kind).map(|h| h.path).collect();
+                let paths: Vec<_> = resp.hits.into_iter().filter(|h| wanted(h)).map(|h| h.path).collect();
                 Ok(Marked {
                     set: paths.iter().cloned().collect(),
                     paths,
                 })
             });
             let found = found.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
+                this.marking = None;
+                let queued = this.queued.take();
                 match found {
-                    Ok(marked) => this.marked = Some(Arc::new(marked)),
+                    Ok(marked) => {
+                        this.marked = Some(Arc::new(marked));
+                        if let Some(command) = queued {
+                            this.run_on_selected(command, window, cx);
+                        }
+                    }
                     Err(e) => this.notice = Some(e),
                 }
                 cx.notify();
@@ -1699,7 +1744,7 @@ mod tests {
         // all of one type are selected, too many are not, and the next click selects one again
         let marked = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.marked.as_ref().map(|m| m.paths.len()));
         cx.simulate_click(point(px(200.), px(68. + 60.)), Default::default());
-        view.update(cx, |v, cx| v.select_type("/d/-2", cx));
+        view.update_in(cx, |v, window, cx| v.select_type("/d/-2", window, cx));
         cx.run_until_parked();
         assert_eq!(marked(&view, cx), None);
         view.read_with(cx, |v, _| assert!(v.notice.as_ref().unwrap().contains("too many")));
@@ -1707,9 +1752,41 @@ mod tests {
         cx.simulate_input("few");
         cx.run_until_parked();
         cx.simulate_keystrokes("tab");
-        view.update(cx, |v, cx| v.select_type("/d/few-0", cx));
+        view.update_in(cx, |v, window, cx| v.select_type("/d/few-0", window, cx));
         cx.run_until_parked();
         assert_eq!(marked(&view, cx), Some(3));
+
+        // Ctrl+A selects all results, or none if they are too many; in the entry it selects the text
+        cx.simulate_keystrokes("home");
+        assert_eq!(marked(&view, cx), None);
+        cx.simulate_keystrokes("ctrl-a");
+        cx.run_until_parked();
+        assert_eq!((marked(&view, cx), selected(&view, cx).unwrap()), (Some(3), "/d/few-0".into()));
+        // a command that comes before the answer waits for it
+        view.update_in(cx, |v, window, cx| {
+            v.set_selected(None);
+            v.notice = None;
+            v.run_on_selected(Command::SelectAll, window, cx);
+            v.run_on_selected(Command::Copy, window, cx);
+            assert_eq!((&v.queued, v.marked.is_none()), (&Some(Command::Copy), true));
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!((v.queued.as_ref(), v.notice.as_deref()), (None, Some("The file is no longer there")))
+        });
+        assert_eq!((marked(&view, cx), selected(&view, cx).unwrap()), (Some(3), "/d/few-0".into()));
+        cx.simulate_keystrokes("home tab ctrl-a");
+        cx.run_until_parked();
+        assert_eq!(marked(&view, cx), None);
+        cx.simulate_keystrokes("tab");
+        view.update(cx, |v, _| (v.notice, v.results.as_mut().unwrap().total) = (None, MAX_MARKED + 1));
+        cx.simulate_keystrokes("ctrl-a");
+        cx.run_until_parked();
+        assert_eq!(marked(&view, cx), None);
+        view.read_with(cx, |v, _| assert!(v.notice.as_ref().unwrap().contains("too many")));
+        view.update(cx, |v, _| (v.notice, v.results.as_mut().unwrap().total) = (None, 3));
+        cx.simulate_keystrokes("ctrl-a");
+        cx.run_until_parked();
         right_click(cx, 68. + 30.);
         assert_eq!((marked(&view, cx), selected(&view, cx).unwrap()), (Some(3), "/d/few-1".into()));
         popup(&view, cx).simulate_keystrokes("escape");

@@ -42,6 +42,7 @@ In the results:
 | Enter | opens the selected file |
 | Menu, Shift+F10 | opens the context menu of the selected file |
 | Ctrl+Enter | shows the selected file in the file manager |
+| Ctrl+A | selects all results |
 | Ctrl+C, Ctrl+X, Ctrl+Shift+C | copies or cuts the selected files, or copies their full paths |
 | Delete | moves the selected files to the trash |
 | Alt+Enter | shows the properties of the selected file |
@@ -66,7 +67,7 @@ A right click in the search entry opens a menu for its text: Cut, Copy, Paste, D
 
 A right click on a result opens the menu for files. "Copy" and "Cut" put the file itself on the clipboard, to paste in a file manager.
 
-"Select All of This Type" selects every result with the same extension, or every folder. Copy, Cut and Move to Trash then work on all of them; the menu shows how many. The other commands are for the file that was clicked.
+"Select All" selects every result, also those that are not on screen. "Select All of This Type" selects those with the same extension, or every folder. Neither selects more than 50,000 files: with more, nothing is selected and the status bar says so. Copy, Cut and Move to Trash then work on all of them; the menu shows how many. The other commands are for the file that was clicked.
 
 - "Open With" lists the programs that `gio mime` knows for the file's type, the default one first. "Other Application…" opens the desktop's own dialog, through xdg-desktop-portal.
 - "Scripts" has the user's Nautilus scripts, from `~/.local/share/nautilus/scripts`. It is only there if that folder has any that can be run. They get the same arguments and `NAUTILUS_SCRIPT_…` variables as in Nautilus, except `NAUTILUS_SCRIPT_WINDOW_GEOMETRY`.

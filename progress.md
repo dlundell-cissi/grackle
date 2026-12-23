@@ -34,6 +34,10 @@ What has been done, oldest first. The newest step goes at the end.
    - The menu's popup takes the keyboard from the window, which used to count as leaving the entry. It doesn't save the search now, so half-typed searches stay out of the history.
    - Known fault, in both menus: on GNOME with Wayland, a quick Shift+F10 opens nothing. GPUI takes about 200 ms to show a popup, and GNOME refuses it if both keys are up by then. The Menu key works.
    - Tried in nested KDE and GNOME sessions, on Wayland and X11, with two Grackle windows and `wl-paste` or `xclip` as the other program.
+14. **Select All in the results.** The menu has it above "Select All of This Type", and Ctrl+A does the same when the results have the focus. In the search entry, Ctrl+A still selects the text.
+   - The daemon looks the files up, because only the pages that were on screen are loaded. The limit is the same 50,000 files as for one type. With more, nothing is selected and the status bar says so, because a command on only a part of them would be a trap.
+   - The answer takes a moment, so a file command that is pressed before it is there now waits for it. Otherwise a quick Ctrl+A, Ctrl+C would copy one file. This goes for "Select All of This Type" too.
+   - Tried with 1,200 and 60,000 made-up results in nested KDE and GNOME sessions, on Wayland and X11.
 
 ## Later
 
