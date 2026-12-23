@@ -155,3 +155,29 @@ fn shares_opt_in_with_our_own_option() {
     assert_eq!(paths, ["/nonexistent/ours"]);
     assert!(matches!(resp.shares[0].state, ShareState::Waiting | ShareState::Offline));
 }
+
+#[test]
+fn unknown_options_start_nothing() {
+    let f = Folder::new("options", &["alpha.txt"]);
+    let sock = f.0.join("sock");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_grackle-indexd"))
+        .args(["--no-watch", "--add-share"])
+        .env("GRACKLE_ROOT", f.0.join("files"))
+        .env("GRACKLE_SOCK", &sock)
+        .env("GRACKLE_STATE", f.0.join("index.bin"))
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait().unwrap() {
+            Some(status) => break Some(status),
+            None if start.elapsed() > Duration::from_secs(5) => break None,
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(status.and_then(|s| s.code()), Some(2));
+    assert!(!sock.exists());
+}

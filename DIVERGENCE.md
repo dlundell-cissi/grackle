@@ -15,9 +15,7 @@ Everything on the system has a name of its own, so that both daemons can be inst
 | Saved index | `/var/lib/kestrel/index.bin` | `/var/lib/grackle/index.bin` |
 | Its first bytes | `CHIMIDX` | `GRCKIDX` |
 | Excludes | `/etc/kestrel/excludes` | `/etc/grackle/excludes` |
-| Share passwords | `/etc/kestrel/shares/` | `/etc/grackle/shares/` |
 | Option in fstab | `x-kestrel` | `x-grackle` |
-| Backup of fstab | `/etc/fstab.kestrel-bak` | `/etc/fstab.grackle-bak` |
 | Variables | `KESTREL_*` | `GRACKLE_*` |
 
 The systemd unit is otherwise the same, with all of its hardening.
@@ -34,6 +32,12 @@ The systemd unit is otherwise the same, with all of its hardening.
 - The unused dependency `serde_json` is gone from `grackle-index`.
 - `serde_json` is at 1.0.157, because of three security advisories for 1.0.154.
 - `crates/grackle-indexd/tests/` is new: it runs the real daemon without root.
+
+## Removed from the daemon
+
+- **The HTTP interface** (`--http`, `http.rs`). It was a network service in a root process, and the systemd unit blocked it anyway.
+- **The helper that adds and removes shares** (`--add-share`, `--remove-share`, `share.rs`). It wrote `/etc/fstab` and stored passwords as root, and nothing in Grackle called it. Shares that are in `/etc/fstab` with `x-grackle` are still indexed.
+- Unknown options are now an error. Kestrel's daemon ignores them, so a call to the old helper would have started a second daemon that takes over the socket.
 
 ## Left out
 
@@ -53,11 +57,9 @@ Git finds the renamed files by itself. A commit that also changes files that Gra
 
 ## Features that could go
 
-Nothing has been removed. Sizes are of the release build of the daemon, 3.10 MB in all.
+These are still there, and could be removed.
 
 | Feature | Code | Program | What else it would save |
 |---|---|---|---|
-| HTTP interface (`--http`) | 225 lines | 43 KB | A network service in a root process. The systemd unit already blocks it, so it only works when the daemon is started another way. |
-| Adding and removing shares (`--add-share`) | 267 lines | 100 KB | Code that writes `/etc/fstab` and stores passwords as root. Grackle has nothing that calls it. |
-| Indexing network shares | about 100 lines more, and some 60 in `scan.rs` | 42 KB more | A thread that lists the shares every 3 hours. Local disks don't need it. Without it, files on a NAS can't be found. |
+| Indexing network shares | about 160 lines | 42 KB | A thread that lists the shares every 3 hours. Local disks don't need it. Without it, files on a NAS can't be found. |
 | Searching in files (`content:`) | about 100 lines | not measured | The right to act as any user (`CAP_SETUID`, `CAP_SETGID`), and reading files' contents at all. This is the largest gain in security, but the window supports `content:` today. |

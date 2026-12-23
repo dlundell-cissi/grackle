@@ -4,8 +4,6 @@
 //! queries on a Unix socket filtered to what the caller could see themselves.
 
 mod fan;
-mod http;
-mod share;
 
 use grackle_index::proto::{Hit, MAX_PREFER, Request, Response, ShareState, ShareStatus, socket_path};
 use grackle_index::scan::{load_excludes, local_mounts, network_mounted, network_shares, reconcile, scan_all};
@@ -224,7 +222,11 @@ fn refresh_shares(ix: Arc<RwLock<Index>>, excludes: Vec<PathBuf>, changes: Arc<s
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    share::command(&args);
+    // a mistyped option must not start a daemon, which would take the socket from a running one
+    if let Some(a) = args.iter().find(|a| *a != "--no-watch") {
+        log(format_args!("unknown option {a}; the only one is --no-watch"));
+        std::process::exit(2);
+    }
     let watch = !args.iter().any(|a| a == "--no-watch");
     let excludes = load_excludes(EXCLUDES_FILE.as_ref());
     log(format_args!("excludes: {excludes:?}"));
@@ -266,19 +268,6 @@ fn main() {
         Err(e) => log(format_args!("ignoring snapshot: {e}")),
     }
     let changes = Arc::new(std::sync::atomic::AtomicU64::new(0));
-
-    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
-    if let Some(addr) = flag("--http") {
-        let Some(user) = flag("--http-user") else {
-            log("--http needs --http-user NAME: results are filtered to what that user may see");
-            std::process::exit(1);
-        };
-        if let Err(e) = http::serve(&addr, &user, ix.clone()) {
-            log(e);
-            std::process::exit(1);
-        }
-        log(format_args!("http search on http://{addr}/ as {user}"));
-    }
 
     let (ix2, excludes2, changes2) = (ix.clone(), excludes.clone(), changes.clone());
     std::thread::spawn(move || {

@@ -87,7 +87,7 @@ sudo rm -r /var/lib/grackle /etc/grackle
 sudo systemctl daemon-reload
 ```
 
-`/var/lib/grackle` holds the saved index, with the names of all users' files. `/etc/grackle` holds your excludes, and the passwords of shares that were added with `--add-share`.
+`/var/lib/grackle` holds the saved index, with the names of all users' files. `/etc/grackle` holds your excludes.
 
 ## What the service may do
 

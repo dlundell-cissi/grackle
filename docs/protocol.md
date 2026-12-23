@@ -2,7 +2,7 @@
 
 This document describes everything a client needs to talk to `grackle-indexd`, Grackle's search daemon. The daemon comes from Kestrel 0.9.43 ([DIVERGENCE.md](../DIVERGENCE.md)), and the protocol is still the same; only the names differ. Where the text and the code disagree, the code wins; [Source map](#source-map) lists where each part lives.
 
-Contents: [Overview](#overview) · [Connecting](#connecting) · [Framing](#framing) · [Request](#request) · [Response](#response) · [Paging](#paging) · [Search as you type](#search-as-you-type) · [Query language](#query-language) · [Network shares](#network-shares) · [Fault handling](#fault-handling) · [Example client](#example-client) · [Running a test daemon](#running-a-test-daemon) · [HTTP interface](#http-interface) · [Checklist](#checklist) · [Source map](#source-map)
+Contents: [Overview](#overview) · [Connecting](#connecting) · [Framing](#framing) · [Request](#request) · [Response](#response) · [Paging](#paging) · [Search as you type](#search-as-you-type) · [Query language](#query-language) · [Network shares](#network-shares) · [Fault handling](#fault-handling) · [Example client](#example-client) · [Running a test daemon](#running-a-test-daemon) · [Checklist](#checklist) · [Source map](#source-map)
 
 ## Overview
 
@@ -278,15 +278,6 @@ With no shares to report, the `shares` field is left out.
 
 Shares send no change events. They are re-listed every 3 hours, or at once on `systemctl reload grackle-indexd`. Hits on an `offline` share are returned like any others, so opening one can fail or hang for a while.
 
-### Adding and removing shares
-
-This is not part of the socket protocol. The daemon binary is also a helper for this. Grackle has no page for it yet:
-
-- `pkexec /usr/local/bin/grackle-indexd --add-share`, with four lines on standard input: server, share, user, password. It prints the new mount point.
-- `pkexec /usr/local/bin/grackle-indexd --remove-share MOUNTPOINT`. It only removes shares added this way.
-
-Exit code 0 is success, and 1 is failure with the reason on standard error. 126 or 127 comes from `pkexec` itself, usually because the user cancelled the password prompt. Only SMB is supported, and it needs `cifs-utils`. Never put the password on the command line.
-
 ## Fault handling
 
 Faults come in two kinds: the connection fails, or the reply has an `error`.
@@ -490,17 +481,6 @@ PY
 
 Cases worth testing: no daemon; daemon killed between two pages; no saved index and a large `GRACKLE_ROOT` (gives `indexing`); 33 open connections; `size:>lots`; and a file name with invalid UTF-8.
 
-## HTTP interface
-
-The daemon can also serve searches over HTTP with `--http ADDR:PORT --http-user NAME`. It is off by default and is not recommended for a desktop client: there is no encryption or login, every request searches as the one named user, and there is no paging.
-
-- `GET /api?q=…&sort=…&desc=1&limit=…` returns the same JSON response object.
-- `limit` defaults to 200 and is capped at 100,000.
-- `sort` accepts `name`, `path`, `size`, `mtime` and `ext`. Anything else, including `relevance`, means `name`.
-- Query errors still have HTTP status 200, so check `error`.
-
-The packaged systemd unit allows only Unix sockets (`RestrictAddressFamilies=AF_UNIX`, `PrivateNetwork=yes`), so using HTTP with the installed service requires changing the unit.
-
 ## Checklist
 
 - [ ] Honour `GRACKLE_SOCK`, with `/run/grackle/sock` as the default.
@@ -526,6 +506,5 @@ The packaged systemd unit allows only Unix sockets (`RestrictAddressFamilies=AF_
 | Query language | `crates/grackle-index/src/query.rs` |
 | Sorting, ranking, permissions | `crates/grackle-index/src/lib.rs` |
 | What is indexed | `crates/grackle-index/src/scan.rs` |
-| Share helper, HTTP | `share.rs` and `http.rs` in `crates/grackle-indexd/src/` |
 | Example client | `crates/grackle/src/client.rs` |
 | Tests with a real daemon | `crates/grackle-indexd/tests/private_socket.rs`, and `crates/grackle/src/client.rs` |

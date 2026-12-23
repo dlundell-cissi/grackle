@@ -70,10 +70,11 @@ What has been done, oldest first. The newest step goes at the end.
    - New tests start the real daemon without root and search it, both with the window's client and with plain requests.
    - Tried as an installed service, with 2.5 million files: creating, changing, renaming and deleting files shows up in searches at once, `content:` works, and other users' files stay hidden. The scripted tests don't cover live updates, because those need root.
    - Timeshift snapshots on a second disk made the first index ten times too large for the service's memory limit. `docs/install.md` now says to exclude them.
+20. **A smaller daemon.** The HTTP interface and the helper that adds network shares are gone, about 490 lines that ran as root. The installed service couldn't use the first, and nothing in Grackle called the second. Indexing the shares in `/etc/fstab` and `content:` stay.
+   - The daemon now refuses options that it doesn't know. It used to ignore them, so an old `--add-share` would have started a second daemon in place of the running one.
 
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.
-- Decide which of the daemon's features to keep, see DIVERGENCE.md.
 - `chrono` is no longer maintained; `cargo deny` has an exception for it.
 - A Preferences dialog, for what is in `src/settings.rs` now.
