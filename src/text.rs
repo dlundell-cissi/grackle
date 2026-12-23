@@ -2,6 +2,7 @@
 
 use chrono::{Local, TimeZone};
 use std::ops::Range;
+use std::path::Path;
 
 /// File name and folder of an absolute path.
 pub fn split_path(path: &str) -> (&str, &str) {
@@ -9,6 +10,37 @@ pub fn split_path(path: &str) -> (&str, &str) {
         Some(("", name)) if !name.is_empty() => (name, "/"),
         Some((dir, name)) if !name.is_empty() => (name, dir),
         _ => (path, ""),
+    }
+}
+
+/// What "the same type" means: the extension in lower case, empty if there is none, or a folder.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Folder,
+    File(String),
+}
+
+pub fn kind(path: &str, dir: bool) -> Kind {
+    if dir {
+        return Kind::Folder;
+    }
+    let ext = Path::new(path).extension().unwrap_or_default();
+    Kind::File(ext.to_string_lossy().to_lowercase())
+}
+
+/// Limit `query` to results of `kind`. The answer can hold other kinds too: a query can't say "no
+/// extension", or hold every character that an extension can.
+pub fn of_kind(query: &str, kind: &Kind) -> String {
+    let filter = match kind {
+        Kind::Folder => "folder:".to_string(),
+        Kind::File(ext) if !ext.is_empty() && ext.chars().all(char::is_alphanumeric) => format!("ext:{ext}"),
+        Kind::File(_) => "file:".to_string(),
+    };
+    if query.trim().is_empty() {
+        filter
+    } else {
+        // the space keeps an unfinished `size:` from swallowing the bracket
+        format!("{filter} <{query} >")
     }
 }
 
@@ -118,6 +150,17 @@ mod tests {
 
     fn bold(name: &str, query: &str) -> Vec<String> {
         highlights(name, &highlight_terms(query)).into_iter().map(|r| name[r].to_string()).collect()
+    }
+
+    #[test]
+    fn kinds() {
+        assert_eq!(kind("/d.x/A.PDF", false), Kind::File("pdf".into()));
+        assert_eq!(kind("/d.x/Makefile", false), Kind::File("".into()));
+        assert_eq!(kind("/d/a.pdf", true), Kind::Folder);
+        assert_eq!(of_kind("a|b", &kind("/a.pdf", false)), "ext:pdf <a|b >");
+        assert_eq!(of_kind(" ", &kind("/a.pdf", false)), "ext:pdf");
+        assert_eq!(of_kind("a", &kind("/a.x y", false)), "file: <a >");
+        assert_eq!(of_kind("a", &Kind::Folder), "folder: <a >");
     }
 
     #[test]

@@ -145,10 +145,12 @@ impl SearchInput {
         } else {
             self.selected.clone()
         };
-        if !range.is_empty() {
-            self.marked = None;
-            self.edit(range, "", window, cx);
+        if range.is_empty() {
+            // the window may have a use for the key
+            return cx.propagate();
         }
+        self.marked = None;
+        self.edit(range, "", window, cx);
     }
 
     fn prev_char(&self) -> usize {
@@ -183,12 +185,16 @@ impl SearchInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.selected.clone()].to_string()));
+        if self.selected.is_empty() {
+            return cx.propagate(); // to copy the selected files
         }
+        cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.selected.clone()].to_string()));
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_empty() {
+            return cx.propagate();
+        }
         self.copy(&Copy, window, cx);
         self.delete_to(self.cursor(), window, cx);
     }

@@ -1,19 +1,26 @@
 //! The window: search entry, result columns, status bar.
 
+use crate::activation::{Display, Presses};
 use crate::client::{Cancel, Conn, Error};
+use crate::clipboard;
+use crate::files;
 use crate::frame;
 use crate::input::{Changed, SearchInput};
+use crate::menu::{self, Command, Done, Menu, Run, close_popup};
 use crate::settings::Settings;
 use crate::text;
-use crate::theme::{self, Theme};
+use crate::theme;
+use ashpd::WindowIdentifier;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ScrollEvent, StyledText, Subscription, Task, Window, actions, div, prelude::*, px, svg,
+    AnyElement, App, Context, Div, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, ScrollEvent, StyledText, Subscription, Task, Window, WindowHandle, actions, div, point, popup::PopupNotSupportedError,
+    prelude::*, px, svg,
 };
 use kestrel_index::Sort;
 use kestrel_index::proto::{Hit, Request, Response};
-use std::collections::HashMap;
-use std::path::Path;
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,7 +35,7 @@ const PAGE: usize = 500;
 /// Pages kept in memory while scrolling through a huge result.
 const MAX_PAGES: usize = 100;
 
-actions!(grackle, [Up, Down, PageUp, PageDown, First, Last, Open, Escape, Quit]);
+actions!(grackle, [Up, Down, PageUp, PageDown, First, Last, Open, OpenMenu, Escape, Quit]);
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some("Grackle");
@@ -40,6 +47,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-home", First, c),
         KeyBinding::new("ctrl-end", Last, c),
         KeyBinding::new("enter", Open, c),
+        KeyBinding::new("menu", OpenMenu, c),
+        KeyBinding::new("shift-f10", OpenMenu, c),
         KeyBinding::new("escape", Escape, c),
         KeyBinding::new("ctrl-q", Quit, c),
         KeyBinding::new("ctrl-w", Quit, c),
@@ -88,6 +97,35 @@ impl Results {
     }
 }
 
+/// The context menu, and the row it was opened on: by the time a command is picked, other files may
+/// have taken that row.
+struct OpenedMenu {
+    menu: Entity<Menu>,
+    path: String,
+    marked: Option<Arc<Marked>>,
+    place: MenuPlace,
+    /// Hears the click on an item, for the program it starts.
+    presses: Task<Option<Presses>>,
+    _subscriptions: [Subscription; 2],
+}
+
+enum MenuPlace {
+    /// Asking the desktop for a popup.
+    Opening,
+    Popup(WindowHandle<Menu>),
+    InWindow,
+}
+
+/// Files selected together, in the order of the results. They are kept by path, because most of
+/// their rows may never have been loaded.
+struct Marked {
+    paths: Vec<String>,
+    set: HashSet<String>,
+}
+
+/// The most files to select at once.
+const MAX_MARKED: usize = 50_000;
+
 pub struct SearchView {
     input: Entity<SearchInput>,
     sort: Sort,
@@ -106,9 +144,16 @@ pub struct SearchView {
     /// single pixels in a list of a million rows.
     top: f64,
     selected: Option<usize>,
+    /// Selected as well, together with that row.
+    marked: Option<Arc<Marked>>,
+    /// The search for files to mark.
+    marking: Option<Task<()>>,
     /// While the scrollbar is dragged: where on the thumb it was grabbed.
     drag: Option<f64>,
-    _subscriptions: [Subscription; 2],
+    menu: Option<OpenedMenu>,
+    /// Why the last command from the menu failed.
+    notice: Option<String>,
+    _subscriptions: [Subscription; 3],
 }
 
 impl SearchView {
@@ -118,8 +163,9 @@ impl SearchView {
             let query = input.read(cx).text();
             this.set_title(&query, window);
             this.failures = 0;
+            this.notice = None;
             // the rows on screen are about to go, so Enter must not open one of them
-            this.selected = None;
+            this.set_selected(None);
             this.start_search(typing_delay(&query), false, cx);
         });
         let mut this = SearchView {
@@ -136,8 +182,21 @@ impl SearchView {
             searching: false,
             top: 0.,
             selected: None,
+            marked: None,
+            marking: None,
             drag: None,
-            _subscriptions: [changed, window.observe_button_layout_changed(|window, _| window.refresh())],
+            menu: None,
+            notice: None,
+            _subscriptions: [
+                changed,
+                window.observe_button_layout_changed(|window, _| window.refresh()),
+                cx.observe_window_activation(window, |this, window, cx| {
+                    // a popup takes the focus from this window
+                    if !window.is_window_active() && this.menu.as_ref().is_some_and(|m| matches!(m.place, MenuPlace::InWindow)) {
+                        this.close_menu(window, cx);
+                    }
+                }),
+            ],
         };
         let query = this.input.read(cx).text();
         this.set_title(&query, window);
@@ -199,7 +258,7 @@ impl SearchView {
                 self.failures = 0;
                 if !keep {
                     self.top = 0.;
-                    self.selected = None;
+                    self.set_selected(None);
                 }
                 self.selected = self.selected.filter(|s| *s < resp.total);
                 self.results = Some(Results {
@@ -297,10 +356,16 @@ impl SearchView {
         cx.notify();
     }
 
+    fn set_selected(&mut self, ix: Option<usize>) {
+        self.selected = ix;
+        self.marked = None;
+        self.marking = None;
+    }
+
     fn select(&mut self, ix: usize, window: &Window, cx: &mut Context<Self>) {
         let Some(last) = self.total().checked_sub(1) else { return };
         let ix = ix.min(last);
-        self.selected = Some(ix);
+        self.set_selected(Some(ix));
         let visible = list_height(window) / ROW_H as f64;
         let top = self.top.min(ix as f64).max((ix + 1) as f64 - visible);
         self.scroll_to(top, window, cx);
@@ -323,11 +388,276 @@ impl SearchView {
         }
     }
 
+    fn selected_hit(&self) -> Option<&Hit> {
+        self.results.as_ref()?.hit(self.selected?)
+    }
+
     fn open(&mut self, cx: &mut Context<Self>) {
-        let hit = self.results.as_ref().and_then(|r| r.hit(self.selected?));
-        if let Some(h) = hit {
+        if let Some(h) = self.selected_hit() {
             cx.open_with_system(Path::new(&h.path));
         }
+    }
+
+    /// Open the context menu of the selected row.
+    fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.selected_hit().map(|h| h.path.clone()) else { return };
+        self.notice = None;
+        let marked = self.marked.clone();
+        let menu = cx.new(|cx| Menu::new(at, PathBuf::from(&path), marked.as_ref().map_or(1, |m| m.paths.len()), cx));
+        let display = window.display_handle().ok().and_then(|d| Display::new(d.as_raw()));
+        let presses = cx.background_executor().spawn(async move { Presses::listen(display?) });
+        let done = cx.subscribe_in(&menu, window, |this, _, Done(command), window, cx| {
+            let Some(mut opened) = this.menu.take() else { return };
+            // before the menu closes: only a click lets another program come to the front, and the
+            // desktop forgets the click with the popup
+            if let Some(command) = command {
+                let presses = std::mem::replace(&mut opened.presses, Task::ready(None));
+                this.run(command.clone(), opened.path.clone(), opened.marked.clone(), presses, window, cx);
+            }
+            if command.as_ref().is_some_and(Command::activates)
+                && let MenuPlace::Popup(popup) = opened.place
+            {
+                // GNOME checks the click when the other program is ready to come to the front, so
+                // the popup has to be there until then, but not to be seen
+                opened.menu.update(cx, |menu, cx| menu.hide(cx));
+                opened.place = MenuPlace::InWindow;
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    cx.update(|cx| close_popup(popup, cx));
+                })
+                .detach();
+            }
+            this.menu_closed(opened, window, cx);
+        });
+        // the desktop closes the popup when another program is clicked
+        let this = cx.weak_entity();
+        let closed = cx.on_window_closed(move |cx, id| {
+            this.update(cx, |this, cx| {
+                if this
+                    .menu
+                    .as_ref()
+                    .is_some_and(|m| matches!(&m.place, MenuPlace::Popup(w) if w.window_id() == id))
+                {
+                    this.menu = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+        let popup = menu::open_popup(menu.clone(), Window::window_handle(window), cx);
+        let id = menu.entity_id();
+        cx.spawn_in(window, async move |this, cx| {
+            let popup = popup.await;
+            this.update_in(cx, |this, window, cx| this.finish_open_menu(id, popup, window, cx)).ok();
+        })
+        .detach();
+        self.menu = Some(OpenedMenu {
+            menu,
+            path,
+            marked,
+            place: MenuPlace::Opening,
+            presses,
+            _subscriptions: [done, closed],
+        });
+        cx.notify();
+    }
+
+    fn finish_open_menu(&mut self, menu: EntityId, popup: gpui::Result<WindowHandle<Menu>>, window: &mut Window, cx: &mut Context<Self>) {
+        let opened = self
+            .menu
+            .as_mut()
+            .filter(|m| m.menu.entity_id() == menu && matches!(m.place, MenuPlace::Opening));
+        let Some(opened) = opened else {
+            // it was closed before it opened
+            if let Ok(popup) = popup {
+                close_popup(popup, cx);
+            }
+            return;
+        };
+        opened.place = match popup {
+            Ok(popup) => MenuPlace::Popup(popup),
+            Err(e) => {
+                if !e.is::<PopupNotSupportedError>() {
+                    eprintln!("grackle: can't open a popup, showing the menu in the window: {e:#}");
+                }
+                opened.menu.update(cx, |menu, cx| menu.move_into_window(cx));
+                opened.menu.focus_handle(cx).focus(window, cx);
+                MenuPlace::InWindow
+            }
+        };
+        cx.notify();
+    }
+
+    /// For the keyboard: at the selected row instead of the mouse.
+    fn open_menu_at_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.selected else { return };
+        let marked = self.marked.take();
+        self.select(ix, window, cx); // scrolls it into view
+        self.marked = marked;
+        let y = frame::insets(window).0 + SEARCH_H + HEADER_H + ((ix as f64 - self.top) as f32 + 1.) * ROW_H;
+        self.open_menu(point(frame::area(window).left() + px(24.), px(y)), window, cx);
+    }
+
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(opened) = self.menu.take() {
+            self.menu_closed(opened, window, cx);
+        }
+    }
+
+    fn menu_closed(&mut self, opened: OpenedMenu, window: &mut Window, cx: &mut Context<Self>) {
+        if let MenuPlace::Popup(popup) = opened.place {
+            close_popup(popup, cx);
+        }
+        self.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// For the keys that do the same as the menu.
+    fn run_on_selected(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.selected_hit().map(|h| h.path.clone()) else { return };
+        self.notice = None;
+        let trash = command == Command::Trash;
+        self.run(command, path, self.marked.clone(), Task::ready(None), window, cx);
+        if trash {
+            // a key that is held down must not do it twice
+            self.set_selected(None);
+        }
+        cx.notify();
+    }
+
+    /// `presses` heard what asked for the command.
+    fn run(
+        &mut self,
+        command: Command,
+        target: String,
+        marked: Option<Arc<Marked>>,
+        presses: Task<Option<Presses>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = PathBuf::from(&target);
+        // only the program chooser needs it, to stay on top of this window
+        let handles = (command == Command::OpenWith).then(|| raw_handles(window)).flatten();
+        match command {
+            Command::SelectType => return self.select_type(&target, cx),
+            // This ends in ShowItems of org.freedesktop.FileManager1, by way of the desktop portal. A
+            // direct call can't bring a file manager that is already open to the front: that takes an
+            // activation token, which only GPUI can get.
+            Command::OpenFolder => cx.reveal_path(&path),
+            _ => {}
+        }
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let all = move || marked.map_or(vec![target], |m| m.paths.clone());
+            let checked = background.spawn({
+                let path = path.clone();
+                async move { files::check(&path) }
+            });
+            let token = async {
+                let presses = presses.await?;
+                background.spawn(async move { presses.token() }).await
+            };
+            let done = match (&command, checked.await) {
+                (Command::CopyName | Command::CopyPath, _) => {
+                    let lines = all()
+                        .iter()
+                        .map(|p| if command == Command::CopyName { text::split_path(p).0 } else { p }.to_string())
+                        .collect::<Vec<_>>();
+                    background.spawn(async move { clipboard::set(&clipboard::text(&lines.join("\n"))) }).await
+                }
+                (_, Err(e)) => Err(e),
+                (Command::Open, _) => {
+                    cx.update(|cx| cx.open_with_system(&path));
+                    Ok(())
+                }
+                (Command::OpenWith, _) => {
+                    let parent = match &handles {
+                        Some((window, display)) => WindowIdentifier::from_raw_handle(window, Some(display)).await,
+                        None => None,
+                    };
+                    files::open_with(&path, parent).await
+                }
+                (Command::OpenIn(program), _) => {
+                    let (program, token) = (program.clone(), token.await);
+                    background.spawn(async move { files::open_in(&program, &path, token.as_deref()).await }).await
+                }
+                (Command::Script(script), _) => {
+                    let (script, token) = (script.clone(), token.await);
+                    let paths: Vec<_> = all().into_iter().map(PathBuf::from).collect();
+                    background
+                        .spawn(async move { files::run_script(&script, &path, &paths, token.as_deref()) })
+                        .await
+                }
+                (Command::OpenTerminal, _) => background.spawn(async move { files::open_terminal(&path) }).await,
+                (Command::Properties, _) => files::show_properties(&path).await,
+                (Command::Copy | Command::Cut, _) => {
+                    let paths: Vec<_> = all().into_iter().map(PathBuf::from).collect();
+                    let cut = command == Command::Cut;
+                    background.spawn(async move { clipboard::set(&clipboard::files(&paths, cut)?) }).await
+                }
+                (Command::Trash, _) => {
+                    let paths: Vec<_> = all().into_iter().map(PathBuf::from).collect();
+                    let done = background.spawn(async move { files::trash(&paths) }).await;
+                    this.update(cx, |this, cx| this.after_trash(cx)).ok();
+                    done
+                }
+                (Command::OpenFolder | Command::SelectType, _) => Ok(()),
+            };
+            this.update(cx, |this, cx| {
+                this.notice = done.err();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Files are in the trash: search again, so that their rows go.
+    fn after_trash(&mut self, cx: &mut Context<Self>) {
+        self.set_selected(None);
+        // the daemon hears about it from the kernel, which takes a moment
+        self.start_search(Duration::from_millis(300), true, cx);
+    }
+
+    /// Select every result with the same extension as `path`, or every folder if it is one. The
+    /// daemon looks them up, because only the pages that were on screen are here.
+    fn select_type(&mut self, path: &str, cx: &mut Context<Self>) {
+        let (Some(r), Some(hit)) = (&self.results, self.selected_hit()) else { return };
+        let kind = text::kind(path, hit.dir);
+        let req = Request {
+            q: text::of_kind(&r.req.q, &kind),
+            offset: 0,
+            limit: Some(MAX_MARKED),
+            ..r.req.clone()
+        };
+        self.marking = Some(cx.spawn(async move |this, cx| {
+            let found = cx.background_executor().spawn(async move {
+                let resp = match Conn::search(&req, &Cancel::default()) {
+                    Ok((_, resp)) => resp,
+                    Err(Error::Query(e)) => return Err(e),
+                    Err(_) => return Err("The search service didn't answer".to_string()),
+                };
+                if resp.total > MAX_MARKED {
+                    let n = text::thousands(resp.total as u64);
+                    return Err(format!("{n} files are too many to select. Narrow the search first"));
+                }
+                // the daemon's filter can be wider, see `of_kind`
+                let paths: Vec<_> = resp.hits.into_iter().filter(|h| text::kind(&h.path, h.dir) == kind).map(|h| h.path).collect();
+                Ok(Marked {
+                    set: paths.iter().cloned().collect(),
+                    paths,
+                })
+            });
+            let found = found.await;
+            this.update(cx, |this, cx| {
+                match found {
+                    Ok(marked) => this.marked = Some(Arc::new(marked)),
+                    Err(e) => this.notice = Some(e),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     fn on_wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -433,7 +763,8 @@ impl SearchView {
         let c = theme::colors(cx);
         let (name, dir) = text::split_path(&hit.path);
         let name = text::printable(name);
-        let selected = self.selected == Some(ix);
+        let marked = self.marked.as_ref().is_some_and(|m| m.set.contains(&hit.path));
+        let selected = marked || self.selected == Some(ix);
         let bold = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
             color: Some(if selected { c.match_selected } else { c.match_text }.into()),
@@ -447,8 +778,20 @@ impl SearchView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    this.selected = Some(ix);
+                    this.set_selected(Some(ix));
                     cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    // a right click on one of several selected files is for all of them
+                    if marked {
+                        this.selected = Some(ix);
+                    } else {
+                        this.set_selected(Some(ix));
+                    }
+                    this.open_menu(e.position, window, cx);
                 }),
             )
             .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
@@ -544,6 +887,7 @@ impl SearchView {
             // regex errors span lines; the last one says what is wrong
             Error::Query(e) => text::printable(e.lines().last().unwrap_or_default().trim()),
         });
+        let error = error.or_else(|| self.notice.as_deref().map(text::printable));
         let bytes = self.results.as_ref().filter(|r| r.bytes > 0).map(|r| text::size_short(r.bytes));
         div()
             .h(px(STATUS_H))
@@ -555,6 +899,7 @@ impl SearchView {
             .border_t_1()
             .border_color(c.border)
             .children(count)
+            .children(self.marked.as_ref().map(|m| format!("{} selected", text::thousands(m.paths.len() as u64))))
             .children(error.map(|e| div().flex_1().min_w_0().truncate().text_color(c.error_text).child(e)))
             .when(self.searching, |d| d.child(div().text_color(c.dim_text).child("Searching…")))
             .child(div().ml_auto().flex_none().children(bytes))
@@ -564,6 +909,12 @@ impl SearchView {
         self.input.update(cx, |i, cx| i.clear(window, cx));
         self.focus_handle(cx).focus(window, cx);
     }
+}
+
+/// What a dialog of another program needs to stay on top of `window`.
+fn raw_handles(window: &Window) -> Option<(RawWindowHandle, RawDisplayHandle)> {
+    let display = window.display_handle().ok()?.as_raw();
+    Some((HasWindowHandle::window_handle(window).ok()?.as_raw(), display))
 }
 
 fn title(query: &str) -> String {
@@ -627,8 +978,6 @@ impl Focusable for SearchView {
 
 impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Theme { colors, font } = cx.global();
-        let (c, font) = (*colors, font.clone());
         let page = (list_height(window) / ROW_H as f64).max(1.) as isize;
         let title = title(&self.input.read(cx).text()).into();
         let content = div()
@@ -642,6 +991,8 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &First, w, cx| this.select(0, w, cx)))
             .on_action(cx.listener(|this, _: &Last, w, cx| this.select(usize::MAX, w, cx)))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.enter(cx)))
+            .on_action(cx.listener(|this, Run(command), w, cx| this.run_on_selected(command.clone(), w, cx)))
+            .on_action(cx.listener(|this, _: &OpenMenu, w, cx| this.open_menu_at_row(w, cx)))
             .on_action(cx.listener(|this, _: &Escape, w, cx| {
                 if cx.global::<Settings>().esc_closes {
                     w.remove_window();
@@ -655,13 +1006,21 @@ impl Render for SearchView {
             .child(self.render_header(cx))
             .child(self.render_list(window, cx))
             .child(self.render_status(cx));
-        div()
+        // under a popup, this window still gets its own clicks: they only close the menu
+        let menu = self.menu.as_ref().map(|opened| match opened.place {
+            MenuPlace::InWindow => opened.menu.clone().into_any_element(),
+            _ => div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_any_mouse_down(cx.listener(|this, _, w, cx| this.close_menu(w, cx)))
+                .into_any_element(),
+        });
+        theme::text(div(), cx)
             .size_full()
-            .text_color(c.text)
-            .font_family(font)
-            .text_size(px(14.))
-            .line_height(px(20.))
+            .relative()
             .child(frame::frame(content, title, window, cx))
+            .children(menu)
     }
 }
 
@@ -678,7 +1037,11 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
         // the only test that reads the environment
-        unsafe { std::env::set_var("KESTREL_SOCK", &path) };
+        unsafe {
+            std::env::set_var("KESTREL_SOCK", &path);
+            // no scripts of the user's in the menu
+            std::env::set_var("XDG_DATA_HOME", "/nonexistent");
+        }
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut w = stream.unwrap();
@@ -689,11 +1052,13 @@ mod tests {
                         if req.q == "size:>lots" {
                             resp.error = Some("bad size: >lots".into());
                         } else {
+                            // a search for "few" has three
+                            let (total, name) = if req.q.contains("few") { (3, "few") } else { (total, &*req.q) };
                             resp.total = total;
                             let end = total.min(req.offset + req.limit.unwrap());
                             resp.hits = (req.offset..end)
                                 .map(|i| Hit {
-                                    path: format!("/d/{}-{i}", req.q),
+                                    path: format!("/d/{name}-{i}"),
                                     size: 1,
                                     mtime: 1,
                                     dir: false,
@@ -715,6 +1080,7 @@ mod tests {
             theme::apply(&theme::System::default(), cx);
             cx.set_global(Settings::default());
             crate::input::bind_keys(cx);
+            crate::menu::bind_keys(cx);
             bind_keys(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| SearchView::new(String::new(), window, cx));
@@ -796,6 +1162,113 @@ mod tests {
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert_eq!((v.error.clone(), v.results.as_ref().unwrap().req.q.as_str()), (None, "")));
 
+        // a right click opens the menu on that row, in a popup with the keyboard
+        let menu = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.menu.as_ref().map(|m| m.path.clone()));
+        let right_click = |cx: &mut VisualTestContext, y| {
+            cx.simulate_mouse_down(point(px(200.), px(y)), MouseButton::Right, Default::default());
+            cx.simulate_mouse_up(point(px(200.), px(y)), MouseButton::Right, Default::default());
+            cx.run_until_parked();
+        };
+        let popup = |view: &Entity<SearchView>, cx: &mut VisualTestContext| {
+            let place = view.read_with(cx, |v, _| match v.menu.as_ref()?.place {
+                MenuPlace::Popup(w) => Some(w),
+                _ => None,
+            });
+            VisualTestContext::from_window(place.expect("no popup").into(), cx)
+        };
+        right_click(cx, 68. + 60.);
+        assert_eq!((menu(&view, cx).unwrap(), selected(&view, cx).unwrap()), ("/d/-2".into(), "/d/-2".into()));
+        popup(&view, cx).simulate_keystrokes("down down down down down enter"); // Copy
+        cx.run_until_parked();
+        assert_eq!((menu(&view, cx), cx.windows().len()), (None, 1));
+        view.read_with(cx, |v, _| assert_eq!(v.notice.as_deref(), Some("The file is no longer there")));
+
+        // the keys of a menu item work without the menu, unless the entry has a use for them
+        view.update(cx, |v, _| v.notice = None);
+        cx.simulate_keystrokes("ctrl-c");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert_eq!(v.notice.as_deref(), Some("The file is no longer there")));
+        cx.simulate_keystrokes("delete");
+        assert_eq!(selected(&view, cx), None);
+        cx.run_until_parked();
+        cx.simulate_input("ab");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down home delete");
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(), v.notice.as_ref()), ("b".into(), None)));
+        cx.simulate_keystrokes("delete");
+        cx.run_until_parked();
+
+        // a submenu opens and closes with the arrows, in a popup of its own
+        right_click(cx, 68. + 60.);
+        popup(&view, cx).simulate_keystrokes("down down right");
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 3);
+        popup(&view, cx).simulate_keystrokes("left");
+        cx.run_until_parked();
+        assert_eq!((menu(&view, cx).unwrap(), cx.windows().len()), ("/d/-2".into(), 2));
+        popup(&view, cx).simulate_keystrokes("enter escape");
+        cx.run_until_parked();
+        assert_eq!((menu(&view, cx), cx.windows().len()), (None, 1));
+
+        // Escape or a click in the window closes only the menu
+        right_click(cx, 68. + 60.);
+        popup(&view, cx).simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!((menu(&view, cx), cx.windows().len()), (None, 1));
+        cx.simulate_keystrokes("shift-f10");
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 2);
+        cx.simulate_click(point(px(800.), px(80.)), Default::default());
+        cx.run_until_parked();
+        assert_eq!((menu(&view, cx), selected(&view, cx).unwrap(), cx.windows().len()), (None, "/d/-2".into(), 1));
+
+        // the desktop can close the popup too
+        right_click(cx, 68. + 60.);
+        popup(&view, cx).update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        assert_eq!(menu(&view, cx), None);
+
+        // without popups the menu is in the window
+        right_click(cx, 68. + 60.);
+        popup(&view, cx).update(|window, _| window.remove_window());
+        view.update_in(cx, |v, window, cx| {
+            v.selected = Some(2);
+            v.open_menu(point(px(200.), px(100.)), window, cx);
+            let id = v.menu.as_ref().unwrap().menu.entity_id();
+            v.finish_open_menu(id, Err(PopupNotSupportedError.into()), window, cx);
+        });
+        cx.run_until_parked();
+        assert!(menu(&view, cx).is_some());
+        cx.simulate_keystrokes("up escape");
+        assert_eq!((menu(&view, cx), cx.windows().len()), (None, 1));
+        cx.simulate_input("z");
+        cx.simulate_keystrokes("backspace");
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(), v.notice.as_ref()), ("".into(), None)));
+
+        // all of one type are selected, too many are not, and the next click selects one again
+        let marked = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.marked.as_ref().map(|m| m.paths.len()));
+        cx.simulate_click(point(px(200.), px(68. + 60.)), Default::default());
+        view.update(cx, |v, cx| v.select_type("/d/-2", cx));
+        cx.run_until_parked();
+        assert_eq!(marked(&view, cx), None);
+        view.read_with(cx, |v, _| assert!(v.notice.as_ref().unwrap().contains("too many")));
+        cx.simulate_input("few");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down");
+        view.update(cx, |v, cx| v.select_type("/d/few-0", cx));
+        cx.run_until_parked();
+        assert_eq!(marked(&view, cx), Some(3));
+        right_click(cx, 68. + 30.);
+        assert_eq!((marked(&view, cx), selected(&view, cx).unwrap()), (Some(3), "/d/few-1".into()));
+        popup(&view, cx).simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.simulate_click(point(px(200.), px(68. + 60.)), Default::default());
+        assert_eq!(marked(&view, cx), None);
+        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.run_until_parked();
+
         // with Grackle's own frame, the mouse still hits the row it points at and the last row fits
         cx.simulate_window_decorations_change(cx.window_handle(), gpui::Decorations::Client { tiling: Default::default() });
         cx.update(|window, _| window.refresh());
@@ -812,7 +1285,7 @@ mod tests {
         view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), ""));
         cx.update(|_, cx| cx.global_mut::<Settings>().esc_closes = true);
         cx.simulate_keystrokes("escape");
-        cx.cx.update(|cx| assert!(cx.windows().is_empty()));
+        cx.cx.update(|cx| assert_eq!(cx.windows(), []));
     }
 
     #[test]

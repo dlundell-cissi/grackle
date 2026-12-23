@@ -3,8 +3,8 @@
 
 use crate::theme::{self, Colors};
 use gpui::{
-    AnyElement, App, BoxShadow, CursorStyle, Decorations, Div, FontWeight, MouseButton, ResizeEdge, SharedString, Tiling, Window, WindowButton,
-    WindowButtonLayout, div, img, prelude::*, px, rgba, svg,
+    AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, Div, FontWeight, MouseButton, Pixels, ResizeEdge, SharedString, Tiling, Window, WindowButton,
+    WindowButtonLayout, div, img, point, prelude::*, px, rgba, svg,
 };
 
 const TITLE_H: f32 = 46.;
@@ -25,6 +25,17 @@ pub fn insets(window: &Window) -> (f32, f32) {
     let Some(t) = tiling(window) else { return (0., 0.) };
     let title = if window.is_fullscreen() { 0. } else { TITLE_H };
     (margin(t.top) + title, margin(t.bottom))
+}
+
+/// Where a menu can be: the window without its shadow, and a little away from the edges.
+pub fn area(window: &Window) -> Bounds<Pixels> {
+    let gap = |tiled: Option<bool>| px(4. + tiled.map_or(0., margin));
+    let t = tiling(window);
+    let size = window.viewport_size();
+    Bounds::from_corners(
+        point(gap(t.map(|t| t.left)), gap(t.map(|t| t.top))),
+        point(size.width - gap(t.map(|t| t.right)), size.height - gap(t.map(|t| t.bottom))),
+    )
 }
 
 fn margin(tiled: bool) -> f32 {

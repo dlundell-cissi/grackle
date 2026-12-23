@@ -3,7 +3,7 @@
 use ashpd::desktop::settings::{ColorScheme, Settings};
 use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt, future, pin_mut};
-use gpui::{App, Global, Rgba, SharedString, Task, rgb};
+use gpui::{App, Div, Global, Rgba, SharedString, Styled, Task, px, rgb};
 use std::time::Duration;
 
 const DEFAULT_ACCENT: u32 = 0x0078d4;
@@ -157,6 +157,12 @@ impl Global for Theme {}
 
 pub fn colors(cx: &App) -> Colors {
     cx.global::<Theme>().colors
+}
+
+/// The text style of a window's outermost element.
+pub fn text(d: Div, cx: &App) -> Div {
+    let Theme { colors, font } = cx.global();
+    d.text_color(colors.text).font_family(font.clone()).text_size(px(14.)).line_height(px(20.))
 }
 
 /// Restyle the open windows.

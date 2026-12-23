@@ -1,8 +1,12 @@
 //! Grackle: a slim search window for kestrel-indexd, in the style of Everything.
 
+mod activation;
 mod client;
+mod clipboard;
+mod files;
 mod frame;
 mod input;
+mod menu;
 mod settings;
 mod text;
 mod theme;
@@ -38,12 +42,16 @@ impl AssetSource for Assets {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(clipboard::HELPER_ARG) {
+        return clipboard::serve();
+    }
     // `grackle foo ext:pdf` opens with that search
     let query = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
     gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
         cx.set_global(settings::Settings::default());
         input::bind_keys(cx);
         view::bind_keys(cx);
+        menu::bind_keys(cx);
         let theme = theme::follow_system(cx);
         cx.spawn(async move |cx| {
             theme.await;
@@ -61,7 +69,7 @@ fn main() {
 fn open_window(query: String, cx: &mut App) -> Task<gpui::Result<WindowHandle<view::SearchView>>> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(950.), px(650.)), cx))),
-        window_min_size: Some(size(px(480.), px(240.))),
+        window_min_size: Some(size(px(480.), px(300.))),
         // GNOME has none to offer: there, frame.rs draws them
         window_decorations: Some(WindowDecorations::Server),
         titlebar: Some(TitlebarOptions {
