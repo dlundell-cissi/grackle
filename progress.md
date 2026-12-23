@@ -25,6 +25,8 @@ What has been done, oldest first. The newest step goes at the end.
    - Keys go to the focused control only. Delete, Ctrl+C and the other file commands need the focus on the results, so they can't hit a file while someone edits the search. Enter in the entry always searches.
    - Tab to the results selects the first visible row if none is selected. Tab to the entry selects its text.
 9. **GNOME.** Tried in GNOME Shell 51.2 without a screen (`gnome-shell --headless`), on Wayland and X11: focus, history, clearing, size, place and a broken file. GNOME maximizes a window that opens larger than the screen, and Grackle then kept the impossible size in `state.toml`; now it saves one that fits.
+10. **Dragging the scrollbar outside the window.** The list stopped moving when the pointer left the window, because GPUI calls an element's `on_mouse_move` only while the pointer is over that element. The desktop still sends the movements, so the scrollbar now listens on the window itself, until the button is released. The thumb also gets its normal colour back at the release, not at the next movement. Tried in nested KDE and GNOME sessions, on Wayland and X11, on all four sides of the window.
+11. **Selecting text outside the search entry.** The same fault and the same cure as in step 10: the selection stopped at the entry's edge, and now follows the mouse anywhere until the button is released. Tried in the same four sessions.
 
 ## Later
 

@@ -14,9 +14,9 @@ use crate::text;
 use crate::theme;
 use ashpd::WindowIdentifier;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, SharedString, StyledText, Subscription, Task, Window, WindowBounds, WindowHandle, actions, div,
-    point, popup::PopupNotSupportedError, prelude::*, px, svg,
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, StyledText, Subscription, Task, Window, WindowBounds,
+    WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, svg,
 };
 use kestrel_index::Sort;
 use kestrel_index::proto::{Hit, Request, Response};
@@ -826,11 +826,41 @@ impl SearchView {
         self.drag_to(y, window, cx);
     }
 
-    fn on_mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Follows the drag wherever the pointer goes. An element's own `on_mouse_move` is only called
+    /// while the pointer is over the element, so it would stop at the edge of the window.
+    fn drag_listener(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let moved = view.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        moved.update(cx, |this, cx| this.on_drag_move(e, window, cx));
+                    }
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                        view.update(cx, |this, cx| this.end_drag(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn on_drag_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !e.dragging() {
-            self.drag = None;
+            self.end_drag(cx);
         }
         self.drag_to(list_y(e.position.y, window), window, cx);
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            cx.notify(); // the thumb gets its normal colour back
+        }
     }
 
     fn drag_to(&mut self, y: f64, window: &Window, cx: &mut Context<Self>) {
@@ -1023,6 +1053,7 @@ impl SearchView {
                     .h_full()
                     .bg(c.sorted_column)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_scrollbar_down))
+                    .child(Self::drag_listener(cx))
                     .when(thumb.h < height, |d| {
                         d.child(
                             div()
@@ -1199,7 +1230,6 @@ impl Render for SearchView {
             }))
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_action(cx.listener(|this, _: &ClearHistory, _, cx| this.clear_history(cx)))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
             .child(self.render_search(window, cx))
             .child(self.render_header(cx))
             .child(self.render_list(window, cx))
@@ -1448,6 +1478,23 @@ mod tests {
             assert!((v.top / TOTAL as f64 - 0.5).abs() < 0.05, "{}", v.top);
             assert!(v.results.as_ref().unwrap().hit(v.top as usize + 5).is_some());
         });
+
+        // the drag goes on outside the window, on every side, until the button is released there
+        let top = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.top / max_top(TOTAL, 600. - 96.));
+        cx.simulate_mouse_down(point(px(893.), px(320.)), MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(point(px(2000.), px(68. + 126.)), MouseButton::Left, Default::default());
+        assert!((top(cx) - 0.25).abs() < 0.05, "{}", top(cx));
+        cx.simulate_mouse_move(point(px(-300.), px(68. + 378.)), MouseButton::Left, Default::default());
+        assert!((top(cx) - 0.75).abs() < 0.05, "{}", top(cx));
+        cx.simulate_mouse_move(point(px(893.), px(-200.)), MouseButton::Left, Default::default());
+        assert_eq!(top(cx), 0.);
+        cx.simulate_mouse_move(point(px(893.), px(900.)), MouseButton::Left, Default::default());
+        assert_eq!(top(cx), 1.);
+        cx.simulate_mouse_up(point(px(893.), px(900.)), MouseButton::Left, Default::default());
+        view.read_with(cx, |v, _| assert_eq!(v.drag, None));
+        cx.simulate_mouse_move(point(px(893.), px(320.)), None, Default::default());
+        assert_eq!(top(cx), 1.);
+        cx.run_until_parked();
 
         // a new query starts from the top; a broken one keeps the old results
         cx.simulate_keystrokes("tab end backspace");

@@ -2,9 +2,9 @@
 
 use crate::theme;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString,
-    Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -233,12 +233,9 @@ impl SearchInput {
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.selecting = false;
-    }
-
     fn on_mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selecting && e.dragging() {
+        self.selecting &= e.dragging();
+        if self.selecting {
             self.select_to(self.index_at(e.position), window, cx);
         }
     }
@@ -474,6 +471,20 @@ impl Element for TextElement {
             window.paint_quad(cursor);
         }
         self.0.update(cx, |input, _| input.painted = Some((line, Bounds::new(origin, bounds.size))));
+
+        // on the window, because an element's own `on_mouse_move` stops at the element's edge
+        let input = self.0.clone();
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture {
+                input.update(cx, |input, cx| input.on_mouse_move(e, window, cx));
+            }
+        });
+        let input = self.0.clone();
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                input.update(cx, |input, _| input.selecting = false);
+            }
+        });
     }
 }
 
@@ -509,9 +520,6 @@ impl Render for SearchInput {
             .on_action(cx.listener(|this, _: &SelectEnd, w, cx| this.select_to(this.content.len(), w, cx)))
             .on_action(cx.listener(|this, _: &SelectAll, w, cx| this.select_all(w, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
             .child(TextElement(cx.entity()))
     }
 }
@@ -519,5 +527,34 @@ impl Render for SearchInput {
 impl Focusable for SearchInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    /// The selection follows the mouse outside the entry, until the button is released there.
+    #[gpui::test]
+    fn selecting_outside(cx: &mut TestAppContext) {
+        cx.update(|cx| theme::apply(&theme::System::default(), cx));
+        let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("report 2026".into(), cx));
+        cx.simulate_resize(size(px(400.), px(30.)));
+        cx.run_until_parked();
+        let selected = |cx: &mut gpui::VisualTestContext| input.read_with(cx, |i, _| i.selected.clone());
+        let x = input.read_with(cx, |i, _| i.painted.as_ref().unwrap().0.x_for_index(6));
+        let left = MouseButton::Left;
+
+        cx.simulate_mouse_down(point(x, px(15.)), left, Default::default());
+        assert_eq!(selected(cx), 6..6);
+        cx.simulate_mouse_move(point(px(900.), px(300.)), left, Default::default());
+        assert_eq!(selected(cx), 6..11);
+        cx.simulate_mouse_move(point(px(-200.), px(-100.)), left, Default::default());
+        assert_eq!(selected(cx), 0..6);
+        cx.simulate_mouse_up(point(px(-200.), px(-100.)), left, Default::default());
+        cx.simulate_mouse_move(point(x, px(15.)), None, Default::default());
+        cx.simulate_mouse_move(point(px(300.), px(15.)), left, Default::default());
+        assert_eq!(selected(cx), 0..6, "a drag that began elsewhere selects nothing");
     }
 }
