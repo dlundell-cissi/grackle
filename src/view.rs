@@ -7,14 +7,16 @@ use crate::files;
 use crate::frame;
 use crate::input::{Changed, SearchInput};
 use crate::menu::{self, Command, Done, Menu, Run, close_popup};
+use crate::place;
 use crate::settings::Settings;
+use crate::state::Store;
 use crate::text;
 use crate::theme;
 use ashpd::WindowIdentifier;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, ScrollEvent, SharedString, StyledText, Subscription, Task, Window, WindowHandle, actions, div, point,
-    popup::PopupNotSupportedError, prelude::*, px, svg,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, SharedString, StyledText, Subscription, Task, Window, WindowBounds, WindowHandle, actions, div,
+    point, popup::PopupNotSupportedError, prelude::*, px, svg,
 };
 use kestrel_index::Sort;
 use kestrel_index::proto::{Hit, Request, Response};
@@ -37,23 +39,51 @@ const PAGE: usize = 500;
 /// Pages kept in memory while scrolling through a huge result.
 const MAX_PAGES: usize = 100;
 
-actions!(grackle, [Up, Down, PageUp, PageDown, First, Last, Open, OpenMenu, Escape, Quit]);
+actions!(
+    grackle,
+    [
+        SwitchFocus,
+        Older,
+        Newer,
+        Search,
+        Up,
+        Down,
+        PageUp,
+        PageDown,
+        First,
+        Last,
+        Open,
+        OpenMenu,
+        Escape,
+        Quit,
+        ClearHistory
+    ]
+);
 
 pub fn bind_keys(cx: &mut App) {
-    let c = Some("Grackle");
+    // what the focused one of the two does with a key, and what works in both
+    let (entry, list, c) = (Some("SearchInput"), Some("Results"), Some("Grackle"));
     cx.bind_keys([
-        KeyBinding::new("up", Up, c),
-        KeyBinding::new("down", Down, c),
-        KeyBinding::new("pageup", PageUp, c),
-        KeyBinding::new("pagedown", PageDown, c),
-        KeyBinding::new("ctrl-home", First, c),
-        KeyBinding::new("ctrl-end", Last, c),
-        KeyBinding::new("enter", Open, c),
-        KeyBinding::new("menu", OpenMenu, c),
-        KeyBinding::new("shift-f10", OpenMenu, c),
+        KeyBinding::new("up", Older, entry),
+        KeyBinding::new("down", Newer, entry),
+        KeyBinding::new("enter", Search, entry),
+        KeyBinding::new("up", Up, list),
+        KeyBinding::new("down", Down, list),
+        KeyBinding::new("pageup", PageUp, list),
+        KeyBinding::new("pagedown", PageDown, list),
+        KeyBinding::new("home", First, list),
+        KeyBinding::new("end", Last, list),
+        KeyBinding::new("ctrl-home", First, list),
+        KeyBinding::new("ctrl-end", Last, list),
+        KeyBinding::new("enter", Open, list),
+        KeyBinding::new("menu", OpenMenu, list),
+        KeyBinding::new("shift-f10", OpenMenu, list),
+        KeyBinding::new("tab", SwitchFocus, c),
+        KeyBinding::new("shift-tab", SwitchFocus, c),
         KeyBinding::new("escape", Escape, c),
         KeyBinding::new("ctrl-q", Quit, c),
         KeyBinding::new("ctrl-w", Quit, c),
+        KeyBinding::new("ctrl-shift-delete", ClearHistory, c),
     ]);
 }
 
@@ -67,6 +97,15 @@ fn typing_delay(query: &str) -> Duration {
     } else {
         Duration::ZERO
     }
+}
+
+/// Stepping through the history. It has its own copy, because the history may change meanwhile.
+struct Recall {
+    list: Vec<String>,
+    /// The one in the entry.
+    at: usize,
+    /// What was in the entry before.
+    draft: SharedString,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,6 +169,8 @@ const MAX_MARKED: usize = 50_000;
 
 pub struct SearchView {
     input: Entity<SearchInput>,
+    /// Of the results. The search entry has its own.
+    list: FocusHandle,
     sort: Sort,
     desc: bool,
     results: Option<Results>,
@@ -155,7 +196,14 @@ pub struct SearchView {
     menu: Option<OpenedMenu>,
     /// Why the last command from the menu failed.
     notice: Option<String>,
-    _subscriptions: [Subscription; 3],
+    recall: Option<Recall>,
+    /// The history was cleared with the search that is still in the entry, which must not bring that back.
+    cleared: bool,
+    /// The window as it was last drawn, unless it was maximized.
+    bounds: Option<Bounds<Pixels>>,
+    /// The window was made to fit its screen.
+    fitted: bool,
+    _subscriptions: [Subscription; 5],
 }
 
 impl SearchView {
@@ -166,12 +214,18 @@ impl SearchView {
             this.set_title(&query, window);
             this.failures = 0;
             this.notice = None;
+            this.cleared = false;
+            if this.recall.as_ref().is_some_and(|r| r.list[r.at] != query.as_ref()) {
+                this.recall = None; // it was edited
+            }
             // the rows on screen are about to go, so Enter must not open one of them
             this.set_selected(None);
             this.start_search(typing_delay(&query), false, cx);
         });
+        let left = cx.on_blur(&input.focus_handle(cx), window, |this, _, cx| this.record(cx));
         let mut this = SearchView {
             input,
+            list: cx.focus_handle(),
             sort: Sort::Name,
             desc: false,
             results: None,
@@ -189,10 +243,24 @@ impl SearchView {
             drag: None,
             menu: None,
             notice: None,
+            recall: None,
+            cleared: false,
+            bounds: None,
+            fitted: false,
             _subscriptions: [
                 changed,
+                left,
+                // every way to close the window ends here
+                cx.on_release(|this, cx| this.save(cx)),
                 window.observe_button_layout_changed(|window, _| window.refresh()),
                 cx.observe_window_activation(window, |this, window, cx| {
+                    // by now the desktop has told on which screen it is, and the scale there
+                    if window.is_window_active() && !std::mem::replace(&mut this.fitted, true) && !place::on_x11(cx) {
+                        let size = place::shrink_to_screen(window, cx);
+                        if let (Some(size), Some(bounds)) = (size, &mut this.bounds) {
+                            bounds.size = size;
+                        }
+                    }
                     // a popup takes the focus from this window
                     if !window.is_window_active() && this.menu.as_ref().is_some_and(|m| matches!(m.place, MenuPlace::InWindow)) {
                         this.close_menu(window, cx);
@@ -378,11 +446,12 @@ impl SearchView {
         self.select(ix, window, cx);
     }
 
-    /// Enter opens the selected row. With none selected it searches at once: it cuts a wait short,
-    /// or repeats a finished search to pick up changes on disk.
-    fn enter(&mut self, cx: &mut Context<Self>) {
+    /// Enter in the search entry searches at once: it cuts a wait short, or repeats a finished search
+    /// to pick up changes on disk.
+    fn search_now(&mut self, cx: &mut Context<Self>) {
+        self.record(cx);
+        self.recall = None; // the recalled search is the current one now
         match self.phase {
-            _ if self.selected.is_some() => self.open(cx),
             Phase::Waiting { keep } => self.start_search(Duration::ZERO, keep, cx),
             Phase::Idle => self.start_search(Duration::ZERO, true, cx),
             // restarting would only throw away the work done so far
@@ -397,7 +466,86 @@ impl SearchView {
     fn open(&mut self, cx: &mut Context<Self>) {
         if let Some(h) = self.selected_hit() {
             cx.open_with_system(Path::new(&h.path));
+            self.record(cx);
         }
+    }
+
+    /// Tab goes from the search entry to the results or back. There is nothing else to go to, so
+    /// Shift+Tab does the same.
+    fn switch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list.is_focused(window) {
+            self.input.update(cx, |i, cx| i.select_all(window, cx));
+            self.focus_handle(cx).focus(window, cx);
+        } else {
+            self.list.focus(window, cx);
+            if self.selected.is_none() {
+                self.select(self.top.ceil() as usize, window, cx);
+            }
+        }
+    }
+
+    fn older(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.global::<Settings>().keep_history {
+            return;
+        }
+        match &mut self.recall {
+            Some(r) if r.at + 1 < r.list.len() => r.at += 1,
+            Some(_) => return,
+            None => {
+                let draft = self.input.read(cx).text();
+                let list = cx.global::<Store>().history().to_vec();
+                // recalling what is there already would look as if the key did nothing
+                let at = usize::from(list.first().is_some_and(|q| q == draft.trim()));
+                if at >= list.len() {
+                    return;
+                }
+                self.recall = Some(Recall { list, at, draft });
+            }
+        }
+        self.show_recalled(window, cx);
+    }
+
+    fn newer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = &mut self.recall else { return };
+        let first = usize::from(r.list[0] == r.draft.trim());
+        if r.at > first {
+            r.at -= 1;
+            self.show_recalled(window, cx);
+        } else if let Some(r) = self.recall.take() {
+            self.input.update(cx, |i, cx| i.set_text(&r.draft, window, cx));
+        }
+    }
+
+    fn show_recalled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(r) = &self.recall {
+            self.input.update(cx, |i, cx| i.set_text(&r.list[r.at], window, cx));
+        }
+    }
+
+    /// What is in the entry was a search, not only the start of one: remember it.
+    fn record(&self, cx: &mut App) {
+        if cx.global::<Settings>().keep_history && !self.cleared {
+            let query = self.input.read(cx).text();
+            cx.global_mut::<Store>().record(&query);
+        }
+    }
+
+    fn clear_history(&mut self, cx: &mut Context<Self>) {
+        cx.global_mut::<Store>().clear_history();
+        self.recall = None;
+        self.cleared = true;
+        cx.notify();
+    }
+
+    /// For the next start.
+    fn save(&self, cx: &mut App) {
+        self.record(cx);
+        let Some(b) = self.bounds else { return };
+        let position = place::on_x11(cx).then(|| (b.origin.x.into(), b.origin.y.into()));
+        cx.global_mut::<Store>().change(|s| {
+            (s.width, s.height) = (b.size.width.into(), b.size.height.into());
+            s.position = position;
+        });
     }
 
     /// Open the context menu of the selected row.
@@ -510,7 +658,7 @@ impl SearchView {
         if let MenuPlace::Popup(popup) = opened.place {
             close_popup(popup, cx);
         }
-        self.focus_handle(cx).focus(window, cx);
+        self.list.focus(window, cx);
         cx.notify();
     }
 
@@ -538,6 +686,9 @@ impl SearchView {
         cx: &mut Context<Self>,
     ) {
         let path = PathBuf::from(&target);
+        if command.opens() {
+            self.record(cx);
+        }
         // only the program chooser needs it, to stay on top of this window
         let handles = (command == Command::OpenWith).then(|| raw_handles(window)).flatten();
         match command {
@@ -691,7 +842,7 @@ impl SearchView {
         }
     }
 
-    fn render_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let empty = self.input.read(cx).text().is_empty();
         let c = theme::colors(cx);
         div().h(px(SEARCH_H)).flex_none().p(px(4.)).child(
@@ -701,7 +852,7 @@ impl SearchView {
                 .items_center()
                 .bg(c.base)
                 .border_1()
-                .border_color(c.entry_border)
+                .border_color(if self.focus_handle(cx).is_focused(window) { c.focused } else { c.border })
                 .child(div().flex_1().h_full().min_w_0().px(px(6.)).child(self.input.clone()))
                 .when(!empty, |d| {
                     d.child(
@@ -840,6 +991,9 @@ impl SearchView {
         let c = theme::colors(cx);
 
         div()
+            .key_context("Results")
+            .track_focus(&self.list) // also focuses it on a click
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
@@ -882,6 +1036,10 @@ impl SearchView {
                         )
                     }),
             )
+            // over the rows, so that they stay where they are
+            .when(self.list.is_focused(window), |d| {
+                d.child(div().absolute().inset_0().border_1().border_color(c.focused))
+            })
     }
 
     fn render_status(&self, cx: &App) -> impl IntoElement + use<> {
@@ -910,6 +1068,7 @@ impl SearchView {
             .children(count)
             .children(self.marked.as_ref().map(|m| format!("{} selected", text::thousands(m.paths.len() as u64))))
             .children(error.map(|e| div().flex_1().min_w_0().truncate().text_color(c.error_text).child(e)))
+            .when(self.cleared, |d| d.child(div().text_color(c.dim_text).child("Search history cleared")))
             .when(self.searching, |d| d.child(div().text_color(c.dim_text).child("Searching…")))
             .child(div().ml_auto().flex_none().children(bytes))
     }
@@ -1009,19 +1168,26 @@ impl Focusable for SearchView {
 
 impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let WindowBounds::Windowed(bounds) = window.window_bounds() {
+            self.bounds = Some(bounds);
+        }
         let page = (list_height(window) / ROW_H as f64).max(1.) as isize;
         let title = title(&self.input.read(cx).text()).into();
         let content = div()
             .key_context("Grackle")
             .flex()
             .flex_col()
+            .on_action(cx.listener(|this, _: &SwitchFocus, w, cx| this.switch_focus(w, cx)))
+            .on_action(cx.listener(|this, _: &Older, w, cx| this.older(w, cx)))
+            .on_action(cx.listener(|this, _: &Newer, w, cx| this.newer(w, cx)))
+            .on_action(cx.listener(|this, _: &Search, _, cx| this.search_now(cx)))
             .on_action(cx.listener(|this, _: &Up, w, cx| this.step(-1, w, cx)))
             .on_action(cx.listener(|this, _: &Down, w, cx| this.step(1, w, cx)))
             .on_action(cx.listener(move |this, _: &PageUp, w, cx| this.step(-page, w, cx)))
             .on_action(cx.listener(move |this, _: &PageDown, w, cx| this.step(page, w, cx)))
             .on_action(cx.listener(|this, _: &First, w, cx| this.select(0, w, cx)))
             .on_action(cx.listener(|this, _: &Last, w, cx| this.select(usize::MAX, w, cx)))
-            .on_action(cx.listener(|this, _: &Open, _, cx| this.enter(cx)))
+            .on_action(cx.listener(|this, _: &Open, _, cx| this.open(cx)))
             .on_action(cx.listener(|this, Run(command), w, cx| this.run_on_selected(command.clone(), w, cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, w, cx| this.open_menu_at_row(w, cx)))
             .on_action(cx.listener(|this, _: &Escape, w, cx| {
@@ -1032,8 +1198,9 @@ impl Render for SearchView {
                 }
             }))
             .on_action(|_: &Quit, _, cx| cx.quit())
+            .on_action(cx.listener(|this, _: &ClearHistory, _, cx| this.clear_history(cx)))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .child(self.render_search(cx))
+            .child(self.render_search(window, cx))
             .child(self.render_header(cx))
             .child(self.render_list(window, cx))
             .child(self.render_status(cx));
@@ -1058,16 +1225,25 @@ impl Render for SearchView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::tests::TempFile;
     use gpui::{TestAppContext, VisualTestContext, point, size};
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
+    use std::sync::Once;
+
+    const TOTAL: usize = 2_400_256;
+
+    fn fake_daemon() {
+        static STARTED: Once = Once::new();
+        STARTED.call_once(|| start_fake_daemon(TOTAL));
+    }
 
     /// Answers like the daemon: `total` files called `<query>-<index>`, a query error for "size:>lots".
-    fn fake_daemon(total: usize) {
+    fn start_fake_daemon(total: usize) {
         let path = std::env::temp_dir().join(format!("grackle-test-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
-        // the only test that reads the environment
+        // only the tests that call this read the environment
         unsafe {
             std::env::set_var("KESTREL_SOCK", &path);
             // no scripts of the user's in the menu
@@ -1103,17 +1279,120 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn search_scroll_and_errors(cx: &mut TestAppContext) {
-        const TOTAL: usize = 2_400_256;
-        fake_daemon(TOTAL);
+    fn set_up(store: Store, cx: &mut TestAppContext) {
+        fake_daemon();
         cx.update(|cx| {
             theme::apply(&theme::System::default(), cx);
             cx.set_global(Settings::default());
+            cx.set_global(store);
             crate::input::bind_keys(cx);
             crate::menu::bind_keys(cx);
             bind_keys(cx);
         });
+    }
+
+    #[gpui::test]
+    fn history(cx: &mut TestAppContext) {
+        let file = TempFile::new("view");
+        let mut store = file.store();
+        store.record("older");
+        store.record("old");
+        set_up(store, cx);
+        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new(String::new(), window, cx));
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.run_until_parked();
+
+        let saved = || file.store().history().to_vec();
+        let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text().to_string());
+        let row = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.selected);
+        let keys = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+
+        cx.update(|window, _| window.activate_window());
+
+        // typing and emptying the entry save nothing
+        let before = std::fs::read(&file.0).unwrap();
+        cx.simulate_input("rep");
+        cx.run_until_parked();
+        keys("ctrl-a backspace", cx);
+        cx.simulate_input("report");
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&file.0).unwrap(), before);
+
+        // Enter searches again; Up then recalls, skipping what is there already
+        keys("enter", cx);
+        assert_eq!(saved(), ["report", "old", "older"]);
+        keys("up", cx);
+        assert_eq!(text(cx), "old");
+        keys("up up up", cx);
+        assert_eq!(text(cx), "older");
+        view.read_with(cx, |v, _| assert_eq!(v.results.as_ref().unwrap().req.q, "older", "it searches"));
+        keys("down", cx);
+        assert_eq!(text(cx), "old");
+        keys("down", cx);
+        assert_eq!(text(cx), "report", "back at what was typed");
+        keys("down", cx);
+        assert_eq!((row(cx), text(cx).as_str()), (None, "report"), "Down stays in the entry");
+
+        // what was typed comes back also if it was never a search
+        keys("ctrl-a", cx);
+        cx.simulate_input("dra");
+        keys("up up down down", cx);
+        assert_eq!(text(cx), "dra");
+        assert_eq!(saved(), ["report", "old", "older"], "recalling alone saves nothing");
+
+        // Enter takes the recalled search, and so does an edit
+        keys("up up enter down", cx);
+        assert_eq!(text(cx), "old");
+        assert_eq!(saved(), ["old", "report", "older"]);
+        keys("up", cx);
+        cx.simulate_input("s");
+        keys("down", cx);
+        assert_eq!(text(cx), "reports");
+
+        // the entry loses the focus, to the results or to another window
+        keys("tab", cx);
+        assert_eq!(saved()[0], "reports");
+        keys("tab", cx);
+        cx.simulate_input("other");
+        cx.run_until_parked();
+        assert_eq!((text(cx).as_str(), saved()[0].as_str()), ("other", "reports"));
+        cx.deactivate_window();
+        assert_eq!(saved()[0], "other");
+
+        // clearing empties the file, and what is in the entry doesn't come back
+        keys("ctrl-shift-delete enter", cx);
+        assert_eq!(saved(), [""; 0]);
+        keys("up", cx);
+        assert_eq!(text(cx), "other");
+
+        // switched off, nothing is saved or recalled
+        cx.update(|_, cx| {
+            cx.global_mut::<Store>().record("kept");
+            cx.global_mut::<Settings>().keep_history = false;
+        });
+        keys("ctrl-a", cx);
+        cx.simulate_input("private");
+        keys("enter up", cx);
+        assert_eq!((text(cx).as_str(), saved()), ("private", vec!["kept".to_string()]));
+
+        // closing saves the search and the size
+        cx.update(|_, cx| cx.global_mut::<Settings>().keep_history = true);
+        keys("ctrl-a", cx);
+        cx.simulate_input(" last ");
+        keys("escape", cx);
+        drop(view); // Grackle itself has no other hold on it
+        cx.cx.update(|cx| assert_eq!(cx.windows(), []));
+        assert_eq!(saved(), ["last", "kept"]);
+        assert_eq!((file.store().state().width, file.store().state().height), (900., 600.));
+    }
+
+    #[gpui::test]
+    fn search_scroll_and_errors(cx: &mut TestAppContext) {
+        set_up(Store::open(None), cx);
         let (view, cx) = cx.add_window_view(|window, cx| SearchView::new(String::new(), window, cx));
         cx.simulate_resize(size(px(900.), px(600.)));
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
@@ -1126,8 +1405,33 @@ mod tests {
         // every keystroke searches
         cx.simulate_input("år");
         cx.run_until_parked();
-        cx.simulate_keystrokes("down down");
+        cx.simulate_keystrokes("down");
+        assert_eq!(selected(&view, cx), None, "the arrows stay in the entry");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(selected(&view, cx).unwrap(), "/d/år-0");
+        cx.simulate_keystrokes("up down");
         assert_eq!(selected(&view, cx).unwrap(), "/d/år-1");
+
+        // Tab goes back and forth, and keeps the selected row. Typing is only for the entry, and
+        // replaces the search after Tab
+        let focus = |cx: &mut VisualTestContext| view.update_in(cx, |v, window, cx| (v.focus_handle(cx).is_focused(window), v.list.is_focused(window)));
+        assert_eq!(focus(cx), (false, true));
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("tab");
+        assert_eq!((focus(cx), selected(&view, cx).unwrap().as_str()), ((true, false), "/d/år-1"));
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!((focus(cx), selected(&view, cx).unwrap().as_str()), ((false, true), "/d/år-1"));
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("år");
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), "år"));
+
+        // a click focuses what is clicked
+        cx.simulate_click(point(px(200.), px(68. + 30.)), Default::default());
+        assert_eq!((focus(cx), selected(&view, cx).unwrap().as_str()), ((false, true), "/d/år-1"));
+        cx.simulate_click(point(px(200.), px(19.)), Default::default());
+        assert_eq!(focus(cx), (true, false));
+        cx.simulate_keystrokes("tab");
 
         // the far end of a huge list: its page is fetched, and the last row is in view
         cx.simulate_keystrokes("ctrl-end");
@@ -1146,7 +1450,7 @@ mod tests {
         });
 
         // a new query starts from the top; a broken one keeps the old results
-        cx.simulate_keystrokes("backspace");
+        cx.simulate_keystrokes("tab end backspace");
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert_eq!((v.top, v.results.as_ref().unwrap().req.q.as_str()), (0., "å")));
         cx.simulate_keystrokes("ctrl-a");
@@ -1161,7 +1465,7 @@ mod tests {
 
         // a content search waits for a pause in the typing, unless Enter is pressed
         let shown = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.results.as_ref().unwrap().req.q.clone());
-        cx.simulate_keystrokes("down ctrl-a");
+        cx.simulate_keystrokes("tab tab");
         cx.simulate_input("content:abc");
         cx.run_until_parked();
         assert_eq!(shown(&view, cx), "size:>lot");
@@ -1176,14 +1480,14 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(shown(&view, cx), "content:abcd");
 
-        // Enter repeats the search when no row is selected, and doesn't when one is
+        // Enter repeats the search in the entry, also with a row selected, and not in the results
         let ran_at = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.results.as_ref().unwrap().at);
         let before = ran_at(&view, cx);
-        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes("tab tab enter");
         cx.run_until_parked();
         assert_ne!(ran_at(&view, cx), before);
         let before = ran_at(&view, cx);
-        cx.simulate_keystrokes("down enter");
+        cx.simulate_keystrokes("tab enter");
         cx.run_until_parked();
         assert_eq!(ran_at(&view, cx), before);
         view.read_with(cx, |v, _| assert_eq!((v.phase, v.selected), (Phase::Idle, Some(0))));
@@ -1214,7 +1518,7 @@ mod tests {
         assert_eq!((menu(&view, cx), cx.windows().len()), (None, 1));
         view.read_with(cx, |v, _| assert_eq!(v.notice.as_deref(), Some("The file is no longer there")));
 
-        // the keys of a menu item work without the menu, unless the entry has a use for them
+        // the keys of a menu item work without the menu, but only in the results
         view.update(cx, |v, _| v.notice = None);
         cx.simulate_keystrokes("ctrl-c");
         cx.run_until_parked();
@@ -1222,12 +1526,17 @@ mod tests {
         cx.simulate_keystrokes("delete");
         assert_eq!(selected(&view, cx), None);
         cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
         cx.simulate_input("ab");
         cx.run_until_parked();
-        cx.simulate_keystrokes("down home delete");
+        cx.simulate_keystrokes("tab tab home delete");
         cx.run_until_parked();
         view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(), v.notice.as_ref()), ("b".into(), None)));
-        cx.simulate_keystrokes("delete");
+        cx.simulate_keystrokes("tab tab end delete ctrl-x alt-enter");
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(), v.notice.as_ref()), ("b".into(), None)));
+        assert!(selected(&view, cx).is_some());
+        cx.simulate_keystrokes("backspace");
         cx.run_until_parked();
 
         // a submenu opens and closes with the arrows, in a popup of its own
@@ -1273,6 +1582,8 @@ mod tests {
         assert!(menu(&view, cx).is_some());
         cx.simulate_keystrokes("up escape");
         assert_eq!((menu(&view, cx), cx.windows().len()), (None, 1));
+        assert_eq!(focus(cx), (false, true), "the menu gives the focus back");
+        cx.simulate_keystrokes("tab");
         cx.simulate_input("z");
         cx.simulate_keystrokes("backspace");
         cx.run_until_parked();
@@ -1285,9 +1596,10 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(marked(&view, cx), None);
         view.read_with(cx, |v, _| assert!(v.notice.as_ref().unwrap().contains("too many")));
+        cx.simulate_keystrokes("tab");
         cx.simulate_input("few");
         cx.run_until_parked();
-        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("tab");
         view.update(cx, |v, cx| v.select_type("/d/few-0", cx));
         cx.run_until_parked();
         assert_eq!(marked(&view, cx), Some(3));
@@ -1297,7 +1609,7 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_click(point(px(200.), px(68. + 60.)), Default::default());
         assert_eq!(marked(&view, cx), None);
-        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_keystrokes("tab backspace");
         cx.run_until_parked();
 
         // with Grackle's own frame, the mouse still hits the row it points at and the last row fits
@@ -1310,6 +1622,7 @@ mod tests {
         view.read_with(cx, |v, _| assert!((v.top + (600. - 96. - 46. - 32.) / 25. - TOTAL as f64).abs() < 1e-6));
 
         // Escape clears the entry or closes the window, as set
+        cx.simulate_keystrokes("tab");
         cx.simulate_input("x");
         cx.update(|_, cx| cx.global_mut::<Settings>().esc_closes = false);
         cx.simulate_keystrokes("escape");

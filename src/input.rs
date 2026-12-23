@@ -103,6 +103,11 @@ impl SearchInput {
         }
     }
 
+    pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        self.edit(0..self.content.len(), &one_line(text), window, cx);
+    }
+
     fn edit(&mut self, range: Range<usize>, new: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.content = format!("{}{new}{}", &self.content[..range.start], &self.content[range.end..]).into();
         let end = range.start + new.len();
@@ -138,6 +143,11 @@ impl SearchInput {
         cx.notify();
     }
 
+    pub fn select_all(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.move_to(0, window, cx);
+        self.select_to(self.content.len(), window, cx);
+    }
+
     fn delete_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         let range = if self.selected.is_empty() {
             let c = self.cursor();
@@ -146,8 +156,7 @@ impl SearchInput {
             self.selected.clone()
         };
         if range.is_empty() {
-            // the window may have a use for the key
-            return cx.propagate();
+            return;
         }
         self.marked = None;
         self.edit(range, "", window, cx);
@@ -186,14 +195,14 @@ impl SearchInput {
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_empty() {
-            return cx.propagate(); // to copy the selected files
+            return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.selected.clone()].to_string()));
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_empty() {
-            return cx.propagate();
+            return;
         }
         self.copy(&Copy, window, cx);
         self.delete_to(self.cursor(), window, cx);
@@ -215,8 +224,7 @@ impl SearchInput {
         self.selecting = true;
         let at = self.index_at(e.position);
         if e.click_count >= 2 {
-            self.move_to(0, window, cx);
-            self.select_to(self.content.len(), window, cx);
+            self.select_all(window, cx);
             self.selecting = false;
         } else if e.modifiers.shift {
             self.select_to(at, window, cx);
@@ -499,10 +507,7 @@ impl Render for SearchInput {
             .on_action(cx.listener(|this, _: &SelectWordRight, w, cx| this.select_to(this.next_word(), w, cx)))
             .on_action(cx.listener(|this, _: &SelectHome, w, cx| this.select_to(0, w, cx)))
             .on_action(cx.listener(|this, _: &SelectEnd, w, cx| this.select_to(this.content.len(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectAll, w, cx| {
-                this.move_to(0, w, cx);
-                this.select_to(this.content.len(), w, cx);
-            }))
+            .on_action(cx.listener(|this, _: &SelectAll, w, cx| this.select_all(w, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))

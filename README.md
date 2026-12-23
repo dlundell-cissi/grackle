@@ -12,19 +12,48 @@ Grackle follows the desktop's light or dark style, accent colour and font throug
 
 ## Keys
 
+Tab switches between the search entry and the results, and a click focuses what is clicked. The one that has the focus has a frame in the accent colour, and only that one gets the keys.
+
+In both:
+
 | Key | What |
 |---|---|
-| Enter | opens the selected file, or repeats the search when none is selected |
+| Tab, Shift+Tab | switches between the search entry and the results |
+| Ctrl+Shift+Delete | clears the search history |
+| Esc, Ctrl+W, Ctrl+Q | quits |
+
+In the search entry, besides the usual keys for editing text:
+
+| Key | What |
+|---|---|
+| Enter | searches again |
+| Up, Down | goes to older and newer searches |
+
+In the results:
+
+| Key | What |
+|---|---|
+| Up, Down, Page Up, Page Down, Home, End | moves through the results |
+| Enter | opens the selected file |
 | Menu, Shift+F10 | opens the context menu of the selected file |
 | Ctrl+Enter | shows the selected file in the file manager |
 | Ctrl+C, Ctrl+X, Ctrl+Shift+C | copies or cuts the selected files, or copies their full paths |
 | Delete | moves the selected files to the trash |
 | Alt+Enter | shows the properties of the selected file |
-| Esc, Ctrl+W, Ctrl+Q | quits |
 
-The search entry goes first: Ctrl+C and Ctrl+X work on text that is selected there, and Delete removes the character after the cursor, if there is one.
+Tab selects the first visible result if none is selected, and the whole search on the way back, so that typing replaces it.
 
 Whether Esc quits or clears the search is set in `src/settings.rs`, until there is a Preferences dialog.
+
+## Search history and window
+
+Grackle remembers the size of its window and the last 10 searches in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is.
+
+- A search is remembered when Enter is pressed, when a result is opened, when the search entry loses the focus and when Grackle closes; not while typing.
+- In the search entry, Up recalls older searches and Down goes back, at last to what was typed before.
+- Ctrl+Shift+Delete clears the history, and nothing else in the file. What is in the entry then is not remembered unless it is changed.
+- `keep_history` in `src/settings.rs` switches the history off. Searches that were saved before stay until they are cleared.
+- A file that Grackle can't understand is renamed to `state.broken.toml`. Clearing the history leaves that one alone, so searches in it stay until you delete it.
 
 ## Context menu
 
@@ -58,6 +87,7 @@ install -Dm644 data/se.cissikatt.grackle.svg -t ~/.local/share/icons/hicolor/sca
 |---|---|
 | `src/`, `assets/` | Grackle |
 | `data/` | menu entry and icon |
+| `progress.md` | what has been done so far, and why |
 | `docs/protocol.md` | how a client talks to the daemon |
 | `kestrel/` | upstream Kestrel, a git submodule; don't edit it here |
 | `everything/` | reference screenshots, not in git |

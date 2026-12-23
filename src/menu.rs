@@ -67,6 +67,14 @@ impl Command {
         })
     }
 
+    /// Whether it opens the file, or the place where it is.
+    pub fn opens(&self) -> bool {
+        matches!(
+            self,
+            Command::Open | Command::OpenWith | Command::OpenIn(_) | Command::OpenFolder | Command::OpenTerminal
+        )
+    }
+
     /// Whether another program's window should come to the front.
     pub fn activates(&self) -> bool {
         matches!(self, Command::OpenFolder | Command::OpenIn(_) | Command::Script(_))
@@ -182,12 +190,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Pick, c),
         KeyBinding::new("escape", Close, c),
     ]);
-    // the same commands without the menu; Enter is up to the window
+    // the same commands without the menu, when the results have the focus; Enter is up to the window
     let commands = main_entries(Vec::new()).into_iter().filter_map(|e| match e {
         Item(command) if command != Command::Open => Some(command),
         _ => None,
     });
-    cx.bind_keys(commands.filter_map(|command| Some(KeyBinding::new(command.keys()?, Run(command), Some("Grackle")))));
+    cx.bind_keys(commands.filter_map(|command| Some(KeyBinding::new(command.keys()?, Run(command), Some("Results")))));
 }
 
 /// The menu is done: a command was picked, or it was closed without one.

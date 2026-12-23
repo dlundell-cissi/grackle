@@ -7,15 +7,14 @@ mod files;
 mod frame;
 mod input;
 mod menu;
+mod place;
 mod settings;
+mod state;
 mod text;
 mod theme;
 mod view;
 
-use gpui::{
-    App, AssetSource, Bounds, Focusable, SharedString, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, prelude::*, px,
-    size,
-};
+use gpui::{App, AssetSource, Focusable, SharedString, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, prelude::*};
 use std::borrow::Cow;
 
 struct Assets;
@@ -49,6 +48,7 @@ fn main() {
     let query = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
     gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
         cx.set_global(settings::Settings::default());
+        cx.set_global(state::Store::open(state::path()));
         input::bind_keys(cx);
         view::bind_keys(cx);
         menu::bind_keys(cx);
@@ -67,9 +67,12 @@ fn main() {
 }
 
 fn open_window(query: String, cx: &mut App) -> Task<gpui::Result<WindowHandle<view::SearchView>>> {
+    let state = cx.global::<state::Store>().state();
+    let bounds = place::opening(state, cx);
+    let has_place = place::on_x11(cx) && state.position.is_some();
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(950.), px(650.)), cx))),
-        window_min_size: Some(size(px(480.), px(300.))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(place::MIN_SIZE),
         // GNOME has none to offer: there, frame.rs draws them
         window_decorations: Some(WindowDecorations::Server),
         titlebar: Some(TitlebarOptions {
@@ -80,7 +83,10 @@ fn open_window(query: String, cx: &mut App) -> Task<gpui::Result<WindowHandle<vi
         app_id: Some("se.cissikatt.grackle".into()),
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| {
+    cx.open_window(options, move |window, cx| {
+        if has_place && let Err(e) = place::move_on_x11(window, bounds.origin) {
+            eprintln!("grackle: can't move the window to its place: {e}");
+        }
         let view = cx.new(|cx| view::SearchView::new(query, window, cx));
         view.focus_handle(cx).focus(window, cx);
         view

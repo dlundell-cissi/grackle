@@ -1,0 +1,31 @@
+# Progress
+
+What has been done, oldest first. The newest step goes at the end.
+
+## 2026-12-22
+
+1. **The search window** (`a2f8367`). A slim window in the style of Everything, for the `kestrel-indexd` that is installed. It searches at every keystroke; only `content:` searches wait for a pause of 400 ms, because they read files. Results have sortable columns. The list keeps its own scroll position, because GPUI's pixels are too coarse for millions of rows. Kestrel is a submodule, and `docs/protocol.md` describes how to talk to the daemon.
+2. **The desktop's look** (`c152490`). Light or dark style, accent colour and font come from xdg-desktop-portal and change live. There is a menu entry and an icon. Where the desktop doesn't decorate windows, as on GNOME, Grackle draws a title bar, shadow and edges.
+3. **Esc and the clear button** (`effe93a`). Esc closes the window instead of clearing the search, and a button clears it. `src/settings.rs` can switch Esc back, for a later Preferences dialog.
+4. **A system tray, removed again.** It was built and dropped the same day: Grackle starts fast enough without one.
+
+## 2026-12-23
+
+5. **The context menu** (`e465d53`). Open, Open With, Scripts, Copy, Cut, Move to Trash, Properties and more, with keys for the most common ones. It is a popup of its own on Wayland, and drawn in the window on X11. Programs get an activation token, so that they come to the front, and a helper process serves copied files.
+6. **The path tooltip** (`9f9d2cf`). It shows a file's complete path, which the columns often cut off.
+7. **Persistent state.** `state.toml` keeps the window's size, its place on X11, and the last 10 searches (`src/state.rs`, `src/place.rs`).
+   - Every save starts from what the file has at that moment, so that two open windows don't undo each other's searches.
+   - Up and Down in the search entry step through the history.
+   - Ctrl+Shift+Delete clears the history and nothing else: it deletes no file, not even a broken one that was set aside. `keep_history` in `src/settings.rs` switches it off.
+   - GPUI reports a Wayland screen with a fractional scale as too small, so the window is fitted to the screen with a corrected size, once it is open.
+   - X11 window managers ignore the place a GPUI window asks for, so Grackle asks again when the window is there.
+   - Tried in nested KDE sessions: Wayland at 100 % and 125 %, and X11 with two screens.
+8. **Standard focus rules.** At first the entry always had the keyboard, and Up and Down served both the results and the history. That was hard to predict, so now the entry and the results are two controls.
+   - Tab, Shift+Tab or a click moves the focus, and the focused one has a frame in the accent colour. The frame is drawn over the rows, so nothing moves.
+   - Keys go to the focused control only. Delete, Ctrl+C and the other file commands need the focus on the results, so they can't hit a file while someone edits the search. Enter in the entry always searches.
+   - Tab to the results selects the first visible row if none is selected. Tab to the entry selects its text.
+9. **GNOME.** Tried in GNOME Shell 51.2 without a screen (`gnome-shell --headless`), on Wayland and X11: focus, history, clearing, size, place and a broken file. GNOME maximizes a window that opens larger than the screen, and Grackle then kept the impossible size in `state.toml`; now it saves one that fits.
+
+## Later
+
+- A Preferences dialog, for what is in `src/settings.rs` now.
