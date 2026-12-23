@@ -9,5 +9,5 @@ Exec=grackle
 Icon=se.cissikatt.grackle
 Terminal=false
 Categories=Utility;FileTools;
-Keywords=search;find;files;kestrel;
+Keywords=search;find;files;
 StartupWMClass=se.cissikatt.grackle

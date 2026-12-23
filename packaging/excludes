@@ -1,5 +1,6 @@
-# kestrel-indexd: one absolute path per line; everything under it is not indexed.
-# Restart the service after editing: sudo systemctl restart kestrel-indexd
+# Modified for Grackle, 2026
+# grackle-indexd: one absolute path per line; everything under it is not indexed.
+# Restart the service after editing: sudo systemctl restart grackle-indexd
 # Timeshift snapshots repeat the whole system once per snapshot.
 /timeshift
 # Container image layers: millions of internal files nobody searches for.

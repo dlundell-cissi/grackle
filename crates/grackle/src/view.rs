@@ -19,7 +19,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText, Subscription, Task, Window, WindowBounds,
     WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, svg,
 };
-use kestrel_index::proto::{Hit, Request, Response};
+use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1620,7 +1620,7 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
         // only the tests that call this read the environment
         unsafe {
-            std::env::set_var("KESTREL_SOCK", &path);
+            std::env::set_var("GRACKLE_SOCK", &path);
             // no scripts of the user's in the menu
             std::env::set_var("XDG_DATA_HOME", "/nonexistent");
         }
@@ -2242,7 +2242,7 @@ mod tests {
         assert_eq!(shown(cx), [Column::Size, Column::Modified, Column::Accessed]);
         assert_eq!(file.store().state().columns, view.read_with(cx, |v, _| v.columns));
         assert_eq!(file.store().history(), [""; 0]);
-        assert_eq!(request(cx).0, kestrel_index::Sort::Name, "a right click doesn't sort");
+        assert_eq!(request(cx).0, grackle_index::Sort::Name, "a right click doesn't sort");
         view.read_with(cx, |v, _| assert_eq!(v.dates.known.len(), 3, "the visible rows were read"));
 
         // the focus goes back to where it was
@@ -2253,18 +2253,18 @@ mod tests {
 
         // the daemon can't sort by the last one, 150 wide beside the scrollbar
         click(800., cx);
-        assert_eq!(request(cx), (kestrel_index::Sort::Name, false));
+        assert_eq!(request(cx), (grackle_index::Sort::Name, false));
         view.read_with(cx, |v, _| {
             assert_eq!(v.notice.as_deref(), Some("The search service can't sort by Date Accessed"))
         });
         click(660., cx);
-        assert_eq!(request(cx), (kestrel_index::Sort::Mtime, true));
+        assert_eq!(request(cx), (grackle_index::Sort::Mtime, true));
         view.read_with(cx, |v, _| assert_eq!(v.notice, None));
 
         // hiding the sorted column sorts by name again
         pick(100., "up up up enter", cx);
         assert_eq!(shown(cx), [Column::Size, Column::Accessed]);
-        assert_eq!(request(cx), (kestrel_index::Sort::Name, false));
+        assert_eq!(request(cx), (grackle_index::Sort::Name, false));
     }
 
     #[test]

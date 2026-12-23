@@ -1,7 +1,8 @@
-//! `kestrel-indexd --add-share` / `--remove-share MOUNTPOINT`, run by the app through pkexec (the
-//! Network page's Index… and Stop Indexing). Adding mounts an SMB share from /etc/fstab at
-//! /mnt/SERVER-SHARE on first use, opted in to indexing with `x-kestrel`; the password goes in a
-//! root-only file under /etc/kestrel/shares, never in fstab. A test mount runs first, so a wrong
+// Modified for Grackle, 2026
+//! `grackle-indexd --add-share` / `--remove-share MOUNTPOINT`, for a client to run through pkexec
+//! (Grackle has no page for it yet). Adding mounts an SMB share from /etc/fstab at
+//! /mnt/SERVER-SHARE on first use, opted in to indexing with `x-grackle`; the password goes in a
+//! root-only file under /etc/grackle/shares, never in fstab. A test mount runs first, so a wrong
 //! password changes nothing. Only lines this adds are ever removed.
 
 use std::io::Read;
@@ -9,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FSTAB: &str = "/etc/fstab";
-const CRED_DIR: &str = "/etc/kestrel/shares";
-const MARK: &str = "# Added by Kestrel (Network page); remove it there with Stop Indexing";
+const CRED_DIR: &str = "/etc/grackle/shares";
+const MARK: &str = "# Added by grackle-indexd --add-share; remove it with --remove-share";
 
 /// What the app sends on stdin, one per line: server, share, user, password. The caller's uid comes
 /// from pkexec (PKEXEC_UID), never from the request.
@@ -63,7 +64,7 @@ fn fstab_escape(s: &str) -> String {
 
 fn fstab_line(r: &Req, mp: &Path, cred: &Path, uid: u32, gid: u32) -> String {
     format!(
-        "{} {} cifs credentials={},uid={uid},gid={gid},dir_mode=0700,file_mode=0600,soft,noauto,x-systemd.automount,x-systemd.idle-timeout=30min,x-systemd.mount-timeout=10,_netdev,nofail,x-kestrel 0 0",
+        "{} {} cifs credentials={},uid={uid},gid={gid},dir_mode=0700,file_mode=0600,soft,noauto,x-systemd.automount,x-systemd.idle-timeout=30min,x-systemd.mount-timeout=10,_netdev,nofail,x-grackle 0 0",
         fstab_escape(&format!("//{}/{}", r.server, r.share)),
         fstab_escape(&mp.to_string_lossy()),
         cred.display()
@@ -75,7 +76,7 @@ fn without(fstab: &str, mp: &Path) -> Option<String> {
     let want = fstab_escape(&mp.to_string_lossy());
     let ours = |l: &str| {
         let f: Vec<&str> = l.split_whitespace().collect();
-        f.len() >= 4 && f[1] == want && f[3].contains(&format!("credentials={CRED_DIR}/")) && f[3].split(',').any(|o| o == "x-kestrel")
+        f.len() >= 4 && f[1] == want && f[3].contains(&format!("credentials={CRED_DIR}/")) && f[3].split(',').any(|o| o == "x-grackle")
     };
     let lines: Vec<&str> = fstab.lines().collect();
     let i = lines.iter().position(|l| ours(l))?;
@@ -89,10 +90,10 @@ fn without(fstab: &str, mp: &Path) -> Option<String> {
     Some(out.join("\n") + "\n")
 }
 
-/// Replace /etc/fstab in one rename, keeping the previous one as /etc/fstab.kestrel-bak.
+/// Replace /etc/fstab in one rename, keeping the previous one as /etc/fstab.grackle-bak.
 fn write_fstab(text: &str) -> Result<(), String> {
-    let _ = std::fs::copy(FSTAB, "/etc/fstab.kestrel-bak");
-    let tmp = format!("{FSTAB}.kestrel-new");
+    let _ = std::fs::copy(FSTAB, "/etc/fstab.grackle-bak");
+    let tmp = format!("{FSTAB}.grackle-new");
     std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, FSTAB)).map_err(|e| format!("couldn't write {FSTAB}: {e}"))
 }
 
@@ -157,7 +158,7 @@ fn add() -> Result<PathBuf, String> {
         writeln!(f, "username={}\npassword={}", r.user, r.password).map_err(|e| e.to_string())?;
     }
     // try it before touching fstab: a wrong password or share name ends here, with mount's message
-    let probe = PathBuf::from(format!("/run/kestrel-probe-{}", std::process::id()));
+    let probe = PathBuf::from(format!("/run/grackle-probe-{}", std::process::id()));
     std::fs::create_dir_all(&probe).map_err(|e| e.to_string())?;
     let opts = format!("credentials={},uid={uid},gid={gid},soft", cred.display());
     let tried = Command::new("mount")
@@ -183,7 +184,7 @@ fn add() -> Result<PathBuf, String> {
     run(&["systemctl", "daemon-reload"])?;
     run(&["systemctl", "start", &automount_unit(&mp)?])?;
     // list it now rather than within 3 hours (fine if the service isn't running)
-    let _ = run(&["systemctl", "reload", "kestrel-indexd"]);
+    let _ = run(&["systemctl", "reload", "grackle-indexd"]);
     Ok(mp)
 }
 
@@ -191,7 +192,7 @@ fn remove(mp: &Path) -> Result<(), String> {
     caller()?;
     let fstab = std::fs::read_to_string(FSTAB).map_err(|e| format!("{FSTAB}: {e}"))?;
     let Some(text) = without(&fstab, mp) else {
-        return Err(format!("{} wasn't added by Kestrel", mp.display()));
+        return Err(format!("{} wasn't added by Grackle", mp.display()));
     };
     let cred = fstab
         .lines()
@@ -208,7 +209,7 @@ fn remove(mp: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(c);
     }
     let _ = std::fs::remove_dir(mp);
-    let _ = run(&["systemctl", "reload", "kestrel-indexd"]);
+    let _ = run(&["systemctl", "reload", "grackle-indexd"]);
     Ok(())
 }
 
@@ -255,10 +256,10 @@ mod tests {
     fn fstab_round_trip() {
         let r = parse("nas.local\nMy Share\nalex\npw").unwrap();
         let mp = PathBuf::from("/mnt").join(slug(&r));
-        let line = fstab_line(&r, &mp, Path::new("/etc/kestrel/shares/nas-my-share.cred"), 1000, 1000);
-        assert!(line.starts_with("//nas.local/My\\040Share /mnt/nas-my-share cifs credentials=/etc/kestrel/shares/nas-my-share.cred,uid=1000,"));
-        assert!(line.contains(",x-kestrel "));
-        let before = "UUID=1 / ext4 defaults 0 1\n//other/x /mnt/nas-my-share-2 cifs x-kestrel 0 0\n";
+        let line = fstab_line(&r, &mp, Path::new("/etc/grackle/shares/nas-my-share.cred"), 1000, 1000);
+        assert!(line.starts_with("//nas.local/My\\040Share /mnt/nas-my-share cifs credentials=/etc/grackle/shares/nas-my-share.cred,uid=1000,"));
+        assert!(line.contains(",x-grackle "));
+        let before = "UUID=1 / ext4 defaults 0 1\n//other/x /mnt/nas-my-share-2 cifs x-grackle 0 0\n";
         let after = format!("{before}{MARK}\n{line}\n");
         assert_eq!(without(&after, &mp).as_deref(), Some(before), "removes exactly its line and comment");
         assert_eq!(without(before, Path::new("/mnt/nas-my-share-2")), None, "never a line it didn't add");

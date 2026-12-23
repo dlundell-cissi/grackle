@@ -1,10 +1,13 @@
+# Modified for Grackle, 2026
 [package]
-name = "kestrel-indexd"
+name = "grackle-indexd"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
-kestrel-index = { path = "../kestrel-index" }
+grackle-index = { path = "../grackle-index" }
 libc = "0.2"
 serde_json = "1"

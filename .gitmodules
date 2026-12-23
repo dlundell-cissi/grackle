@@ -1,4 +1,0 @@
-[submodule "kestrel"]
-	path = kestrel
-	url = https://github.com/Stolly345/kestrel
-	branch = master

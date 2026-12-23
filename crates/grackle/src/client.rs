@@ -1,0 +1,254 @@
+//! Blocking grackle-indexd client (see docs/protocol.md). Call it from the background executor.
+
+use crate::units;
+use grackle_index::proto::{Request, Response, socket_path};
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Error {
+    /// The daemon isn't reachable, or hung up: retry with a delay.
+    Down,
+    /// The first scan is still running: retry in a second or two.
+    Indexing,
+    /// The query didn't parse. Normal while typing.
+    Query(String),
+}
+
+/// Lets the UI thread abandon a search that a background thread is blocked on. Hanging up is the
+/// protocol's only way to cancel.
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<Mutex<CancelState>>);
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: bool,
+    stream: Option<UnixStream>,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let mut s = self.0.lock().unwrap();
+        s.cancelled = true;
+        if let Some(stream) = s.stream.take() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    /// Register the stream to hang up on; false if cancelled before the connection was made.
+    fn arm(&self, stream: UnixStream) -> bool {
+        let mut s = self.0.lock().unwrap();
+        s.stream = Some(stream);
+        !s.cancelled
+    }
+}
+
+pub struct Conn(BufReader<UnixStream>);
+
+impl Conn {
+    /// Run `req` on a connection of its own, so it never queues behind a slower search. The
+    /// connection comes back with the answer: the daemon keeps the result on it for paging.
+    pub fn search(req: &Request, cancel: &Cancel) -> Result<(Conn, Response), Error> {
+        Self::search_at(socket_path().as_ref(), req, cancel)
+    }
+
+    fn search_at(socket: &Path, req: &Request, cancel: &Cancel) -> Result<(Conn, Response), Error> {
+        let stream = UnixStream::connect(socket).map_err(|_| Error::Down)?;
+        if !cancel.arm(stream.try_clone().map_err(|_| Error::Down)?) {
+            return Err(Error::Down);
+        }
+        let mut conn = Conn(BufReader::new(stream));
+        let resp = conn.ask(req)?;
+        Ok((conn, resp))
+    }
+
+    /// Sizes in `req` are decimal, and `req` stays as it was typed; only what is sent has them in
+    /// bytes. After `Error::Down`, drop the connection.
+    pub fn ask(&mut self, req: &Request) -> Result<Response, Error> {
+        let req = Request {
+            q: units::sizes_to_bytes(&req.q),
+            ..req.clone()
+        };
+        let reply = self.round_trip(&req).map_err(|_| Error::Down)?;
+        let resp: Response = serde_json::from_slice(&reply).map_err(|e| Error::Query(format!("Unexpected answer from the search service: {e}")))?;
+        // `error` is set while indexing too, so this check comes first
+        if resp.indexing {
+            return Err(Error::Indexing);
+        }
+        match resp.error {
+            Some(e) => Err(Error::Query(e)),
+            None => Ok(resp),
+        }
+    }
+
+    fn round_trip(&mut self, req: &Request) -> io::Result<Vec<u8>> {
+        let mut line = serde_json::to_vec(req)?;
+        line.push(b'\n');
+        self.0.get_mut().write_all(&line)?;
+        let mut reply = Vec::new();
+        self.0.read_until(b'\n', &mut reply)?;
+        // no newline: the daemon went away before or partway through the answer
+        if reply.last() != Some(&b'\n') {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grackle_index::Sort;
+    use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn sends_sizes_in_bytes() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let daemon = std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(&theirs).read_line(&mut line).unwrap();
+            (&theirs).write_all(b"{\"total\":0,\"hits\":[]}\n").unwrap();
+            serde_json::from_str::<Request>(&line).unwrap().q
+        });
+        let req = Request {
+            q: "size:>1mb".into(),
+            ..Default::default()
+        };
+        Conn(BufReader::new(ours)).ask(&req).unwrap();
+        assert_eq!(daemon.join().unwrap(), "size:>1000000");
+    }
+
+    /// The real grackle-indexd, without root: it indexes one folder of made-up files and answers on a
+    /// socket of its own, so the installed service isn't touched.
+    struct Daemon {
+        child: Child,
+        dir: PathBuf,
+    }
+
+    impl Daemon {
+        fn start(name: &str, files: &[(&str, usize)]) -> Daemon {
+            // cargo only offers a binary's path to tests in its own package, so ask for it
+            let mut build = Command::new(env!("CARGO"));
+            build.args(["build", "--quiet", "--locked", "-p", "grackle-indexd", "--message-format=json"]);
+            if !cfg!(debug_assertions) {
+                build.arg("--release");
+            }
+            let built = build.current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
+            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+            let exe = String::from_utf8(built.stdout)
+                .unwrap()
+                .lines()
+                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                .find_map(|m| m["executable"].as_str().map(PathBuf::from))
+                .expect("cargo names the daemon it built");
+
+            let dir = std::env::temp_dir().join(format!("grackle-client-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            for (path, size) in files {
+                let path = dir.join("files").join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, vec![b'x'; *size]).unwrap();
+            }
+            let child = Command::new(exe)
+                .arg("--no-watch")
+                .env("GRACKLE_ROOT", dir.join("files"))
+                .env("GRACKLE_SOCK", dir.join("sock"))
+                .env("GRACKLE_STATE", dir.join("index.bin"))
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            Daemon { child, dir }
+        }
+
+        /// Waits until the daemon listens and has indexed the folder.
+        fn search(&self, req: &Request) -> Result<(Conn, Response), Error> {
+            let start = Instant::now();
+            loop {
+                match Conn::search_at(&self.dir.join("sock"), req, &Cancel::default()) {
+                    Err(Error::Down | Error::Indexing) if start.elapsed() < Duration::from_secs(20) => std::thread::sleep(Duration::from_millis(20)),
+                    answer => return answer,
+                }
+            }
+        }
+
+        fn names(&self, req: &Request) -> Vec<String> {
+            names(&self.search(req).unwrap_or_else(|e| panic!("{}: {e:?}", req.q)).1)
+        }
+    }
+
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn names(resp: &Response) -> Vec<String> {
+        resp.hits.iter().map(|h| h.path.rsplit('/').next().unwrap().to_string()).collect()
+    }
+
+    fn query(q: &str) -> Request {
+        Request {
+            q: q.into(),
+            limit: Some(100),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn searches_our_daemon() {
+        let d = Daemon::start("search", &[("alpha.txt", 10), ("sub/beta.txt", 1_000_000), ("sub/gamma.pdf", 1_048_576)]);
+        assert_eq!(d.names(&query("alpha")), ["alpha.txt"]);
+        assert_eq!(d.names(&query("ext:pdf")), ["gamma.pdf"]);
+        let by_size = Request {
+            sort: Sort::Size,
+            desc: true,
+            ..query("file:")
+        };
+        assert_eq!(d.names(&by_size), ["gamma.pdf", "beta.txt", "alpha.txt"]);
+        // decimal: the daemon's own 1 MB would leave only the larger file
+        assert_eq!(d.names(&query("size:>=1mb")), ["beta.txt", "gamma.pdf"]);
+        assert!(matches!(d.search(&query("size:>lots")), Err(Error::Query(_))));
+    }
+
+    #[test]
+    fn pages_on_one_connection() {
+        let files: Vec<String> = (0..25).map(|i| format!("leaf-{i:02}.txt")).collect();
+        let d = Daemon::start("page", &files.iter().map(|f| (f.as_str(), 1)).collect::<Vec<_>>());
+        let first = Request {
+            limit: Some(10),
+            ..query("leaf-")
+        };
+        let (mut conn, resp) = d.search(&first).unwrap();
+        assert_eq!((resp.total, resp.bytes), (25, 25));
+        let mut got = names(&resp);
+        for offset in [10, 20] {
+            let more = Request {
+                offset,
+                more: true,
+                ..first.clone()
+            };
+            got.extend(names(&conn.ask(&more).unwrap()));
+        }
+        assert_eq!(got, files);
+    }
+
+    #[test]
+    fn a_stopped_daemon_is_down() {
+        let mut d = Daemon::start("stop", &[("alpha.txt", 1)]);
+        let (mut conn, _) = d.search(&query("alpha")).unwrap();
+        d.child.kill().unwrap();
+        d.child.wait().unwrap();
+        assert!(matches!(conn.ask(&query("alpha")), Err(Error::Down)));
+        assert!(matches!(
+            Conn::search_at(&d.dir.join("sock"), &query("alpha"), &Cancel::default()),
+            Err(Error::Down)
+        ));
+    }
+}

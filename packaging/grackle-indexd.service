@@ -1,16 +1,17 @@
+# Modified for Grackle, 2026
 [Unit]
-Description=Kestrel file index (Everything-style live search)
+Description=Grackle file index (live file name search)
 After=local-fs.target
 
 [Service]
-ExecStart=/usr/bin/kestrel-indexd
+ExecStart=/usr/local/bin/grackle-indexd
 # re-list network shares now (they are otherwise re-listed every 3 hours)
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
-RuntimeDirectory=kestrel
+RuntimeDirectory=grackle
 RuntimeDirectoryMode=0755
 # index snapshot (lists every filename): root-only
-StateDirectory=kestrel
+StateDirectory=grackle
 StateDirectoryMode=0700
 Nice=10
 IOSchedulingClass=idle

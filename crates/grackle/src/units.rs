@@ -95,8 +95,8 @@ fn bytes(amount: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kestrel_index::query::Query;
-    use kestrel_index::{Index, Kind, NO_PARENT, Sort};
+    use grackle_index::query::Query;
+    use grackle_index::{Index, Kind, NO_PARENT, Sort};
 
     #[test]
     fn converts() {

@@ -1,3 +1,4 @@
+// Modified for Grackle, 2026
 //! Full scans of local filesystems, plus applying single-path changes from the live watcher.
 
 use crate::{AclEntry, Index, Kind, NO_PARENT};
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 const LOCAL_FS: &[&str] = &["ext4", "ext3", "ext2", "btrfs", "xfs", "f2fs", "vfat", "exfat", "ntfs3", "ntfs", "fuseblk"];
 
-/// Used when `/etc/kestrel/excludes` is missing. Timeshift snapshots repeat the whole system per
+/// Used when `/etc/grackle/excludes` is missing. Timeshift snapshots repeat the whole system per
 /// snapshot; container storage holds millions of image-layer files (4.4M on Alex's laptop).
 pub const DEFAULT_EXCLUDES: &[&str] = &["/timeshift", "/var/lib/docker", "/var/lib/containers"];
 
@@ -26,9 +27,9 @@ fn excluded(p: &Path, excludes: &[PathBuf]) -> bool {
 }
 
 /// Mount points of local disk filesystems, one per device (bind mounts dropped), sorted.
-/// KESTREL_ROOT replaces them with one folder: a small index for tests (scripts/ui-check.sh).
+/// GRACKLE_ROOT replaces them with one folder: a small index for tests.
 pub fn local_mounts(excludes: &[PathBuf]) -> Vec<PathBuf> {
-    if let Some(r) = std::env::var_os("KESTREL_ROOT") {
+    if let Some(r) = std::env::var_os("GRACKLE_ROOT") {
         return vec![PathBuf::from(r)];
     }
     let text = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
@@ -60,12 +61,12 @@ pub fn local_mounts(excludes: &[PathBuf]) -> Vec<PathBuf> {
 /// Network filesystems send no change events, so they're re-listed on a timer instead of watched.
 pub const NETWORK_FS: &[&str] = &["cifs", "smb3", "nfs", "nfs4"];
 
-/// Network shares in /etc/fstab that opt in with the `x-kestrel` option (systemd ignores `x-`
-/// options; KESTREL_FSTAB overrides the file), minus excludes. Opt-in: a big share over a VPN
+/// Network shares in /etc/fstab that opt in with the `x-grackle` option (systemd ignores `x-`
+/// options; GRACKLE_FSTAB overrides the file), minus excludes. Opt-in: a big share over a VPN
 /// shouldn't be re-listed every few hours unasked. None under
-/// KESTREL_ROOT unless KESTREL_FSTAB is set too, so tests never wander onto the real NAS.
+/// GRACKLE_ROOT unless GRACKLE_FSTAB is set too, so tests never wander onto the real NAS.
 pub fn network_shares(excludes: &[PathBuf]) -> Vec<PathBuf> {
-    let file = match (std::env::var_os("KESTREL_FSTAB"), std::env::var_os("KESTREL_ROOT")) {
+    let file = match (std::env::var_os("GRACKLE_FSTAB"), std::env::var_os("GRACKLE_ROOT")) {
         (Some(f), _) => PathBuf::from(f),
         (None, Some(_)) => return Vec::new(),
         (None, None) => PathBuf::from("/etc/fstab"),
@@ -78,7 +79,7 @@ fn shares_in(fstab: &str, excludes: &[PathBuf]) -> Vec<PathBuf> {
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>())
         .filter(|f| f.len() >= 4 && !f[0].starts_with('#') && NETWORK_FS.contains(&f[2]))
-        .filter(|f| f[3].split(',').any(|o| o == "x-kestrel"))
+        .filter(|f| f[3].split(',').any(|o| o == "x-grackle"))
         .map(|f| PathBuf::from(unescape(f[1])))
         .filter(|p| p.is_absolute() && !excluded(p, excludes))
         .collect();
@@ -398,10 +399,10 @@ mod tests {
     fn fstab_network_shares() {
         let fstab = "# //nas/x /mnt/old cifs\n\
                      UUID=1 / ext4 defaults 0 1\n\
-                     //nas.local/alex /mnt/nas cifs credentials=/etc/x,x-systemd.automount,x-kestrel 0 0\n\
-                     srv:/export /mnt/my\\040nfs nfs4 x-kestrel 0 0\n\
-                     //nas/media /mnt/media cifs defaults,x-kestrelish 0 0\n\
-                     //nas/skip /mnt/skip cifs x-kestrel 0 0\n";
+                     //nas.local/alex /mnt/nas cifs credentials=/etc/x,x-systemd.automount,x-grackle 0 0\n\
+                     srv:/export /mnt/my\\040nfs nfs4 x-grackle 0 0\n\
+                     //nas/media /mnt/media cifs defaults,x-grackleish 0 0\n\
+                     //nas/skip /mnt/skip cifs x-grackle 0 0\n";
         assert_eq!(
             shares_in(fstab, &[PathBuf::from("/mnt/skip")]),
             [PathBuf::from("/mnt/my nfs"), PathBuf::from("/mnt/nas")]
@@ -410,7 +411,7 @@ mod tests {
 
     #[test]
     fn graft_copies_a_share() {
-        let d = std::env::temp_dir().join(format!("kestrel-graft-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("grackle-graft-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("Photos/2024")).unwrap();
         fs::write(d.join("Photos/2024/beach.jpg"), "xyz").unwrap();
@@ -440,7 +441,7 @@ mod tests {
     #[test]
     fn scan_parents_are_right() {
         // every entry's parent link must be right: each path rebuilds to a real file
-        let d = std::env::temp_dir().join(format!("kestrel-tree-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("grackle-tree-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         for i in 0..20 {
             fs::create_dir_all(d.join(format!("d{i}/sub{}/deep", i % 3))).unwrap();
@@ -460,7 +461,7 @@ mod tests {
 
     #[test]
     fn live_reconcile() {
-        let d = std::env::temp_dir().join(format!("kestrel-test-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("grackle-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("a/b")).unwrap();
         fs::create_dir_all(d.join("skip/deep")).unwrap();
@@ -521,7 +522,7 @@ mod tests {
     #[test]
     fn acl_deny_hides_entries() {
         use crate::Cred;
-        let d = std::env::temp_dir().join(format!("kestrel-acl-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("grackle-acl-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("shared")).unwrap();
         fs::write(d.join("shared/report.txt"), "x").unwrap();
@@ -561,7 +562,7 @@ mod tests {
     #[test]
     fn content_respects_permissions() {
         use crate::Cred;
-        let d = std::env::temp_dir().join(format!("kestrel-content-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("grackle-content-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("open.txt"), "the Secret word").unwrap();

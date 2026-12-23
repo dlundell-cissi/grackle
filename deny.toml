@@ -1,0 +1,42 @@
+# cargo-deny: which licences and sources Grackle's dependencies may have. Run `cargo deny check`.
+# If a new dependency fails here, look at its licence first. Don't just add it to the list.
+
+[graph]
+# Grackle is for Linux only, so crates for other systems never get into a binary
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[licenses]
+# All of these are permissive. They ask for their notices in binary distributions, which is what
+# packaging/THIRD-PARTY-LICENSES.txt is for.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+unused-allowed-license = "allow"
+# Other licences are accepted for one crate at a time; see ATTRIBUTION.md
+exceptions = [
+    # weak copyleft: only changes to the crate's own files would have to be shared, and Grackle makes none
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    # public domain dedication; only runs while compiling
+    { crate = "tiny-keccak", allow = ["CC0-1.0"] },
+]
+
+[advisories]
+yanked = "warn"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, but has no known fault; replacing it is a change of its own" },
+]
+
+[bans]
+# GPUI brings several versions of the same crates
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

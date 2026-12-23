@@ -1,9 +1,10 @@
+// Modified for Grackle, 2026
 //! Everything-style HTTP search page + JSON API. Off unless `--http ADDR --http-user NAME`.
 //! HTTP has no peer credentials, so every request searches as that one named user.
 // ponytail: search only, no file downloads; serving file bodies from a root daemon needs more care.
 
-use kestrel_index::proto::{Hit, Response};
-use kestrel_index::{Cred, Index, Kind, Query, Sort};
+use grackle_index::proto::{Hit, Response};
+use grackle_index::{Cred, Index, Kind, Query, Sort};
 use std::ffi::CString;
 use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -109,7 +110,7 @@ fn run(ix: &RwLock<Index>, cred: &Cred, q: &str, sort: Sort, desc: bool, limit: 
 
 fn page(q: &str, r: Option<&Response>) -> String {
     let mut h = format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Kestrel search</title>\
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Grackle search</title>\
          <style>body{{font:15px system-ui;margin:16px;max-width:1100px}}input{{font:inherit;width:70%;padding:6px}}\
          table{{border-collapse:collapse;width:100%;margin-top:12px}}td{{padding:3px 8px;border-bottom:1px solid #8883}}\
          td.n{{text-align:right;white-space:nowrap}}.err{{color:#c01c28}}</style>\

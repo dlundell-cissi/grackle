@@ -1,4 +1,5 @@
-//! kestrel-indexd: indexes every local filesystem, keeps it live via fanotify, re-lists network
+// Modified for Grackle, 2026
+//! grackle-indexd: indexes every local filesystem, keeps it live via fanotify, re-lists network
 //! shares from /etc/fstab on a timer, answers
 //! queries on a Unix socket filtered to what the caller could see themselves.
 
@@ -6,9 +7,9 @@ mod fan;
 mod http;
 mod share;
 
-use kestrel_index::proto::{Hit, MAX_PREFER, Request, Response, ShareState, ShareStatus, socket_path};
-use kestrel_index::scan::{load_excludes, local_mounts, network_mounted, network_shares, reconcile, scan_all};
-use kestrel_index::{Cred, Extra, Index, Kind, Query, Sort};
+use grackle_index::proto::{Hit, MAX_PREFER, Request, Response, ShareState, ShareStatus, socket_path};
+use grackle_index::scan::{load_excludes, local_mounts, network_mounted, network_shares, reconcile, scan_all};
+use grackle_index::{Cred, Extra, Index, Kind, Query, Sort};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
@@ -19,9 +20,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-const EXCLUDES_FILE: &str = "/etc/kestrel/excludes";
-/// systemd's StateDirectory=kestrel (0700, root). KESTREL_STATE overrides it for testing.
-const STATE_FILE: &str = "/var/lib/kestrel/index.bin";
+const EXCLUDES_FILE: &str = "/etc/grackle/excludes";
+/// systemd's StateDirectory=grackle (0700, root). GRACKLE_STATE overrides it for testing.
+const STATE_FILE: &str = "/var/lib/grackle/index.bin";
 /// Any local user may connect: bound what one of them can make root hold.
 const MAX_PER_USER: usize = 32;
 const MAX_CLIENTS: usize = 256;
@@ -43,7 +44,7 @@ pub fn read_line_limited(r: &mut impl BufRead, buf: &mut Vec<u8>) -> std::io::Re
 const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn state_file() -> PathBuf {
-    std::env::var_os("KESTREL_STATE").map_or_else(|| PathBuf::from(STATE_FILE), PathBuf::from)
+    std::env::var_os("GRACKLE_STATE").map_or_else(|| PathBuf::from(STATE_FILE), PathBuf::from)
 }
 
 fn now_nanos() -> u64 {
@@ -63,7 +64,7 @@ fn save_snapshot(ix: &RwLock<Index>) {
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    match kestrel_index::snapshot::save(&r, &path) {
+    match grackle_index::snapshot::save(&r, &path) {
         Ok(()) => log(format_args!("saved index snapshot ({} entries, {:.1?})", r.len(), t.elapsed())),
         Err(e) => log(format_args!("couldn't save snapshot to {}: {e}", path.display())),
     }
@@ -71,7 +72,7 @@ fn save_snapshot(ix: &RwLock<Index>) {
 
 /// SIGTERM (systemd stop, shutdown) and SIGINT: save, then exit. Must be called before any other
 /// thread starts, so they all inherit the blocked mask and only this thread receives the signal.
-/// SIGHUP (`systemctl reload kestrel-indexd`) re-lists network shares now.
+/// SIGHUP (`systemctl reload grackle-indexd`) re-lists network shares now.
 fn handle_shutdown(ix: Arc<RwLock<Index>>, reload: std::sync::mpsc::Sender<()>) {
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
@@ -98,7 +99,7 @@ fn handle_shutdown(ix: Arc<RwLock<Index>>, reload: std::sync::mpsc::Sender<()>) 
 }
 
 fn log(msg: impl std::fmt::Display) {
-    eprintln!("kestrel-indexd: {msg}");
+    eprintln!("grackle-indexd: {msg}");
 }
 
 fn rescan(excludes: &[PathBuf]) -> Index {
@@ -163,9 +164,9 @@ fn share_status(ix: &Index, cred: &Cred) -> Vec<ShareStatus> {
         .collect()
 }
 
-/// How often network shares are re-listed (KESTREL_SHARE_SECS overrides, for tests).
+/// How often network shares are re-listed (GRACKLE_SHARE_SECS overrides, for tests).
 fn share_every() -> std::time::Duration {
-    let secs = std::env::var("KESTREL_SHARE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(3 * 3600);
+    let secs = std::env::var("GRACKLE_SHARE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(3 * 3600);
     std::time::Duration::from_secs(secs)
 }
 
@@ -196,7 +197,7 @@ fn refresh_shares(ix: Arc<RwLock<Index>>, excludes: Vec<PathBuf>, changes: Arc<s
             LISTED_SO_FAR.store(0, std::sync::atomic::Ordering::Relaxed);
             set_share(&s, |st| st.state = ShareState::Listing);
             // ponytail: a few unreadable folders are normal; more means the share dropped mid-scan
-            match kestrel_index::scan::scan_share(&mut fresh, &s, &excludes, &LISTED_SO_FAR) {
+            match grackle_index::scan::scan_share(&mut fresh, &s, &excludes, &LISTED_SO_FAR) {
                 Ok(st) if st.errors <= 10 && fresh.root_id(&s).is_some() => {
                     let mut w = ix.write().unwrap();
                     w.remove_root(&s);
@@ -246,7 +247,7 @@ fn main() {
     let (reload_tx, reload_rx) = std::sync::mpsc::channel();
     handle_shutdown(ix.clone(), reload_tx);
     let t = Instant::now();
-    match kestrel_index::snapshot::load(&state_file()) {
+    match grackle_index::snapshot::load(&state_file()) {
         Ok(mut snap) => {
             snap.epoch = now_nanos();
             let age = std::fs::metadata(state_file())
@@ -306,9 +307,9 @@ fn main() {
     serve(ix);
 }
 
-/// How often a mount without live events is re-listed (KESTREL_UNWATCHED_SECS overrides, for tests).
+/// How often a mount without live events is re-listed (GRACKLE_UNWATCHED_SECS overrides, for tests).
 fn unwatched_every() -> std::time::Duration {
-    let secs = std::env::var("KESTREL_UNWATCHED_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(600);
+    let secs = std::env::var("GRACKLE_UNWATCHED_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(600);
     std::time::Duration::from_secs(secs)
 }
 
@@ -330,7 +331,7 @@ fn relist_unwatched(fan: &fan::Fan, ix: &RwLock<Index>, excludes: &[PathBuf]) {
     for m in fan.unwatched() {
         let mut fresh = Index::default();
         // a failed listing (the drive just went) keeps the old one; sync_mounts drops it if it's gone
-        if kestrel_index::scan::scan(&mut fresh, m, excludes).is_err() {
+        if grackle_index::scan::scan(&mut fresh, m, excludes).is_err() {
             continue;
         }
         let Some(root) = fresh.root_id(m) else { continue };
@@ -357,18 +358,18 @@ fn sync_mounts(fan: &mut fan::Fan, ix: &RwLock<Index>, excludes: &[PathBuf]) {
         watch_mount(fan, new);
         let t = Instant::now();
         let mut w = ix.write().unwrap();
-        match kestrel_index::scan::scan(&mut w, new, excludes) {
+        match grackle_index::scan::scan(&mut w, new, excludes) {
             Ok(s) => log(format_args!("mounted: {} ({} entries in {:.1?})", new.display(), s.entries, t.elapsed())),
             Err(e) => log(format_args!("can't scan {}: {e}", new.display())),
         }
     }
 }
 
-/// After a lost event, rescan, but not more often than this (KESTREL_LOST_GAP_SECS overrides, for
+/// After a lost event, rescan, but not more often than this (GRACKLE_LOST_GAP_SECS overrides, for
 /// tests): a build that churns thousands of temp folders can lose many events in a row, and a rescan
 /// costs ~20 s of CPU.
 fn lost_rescan_gap() -> std::time::Duration {
-    let secs = std::env::var("KESTREL_LOST_GAP_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(600);
+    let secs = std::env::var("GRACKLE_LOST_GAP_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(600);
     std::time::Duration::from_secs(secs)
 }
 
@@ -668,7 +669,7 @@ fn narrow_from(cred: &Cred, q: &str, ix: &Index) -> Option<Vec<u32>> {
     let last = LAST.lock().unwrap();
     let l = last.get(&cred.uid)?;
     // filtering a quarter of the index or more is slower than scanning it in order
-    if l.gids != cred.gids || l.epoch != ix.epoch || l.hits.len() > ix.len() / 4 || !kestrel_index::query::narrows(&l.q, q) {
+    if l.gids != cred.gids || l.epoch != ix.epoch || l.hits.len() > ix.len() / 4 || !grackle_index::query::narrows(&l.q, q) {
         return None;
     }
     let mut v = l.hits.clone();
@@ -677,7 +678,7 @@ fn narrow_from(cred: &Cred, q: &str, ix: &Index) -> Option<Vec<u32>> {
 }
 
 fn remember_hits(cred: &Cred, q: &str, ix: &Index, hits: &[u32]) {
-    if !kestrel_index::query::plain(q) {
+    if !grackle_index::query::plain(q) {
         return; // folder sizes, scoped and syntax queries never narrow: keep the typing context
     }
     let mut last = LAST.lock().unwrap();

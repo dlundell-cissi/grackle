@@ -1,4 +1,4 @@
-//! Grackle: a slim search window for kestrel-indexd, in the style of Everything.
+//! Grackle: a slim search window for grackle-indexd, in the style of Everything.
 
 mod activation;
 mod client;

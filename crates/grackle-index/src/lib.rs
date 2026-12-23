@@ -1,3 +1,4 @@
+// Modified for Grackle, 2026
 //! In-memory filesystem index: flat entry table + name arenas, Everything-style.
 
 pub mod proto;
@@ -774,7 +775,7 @@ mod read_as_tests {
 
     #[test]
     fn content_reads_fail_closed() {
-        let p = std::env::temp_dir().join(format!("kestrel-readas-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("grackle-readas-{}", std::process::id()));
         std::fs::write(&p, "hello").unwrap();
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
         if uid == 0 {

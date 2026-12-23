@@ -1,9 +1,22 @@
 # Grackle
 
-A search window for the Kestrel daemon, in Rust with GPUI. README.md describes what it does and how the folder is laid out.
+A file search for Linux in Rust: a window with GPUI, and a daemon derived from Kestrel. README.md describes what it does and how the folder is laid out.
 
 - Always keep `progress.md` up to date: with every change, add what was done and why, in the same commit.
 - The repository is public. Keep real searches, private file names and personal paths out of the code, tests and documents.
 - Try Grackle with a temporary `XDG_STATE_HOME`, so that the user's own state isn't touched.
-- Don't edit anything in `kestrel/`; it is a submodule.
-- Before a change is done, run `cargo fmt`, `cargo test` and `cargo clippy --all-targets`.
+- Before a change is done, run `cargo fmt -p grackle -p grackle-cli`, `cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo deny check`.
+
+## The daemon and the index
+
+`crates/grackle-indexd` and `crates/grackle-index` come from Kestrel.
+
+- Don't run `cargo fmt` on them: it changes lines all over, and then fixes from upstream no longer apply.
+- A file from Kestrel that is changed for the first time gets "Modified for Grackle, 2026" as its first line, in a comment. Keep the comments that were there.
+- Add what differs from Kestrel to `DIVERGENCE.md`. It also says how to take over a fix.
+- Try the daemon without root, with `--no-watch` and its own `GRACKLE_ROOT`, `GRACKLE_SOCK` and `GRACKLE_STATE` (`docs/protocol.md`). Leave the installed services alone, both `grackle-indexd` and `kestrel-indexd`.
+- A test only stops processes that it started, by their own PID.
+
+## Licences
+
+Grackle is MIT OR Apache-2.0. Don't copy code from GPL projects, such as Zed's editor, FSearch or Nautilus. Code from elsewhere goes into `ATTRIBUTION.md`. After a change of dependencies, run `python3 scripts/third-party-licenses.py`. If `cargo deny` refuses a licence, ask before allowing it.

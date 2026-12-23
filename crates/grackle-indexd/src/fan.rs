@@ -1,3 +1,4 @@
+// Modified for Grackle, 2026
 //! fanotify filesystem-wide watch, reporting (directory handle, name) per event.
 //! Needs CAP_SYS_ADMIN (filesystem marks) and CAP_DAC_READ_SEARCH (open_by_handle_at).
 //!
@@ -11,7 +12,7 @@ use std::ffi::{CString, OsStr};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use kestrel_index::scan::unescape;
+use grackle_index::scan::unescape;
 use std::path::{Path, PathBuf};
 
 const FAN_CLOEXEC: u32 = 0x1;
@@ -39,7 +40,7 @@ fn warn_once(what: &str, e: &io::Error) {
     let key = (what.to_string(), e.raw_os_error().unwrap_or(0));
     let mut seen = SEEN.lock().unwrap();
     if !seen.contains(&key) {
-        eprintln!("kestrel-indexd: {what} failed: {e} (a rescan will pick up what was missed)");
+        eprintln!("grackle-indexd: {what} failed: {e} (a rescan will pick up what was missed)");
         seen.push(key);
     }
 }
@@ -56,7 +57,7 @@ pub enum Event {
 
 fn test_lose() -> Option<&'static str> {
     static T: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    T.get_or_init(|| std::env::var("KESTREL_TEST_LOSE").ok().filter(|s| !s.is_empty())).as_deref()
+    T.get_or_init(|| std::env::var("GRACKLE_TEST_LOSE").ok().filter(|s| !s.is_empty())).as_deref()
 }
 
 /// What became of one event's handle.
@@ -159,7 +160,7 @@ pub fn why(e: &io::Error) -> String {
     match e.raw_os_error() {
         Some(libc::ENODEV) => format!("{e}: this kind of filesystem, FUSE for one (ntfs-3g), reports no changes"),
         Some(libc::EOPNOTSUPP) => format!("{e}: this kind of filesystem reports no changes"),
-        Some(libc::EPERM) | Some(libc::EACCES) => format!("{e}: kestrel-indexd needs to run as root"),
+        Some(libc::EPERM) | Some(libc::EACCES) => format!("{e}: grackle-indexd needs to run as root"),
         _ => e.to_string(),
     }
 }
@@ -224,7 +225,7 @@ impl Fan {
     pub fn add(&mut self, m: &Path) -> io::Result<()> {
         // marking again is a no-op in the kernel; keep one entry here too (a rescan re-syncs mounts)
         self.forget(m);
-        if std::env::var_os("KESTREL_TEST_UNWATCHED").is_some_and(|t| t == m.as_os_str()) {
+        if std::env::var_os("GRACKLE_TEST_UNWATCHED").is_some_and(|t| t == m.as_os_str()) {
             // test hook: pretend this mount can't be watched, to exercise the timed re-listing
             self.unwatched.push(m.to_path_buf());
             return Err(io::Error::from_raw_os_error(libc::ENODEV));

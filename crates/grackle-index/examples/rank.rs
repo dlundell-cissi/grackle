@@ -1,7 +1,8 @@
+// Modified for Grackle, 2026
 //! Best Match timings: cargo run --release --example rank -- [ROOT...] -- QUERY...
 //! Per query: name sort (first 500), Best Match (first 500), and Best Match narrowed from the
 //! query minus its last letter (what typing that letter costs). Median of 9 runs.
-use kestrel_index::{Extra, Index, Query, Sort, scan};
+use grackle_index::{Extra, Index, Query, Sort, scan};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
@@ -39,7 +40,7 @@ fn main() {
         let (tn, n) = median(|| ix.search_top(&query, Sort::Name, false, None, Some(500), &no).0.len());
         let (tr, _) = median(|| ix.search_top(&query, Sort::Relevance, false, None, Some(500), &no).0.len());
         let prev = &q[..q.len() - 1];
-        let tw = if kestrel_index::query::narrows(prev, q) {
+        let tw = if grackle_index::query::narrows(prev, q) {
             let within = ix.search(&Query::parse(prev).unwrap(), Sort::Name, false, None);
             let extra = Extra {
                 within: Some(within),

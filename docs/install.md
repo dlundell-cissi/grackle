@@ -1,0 +1,94 @@
+# Installing the search daemon
+
+Grackle's window needs `grackle-indexd`, which runs as root and keeps the index. These steps install it by hand. Run them in Grackle's folder.
+
+## Beside Kestrel
+
+`grackle-indexd` and `kestrel-indexd` share no files, sockets or settings, so they can run at the same time. But each keeps its own index of all disks, and follows every change to a file. With millions of files that is several hundred MB of memory for each, and both scan the disks when the computer starts.
+
+If you only use Kestrel for its daemon, turn that off once Grackle's works (step 5). Kestrel's own file manager and `ks` can't search while it is off. Upgrading the Kestrel package doesn't turn it on again.
+
+## Install
+
+1. Build the daemon, as yourself:
+
+   ```sh
+   cargo build --release --locked -p grackle-indexd
+   ```
+
+2. Install the program, the systemd unit and the list of folders to leave out:
+
+   ```sh
+   sudo install -Dm755 target/release/grackle-indexd /usr/local/bin/grackle-indexd
+   sudo install -Dm644 packaging/grackle-indexd.service /etc/systemd/system/grackle-indexd.service
+   test -e /etc/grackle/excludes || sudo install -Dm644 packaging/excludes /etc/grackle/excludes
+   ```
+
+   If you have changed `/etc/kestrel/excludes`, make the same changes in `/etc/grackle/excludes`.
+
+3. Start it, now and at every start of the computer:
+
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now grackle-indexd
+   ```
+
+4. Check that it runs. The log says `indexed … entries` when the first scan is done:
+
+   ```sh
+   systemctl status grackle-indexd
+   journalctl -u grackle-indexd -b
+   ```
+
+   Then install the new window, as described in [README.md](../README.md#installing). Windows from before this change use Kestrel's daemon, and new ones only use Grackle's.
+
+5. If you don't need Kestrel's daemon any more:
+
+   ```sh
+   sudo systemctl disable --now kestrel-indexd
+   ```
+
+   To turn it on again: `sudo systemctl enable --now kestrel-indexd`.
+
+## Network shares
+
+A share is indexed if its line in `/etc/fstab` has the option `x-grackle`. Kestrel's `x-kestrel` doesn't count, and a line can have both. After a change:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl reload grackle-indexd
+```
+
+## Upgrade
+
+Build as in step 1. Then:
+
+```sh
+sudo install -Dm755 target/release/grackle-indexd /usr/local/bin/grackle-indexd
+sudo install -Dm644 packaging/grackle-indexd.service /etc/systemd/system/grackle-indexd.service
+sudo systemctl daemon-reload
+sudo systemctl restart grackle-indexd
+```
+
+## Remove
+
+```sh
+sudo systemctl disable --now grackle-indexd
+sudo rm /usr/local/bin/grackle-indexd /etc/systemd/system/grackle-indexd.service
+sudo rm -r /var/lib/grackle /etc/grackle
+sudo systemctl daemon-reload
+```
+
+`/var/lib/grackle` holds the saved index, with the names of all users' files. `/etc/grackle` holds your excludes, and the passwords of shares that were added with `--add-share`.
+
+## What the service may do
+
+The unit keeps all the limits of Kestrel's. It sees the system read-only, has no network, can't gain new privileges, and has four capabilities:
+
+| Capability | For |
+|---|---|
+| `CAP_SYS_ADMIN` | following changes on whole file systems (fanotify) |
+| `CAP_DAC_READ_SEARCH` | listing every folder |
+| `CAP_SETUID`, `CAP_SETGID` | reading files for `content:` with the rights of the user who searches |
+
+Any local user can connect to `/run/grackle/sock`, and only gets files that they could have found themselves.

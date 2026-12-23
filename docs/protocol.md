@@ -1,18 +1,18 @@
-# kestrel-indexd client protocol
+# grackle-indexd client protocol
 
-This document describes everything a client needs to talk to `kestrel-indexd`, the Kestrel search daemon. It was written from the source of version 0.9.43, which is in `kestrel/`. Where the text and the code disagree, the code wins; [Source map](#source-map) lists where each part lives.
+This document describes everything a client needs to talk to `grackle-indexd`, Grackle's search daemon. The daemon comes from Kestrel 0.9.43 ([DIVERGENCE.md](../DIVERGENCE.md)), and the protocol is still the same; only the names differ. Where the text and the code disagree, the code wins; [Source map](#source-map) lists where each part lives.
 
 Contents: [Overview](#overview) · [Connecting](#connecting) · [Framing](#framing) · [Request](#request) · [Response](#response) · [Paging](#paging) · [Search as you type](#search-as-you-type) · [Query language](#query-language) · [Network shares](#network-shares) · [Fault handling](#fault-handling) · [Example client](#example-client) · [Running a test daemon](#running-a-test-daemon) · [HTTP interface](#http-interface) · [Checklist](#checklist) · [Source map](#source-map)
 
 ## Overview
 
-`kestrel-indexd` runs as root, keeps an in-memory index of every local disk, and answers searches on a Unix stream socket. A client sends one JSON object on one line and gets one JSON object on one line back.
+`grackle-indexd` runs as root, keeps an in-memory index of every local disk, and answers searches on a Unix stream socket. A client sends one JSON object on one line and gets one JSON object on one line back.
 
 ```console
 $ python3 - <<'PY'
 import socket
 s = socket.socket(socket.AF_UNIX)
-s.connect("/run/kestrel/sock")
+s.connect("/run/grackle/sock")
 s.sendall(b'{"q":"report ext:pdf","limit":2}\n')
 print(s.makefile().readline())
 PY
@@ -32,8 +32,8 @@ Some properties shape the whole client:
 | | |
 |---|---|
 | Socket type | Unix domain, `SOCK_STREAM` |
-| Default path | `/run/kestrel/sock` |
-| Override | the `KESTREL_SOCK` environment variable; clients should honour it too |
+| Default path | `/run/grackle/sock` |
+| Override | the `GRACKLE_SOCK` environment variable; clients should honour it too |
 | Permissions | `0666`: any local user may connect |
 
 ### Identity
@@ -105,7 +105,7 @@ Unknown fields are ignored. Only `limit` accepts `null`. A wrong type, a negativ
 - Paths must be absolute and match exactly, including case. Unknown paths are ignored.
 - A preferred path must still match the query. `prefer` never adds a hit.
 
-The existing GUI computes `weight × (15 + 6 × min(opens, 8) + freshness)`. The weight is 10 for the same query and 6 when one query is a prefix of the other; freshness falls from 30 to 0 over 30 days. See `kestrel/crates/kestrel/src/picks.rs`.
+Kestrel's GUI computes `weight × (15 + 6 × min(opens, 8) + freshness)`. The weight is 10 for the same query and 6 when one query is a prefix of the other; freshness falls from 30 to 0 over 30 days. Grackle doesn't send `prefer` yet.
 
 ## Response
 
@@ -173,7 +173,7 @@ Send `prefer` with every page as well, in case the daemon has to run the search 
 
 ## Search as you type
 
-The existing GUI works like this, and the daemon is built for it:
+Grackle works like this, and the daemon is built for it:
 
 1. Open a **new connection for each query**, so it doesn't queue behind a slow one.
 2. When the user types again, **shut down the old connection in both directions**. The daemon checks about every 5 ms while searching and abandons the work. There is no cancel message.
@@ -248,11 +248,11 @@ Put the scope first and wrap the user's text in a group:
 
 The quotes are needed for paths with spaces. Keep the space before `>`, or a query ending in `size:` would swallow it.
 
-`ks --scope` and the existing GUI append the scope instead (`USER TEXT "under:/dir"`). That works for complete queries, but a trailing `|`, as in `report|`, turns the scope into an alternative and matches outside the folder.
+Appending the scope instead (`USER TEXT "under:/dir"`) works for complete queries, but a trailing `|`, as in `report|`, turns the scope into an alternative and matches outside the folder.
 
 ## Network shares
 
-Send `{"q":"","shares":true}` for the status of the network shares in `/etc/fstab` that opted in with `x-kestrel`. The reply lists only shares the user may open. This works during the first scan too.
+Send `{"q":"","shares":true}` for the status of the network shares in `/etc/fstab` that opted in with `x-grackle`. The reply lists only shares the user may open. This works during the first scan too.
 
 ```json
 {"total":0,"bytes":0,"hits":[],"shares":[{"path":"/mnt/nas","state":"listed","entries":169000,"at":1797957698,"errors":2}]}
@@ -276,14 +276,14 @@ With no shares to report, the `shares` field is left out.
 | `offline` | Not reachable; its last listing is still searched. |
 | `failed` | Reached, but more than 10 folders were unreadable; its last listing is still searched. |
 
-Shares send no change events. They are re-listed every 3 hours, or at once on `systemctl reload kestrel-indexd`. Hits on an `offline` share are returned like any others, so opening one can fail or hang for a while.
+Shares send no change events. They are re-listed every 3 hours, or at once on `systemctl reload grackle-indexd`. Hits on an `offline` share are returned like any others, so opening one can fail or hang for a while.
 
 ### Adding and removing shares
 
-This is not part of the socket protocol. The existing GUI runs the daemon binary as a helper:
+This is not part of the socket protocol. The daemon binary is also a helper for this. Grackle has no page for it yet:
 
-- `pkexec /usr/bin/kestrel-indexd --add-share`, with four lines on standard input: server, share, user, password. It prints the new mount point.
-- `pkexec /usr/bin/kestrel-indexd --remove-share MOUNTPOINT`. It only removes shares added this way.
+- `pkexec /usr/local/bin/grackle-indexd --add-share`, with four lines on standard input: server, share, user, password. It prints the new mount point.
+- `pkexec /usr/local/bin/grackle-indexd --remove-share MOUNTPOINT`. It only removes shares added this way.
 
 Exit code 0 is success, and 1 is failure with the reason on standard error. 126 or 127 comes from `pkexec` itself, usually because the user cancelled the password prompt. Only SMB is supported, and it needs `cifs-utils`. Never put the password on the command line.
 
@@ -306,7 +306,7 @@ Resending is always safe, because requests change nothing. Limit it to one immed
 
 After a timeout, never reuse the connection. The late reply would be taken as the answer to your next request.
 
-Choose timeouts by purpose. The existing GUI uses 2 seconds for share status, 5 for its quick-search window, and none for the main search, where `content:` can legitimately take minutes.
+Choose timeouts by purpose. Kestrel's GUI uses 2 seconds for share status, 5 for its quick-search window, and none for the main search, where `content:` can legitimately take minutes.
 
 ### Errors in a reply
 
@@ -337,7 +337,7 @@ The daemon can't flag these, so the client has to know about them:
 
 - **After a restart, results may be out of date.** The daemon answers from its saved index at once and rescans in the background. Nothing in the reply says so.
 - **Zero hits can be your own hang-up.** See the half-close warning under [Framing](#framing).
-- **Some files are never indexed:** paths in `/etc/kestrel/excludes`, network shares without `x-kestrel`, and file systems such as tmpfs.
+- **Some files are never indexed:** paths in `/etc/grackle/excludes`, network shares without `x-grackle`, and file systems such as tmpfs.
 - **Some disks lag.** Drives that can't be watched, such as NTFS through FUSE, are re-listed every 10 minutes.
 
 ## Example client
@@ -401,7 +401,7 @@ pub struct Client { r: BufReader<UnixStream> }
 
 impl Client {
     pub fn connect() -> Result<Client, Error> {
-        let path = std::env::var("KESTREL_SOCK").unwrap_or_else(|_| "/run/kestrel/sock".into());
+        let path = std::env::var("GRACKLE_SOCK").unwrap_or_else(|_| "/run/grackle/sock".into());
         let s = UnixStream::connect(path).map_err(Error::Unavailable)?;
         Ok(Client { r: BufReader::new(s) })
     }
@@ -457,32 +457,38 @@ let page1 = c.ask(&first)?;
 let page2 = c.ask(&Request { offset: 500, more: true, ..first.clone() })?;
 ```
 
-Inside this repository you don't need to define the message types. Depend on `kestrel-index` and use `kestrel_index::proto::{Request, Response, Hit, ShareStatus, ShareState, socket_path}` and `kestrel_index::Sort`. Then the compiler catches protocol changes for you. The cost is that the crate also brings in the index itself and its dependencies (`rayon`, `regex`, `chrono`).
+Inside this repository you don't need to define the message types. Depend on `grackle-index` and use `grackle_index::proto::{Request, Response, Hit, ShareStatus, ShareState, socket_path}` and `grackle_index::Sort`. Then the compiler catches protocol changes for you. The cost is that the crate also brings in the index itself and its dependencies (`rayon`, `regex`, `chrono`).
 
-The smallest existing client to read is `kestrel/crates/ks/src/main.rs`. `ks --json QUERY` prints the daemon's raw reply, which is handy for debugging. `ks` exits with 0 for matches, 1 for none and 2 for errors, except with `--json`, where it exits 0 whenever it got a reply.
+Grackle's own client is `crates/grackle/src/client.rs`.
 
 ## Running a test daemon
 
 You can develop without root and without touching the installed service. This indexes one folder and serves it on a private socket:
 
 ```sh
-export KESTREL_SOCK=/tmp/kestrel-dev/sock
-KESTREL_ROOT="$HOME/some-folder" KESTREL_STATE=/tmp/kestrel-dev/index.bin \
-  cargo run --manifest-path kestrel/Cargo.toml -p kestrel-indexd -- --no-watch &
-cargo run --manifest-path kestrel/Cargo.toml -p ks -- --json -n 5 report
+export GRACKLE_SOCK=/tmp/grackle-dev/sock
+GRACKLE_ROOT="$HOME/some-folder" GRACKLE_STATE=/tmp/grackle-dev/index.bin \
+  cargo run -p grackle-indexd -- --no-watch &
+python3 - <<'PY'
+import os, socket
+s = socket.socket(socket.AF_UNIX)
+s.connect(os.environ["GRACKLE_SOCK"])
+s.sendall(b'{"q":"report","limit":5}\n')
+print(s.makefile().readline())
+PY
 ```
 
 `--no-watch` is required without root. The index is then static, so restart the daemon to pick up changes.
 
 | Variable | Effect on the daemon |
 |---|---|
-| `KESTREL_SOCK` | socket path (clients read it too) |
-| `KESTREL_ROOT` | index only this folder instead of all local disks |
-| `KESTREL_STATE` | saved index file, instead of `/var/lib/kestrel/index.bin` |
-| `KESTREL_FSTAB` | read network shares from this file |
-| `KESTREL_SHARE_SECS` | seconds between share listings |
+| `GRACKLE_SOCK` | socket path (clients read it too) |
+| `GRACKLE_ROOT` | index only this folder instead of all local disks |
+| `GRACKLE_STATE` | saved index file, instead of `/var/lib/grackle/index.bin` |
+| `GRACKLE_FSTAB` | read network shares from this file |
+| `GRACKLE_SHARE_SECS` | seconds between share listings |
 
-Cases worth testing: no daemon; daemon killed between two pages; no saved index and a large `KESTREL_ROOT` (gives `indexing`); 33 open connections; `size:>lots`; and a file name with invalid UTF-8.
+Cases worth testing: no daemon; daemon killed between two pages; no saved index and a large `GRACKLE_ROOT` (gives `indexing`); 33 open connections; `size:>lots`; and a file name with invalid UTF-8.
 
 ## HTTP interface
 
@@ -497,7 +503,7 @@ The packaged systemd unit allows only Unix sockets (`RestrictAddressFamilies=AF_
 
 ## Checklist
 
-- [ ] Honour `KESTREL_SOCK`, with `/run/kestrel/sock` as the default.
+- [ ] Honour `GRACKLE_SOCK`, with `/run/grackle/sock` as the default.
 - [ ] Always send `q`, and always a `limit`.
 - [ ] Read a whole line, with no size cap, and reject one without a final newline.
 - [ ] Never half-close; shut down both directions to cancel.
@@ -513,12 +519,13 @@ The packaged systemd unit allows only Unix sockets (`RestrictAddressFamilies=AF_
 
 | Topic | Where |
 |---|---|
-| Message types, socket path | `kestrel/crates/kestrel-index/src/proto.rs` |
-| Accepting, limits, credentials | `serve`, `peer_cred` in `kestrel/crates/kestrel-indexd/src/main.rs` |
+| Message types, socket path | `crates/grackle-index/src/proto.rs` |
+| Accepting, limits, credentials | `serve`, `peer_cred` in `crates/grackle-indexd/src/main.rs` |
 | Request handling, paging, cancelling | `handle`, `search_unless_hung_up` in the same file |
 | Share status and refresh | `share_status`, `refresh_shares` in the same file |
-| Query language | `kestrel/crates/kestrel-index/src/query.rs` |
-| Sorting, ranking, permissions | `kestrel/crates/kestrel-index/src/lib.rs` |
-| What is indexed | `kestrel/crates/kestrel-index/src/scan.rs` |
-| Share helper, HTTP | `share.rs` and `http.rs` in `kestrel/crates/kestrel-indexd/src/` |
-| Example clients | `kestrel/crates/ks/src/main.rs`, `kestrel/crates/kestrel/src/search.rs` |
+| Query language | `crates/grackle-index/src/query.rs` |
+| Sorting, ranking, permissions | `crates/grackle-index/src/lib.rs` |
+| What is indexed | `crates/grackle-index/src/scan.rs` |
+| Share helper, HTTP | `share.rs` and `http.rs` in `crates/grackle-indexd/src/` |
+| Example client | `crates/grackle/src/client.rs` |
+| Tests with a real daemon | `crates/grackle-indexd/tests/private_socket.rs`, and `crates/grackle/src/client.rs` |

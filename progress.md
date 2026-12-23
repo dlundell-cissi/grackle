@@ -62,6 +62,17 @@ What has been done, oldest first. The newest step goes at the end.
    - The base is Kestrel 0.9.43, `caec5b7cbc59d9fd83b85d61f63ceebc9dffdee2`.
    - Kestrel's whole history is merged with its original commits, so that the hashes are the same as upstream's and later fixes can be cherry-picked. One commit on top of it moves the files into place, unchanged, and leaves out the rest. It comes before the merge, because `git log --follow` doesn't see a file that is moved in a merge.
 
+19. **A daemon of our own.** Grackle is now a Cargo workspace with the window, the daemon, the index and an empty command-line client, and no longer needs Kestrel. The submodule is gone.
+   - The daemon has its own names for everything on the system: program, service, socket, saved index, settings and variables. It can run beside Kestrel's. [DIVERGENCE.md](DIVERGENCE.md) lists the differences and the features that could be removed.
+   - The window talks to `/run/grackle/sock`, so the daemon has to be installed first ([docs/install.md](docs/install.md)).
+   - The licence is now MIT OR Apache-2.0 instead of GPL-3, the same as Kestrel's. Only the search entry differs: it is adapted from a GPUI example, which is Apache-2.0 only. A comparison with the seven files of Zed's editor that are closest to what Grackle does, which are GPL, found no copied code. [ATTRIBUTION.md](ATTRIBUTION.md) has the details.
+   - `cargo deny` checks the licences of the dependencies, and known faults in them. `serde_json` was updated because of three of those.
+   - New tests start the real daemon without root and search it, both with the window's client and with plain requests.
+   - Not tested: live updates, because they need root, and the daemon as an installed service.
+
 ## Later
 
+- `grackle-cli`, and with it Kestrel's tests of live updates.
+- Decide which of the daemon's features to keep, see DIVERGENCE.md.
+- `chrono` is no longer maintained; `cargo deny` has an exception for it.
 - A Preferences dialog, for what is in `src/settings.rs` now.

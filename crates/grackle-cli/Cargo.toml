@@ -1,0 +1,8 @@
+[package]
+name = "grackle-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Command-line search for the Grackle search daemon; empty for now"

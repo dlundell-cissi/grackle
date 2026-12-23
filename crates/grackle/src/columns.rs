@@ -2,7 +2,7 @@
 //! a file.
 
 use gpui::{Div, prelude::*, px};
-use kestrel_index::Sort;
+use grackle_index::Sort;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 

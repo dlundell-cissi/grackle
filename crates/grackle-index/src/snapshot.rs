@@ -1,3 +1,4 @@
+// Modified for Grackle, 2026
 //! Save the index to disk and load it back, so search works within a second of boot instead of
 //! after a full scan. The daemon still rescans in the background to catch changes made while it
 //! was down; the snapshot only bridges that gap.
@@ -10,7 +11,7 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-const MAGIC: &[u8; 8] = b"CHIMIDX\0";
+const MAGIC: &[u8; 8] = b"GRCKIDX\0";
 const VERSION: u32 = 1;
 
 struct W<T: Write>(T);
@@ -223,7 +224,7 @@ mod tests {
 
     #[test]
     fn roundtrip_and_corruption() {
-        let d = std::env::temp_dir().join(format!("kestrel-snap-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("grackle-snap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("tree/Écoles")).unwrap();
         std::fs::write(d.join("tree/Écoles/report.pdf"), "x").unwrap();

@@ -1,3 +1,9 @@
+// Modified for Grackle, 2026
+// Adapted from the `input` example of GPUI 0.3.0, https://github.com/zed-industries/gpui
+// Copyright 2022 - 2025 Zed Industries, Inc.
+// Licensed under the Apache License, Version 2.0; see LICENSE-APACHE. Unlike the rest of Grackle,
+// the parts that come from the example are not available under the MIT licence.
+
 //! A single-line text field, adapted from GPUI's `input` example. Emits `Changed` on every edit.
 
 use crate::theme;

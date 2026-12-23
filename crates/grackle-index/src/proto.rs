@@ -1,12 +1,13 @@
+// Modified for Grackle, 2026
 //! Daemon wire format: one JSON object per line each way over the Unix socket.
 
 use crate::Sort;
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_SOCKET: &str = "/run/kestrel/sock";
+pub const DEFAULT_SOCKET: &str = "/run/grackle/sock";
 
 pub fn socket_path() -> String {
-    std::env::var("KESTREL_SOCK").unwrap_or_else(|_| DEFAULT_SOCKET.into())
+    std::env::var("GRACKLE_SOCK").unwrap_or_else(|_| DEFAULT_SOCKET.into())
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -51,7 +52,7 @@ pub struct Response {
     pub shares: Vec<ShareStatus>,
 }
 
-/// One network share from /etc/fstab (`x-kestrel`), as the index service last saw it.
+/// One network share from /etc/fstab (`x-grackle`), as the index service last saw it.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct ShareStatus {
     /// Mount point.
