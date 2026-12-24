@@ -6,7 +6,7 @@ use crate::clipboard;
 use crate::columns::{Column, Columns, Dates};
 use crate::files;
 use crate::frame;
-use crate::input::{Changed, Edit, SearchInput};
+use crate::input::{Edit, SearchInput};
 use crate::menu::{self, Command, Done, Menu, Run, close_popup};
 use crate::place;
 use crate::question::Question;
@@ -21,6 +21,7 @@ use gpui::{
     Subscription, Task, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, relative, svg,
 };
 use gpui_kit::component::WindowExt;
+use gpui_kit::component::input::InputEvent;
 use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use std::collections::HashMap;
@@ -74,8 +75,9 @@ actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
-    // what the focused one of the two does with a key, and what works in both
-    let (entry, list, c) = (Some("SearchInput"), Some("Results"), Some("Grackle"));
+    // what the focused one of the two does with a key, and what works in both. "Input" is the text
+    // field itself: named here, so that these keys win over its own
+    let (entry, list, c) = (Some("SearchInput > Input"), Some("Results"), Some("Grackle"));
     // alone, and with Shift, Ctrl and both
     let ways = [How::Select, How::Extend, How::Move, How::Add];
     let moves = [
@@ -105,8 +107,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("space", ToggleRow, list),
         KeyBinding::new("ctrl-space", ToggleRow, list),
         KeyBinding::new("enter", Open, list),
-        KeyBinding::new("enter", FinishRename, Some("Renaming")),
-        KeyBinding::new("escape", CancelRename, Some("Renaming")),
+        KeyBinding::new("enter", FinishRename, Some("Renaming > Input")),
+        KeyBinding::new("escape", CancelRename, Some("Renaming > Input")),
         KeyBinding::new("menu", OpenMenu, list),
         KeyBinding::new("shift-f10", OpenMenu, list),
         KeyBinding::new("f4", NextSelected, c),
@@ -123,6 +125,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f11", Fullscreen, c),
         KeyBinding::new("ctrl-n", NewWindow, c),
         KeyBinding::new("escape", Escape, c),
+        // the text field has these too
+        KeyBinding::new("tab", SwitchFocus, Some("Grackle > Input")),
+        KeyBinding::new("shift-tab", SwitchFocus, Some("Grackle > Input")),
+        KeyBinding::new("ctrl-f", FocusEntry, Some("Grackle > Input")),
         KeyBinding::new("ctrl-w", CloseWindow, c),
         KeyBinding::new("ctrl-q", Quit, c),
         KeyBinding::new("ctrl-shift-q", Quit, c),
@@ -311,6 +317,8 @@ fn too_many(total: usize) -> String {
 
 pub struct SearchView {
     input: Entity<SearchInput>,
+    /// What is in it, as of the last edit.
+    typed: SharedString,
     /// Of the results. The search entry has its own.
     list: FocusHandle,
     /// This window's own. The state can change when another window has saved.
@@ -367,9 +375,16 @@ pub struct SearchView {
 
 impl SearchView {
     pub fn new(query: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| SearchInput::new(query, cx));
-        let changed = cx.subscribe_in(&input, window, |this: &mut Self, input, _: &Changed, window, cx| {
-            let query = input.read(cx).text();
+        let input = cx.new(|cx| SearchInput::new(query, window, cx));
+        let changed = cx.subscribe_in(&input.read(cx).state.clone(), window, |this: &mut Self, _, event: &InputEvent, window, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            let query = this.input.read(cx).text(cx);
+            // Delete at the end of the text is a change to gpui-kit too
+            if std::mem::replace(&mut this.typed, query.clone()) == query {
+                return;
+            }
             this.set_title(&query, window);
             this.failures = 0;
             this.notice = None;
@@ -390,6 +405,7 @@ impl SearchView {
             }
         });
         let mut this = SearchView {
+            typed: input.read(cx).text(cx),
             input,
             list: cx.focus_handle(),
             columns: cx.global::<Store>().state().columns,
@@ -443,7 +459,7 @@ impl SearchView {
                 }),
             ],
         };
-        let query = this.input.read(cx).text();
+        let query = this.input.read(cx).text(cx);
         this.set_title(&query, window);
         this.start_search(Duration::ZERO, false, cx);
         this
@@ -464,7 +480,7 @@ impl SearchView {
 
         let page = if keep { self.top as usize / PAGE } else { 0 };
         let req = Request {
-            q: self.input.read(cx).text().to_string(),
+            q: self.input.read(cx).text(cx).to_string(),
             sort: self.sort.sort().unwrap_or_default(),
             desc: self.desc,
             offset: page * PAGE,
@@ -714,7 +730,7 @@ impl SearchView {
 
     /// Whether the results are those of the search in the entry.
     fn is_current(&self, cx: &App) -> bool {
-        self.results.as_ref().is_some_and(|r| r.req.q == self.input.read(cx).text().as_ref())
+        self.results.as_ref().is_some_and(|r| r.req.q == self.input.read(cx).text(cx).as_ref())
     }
 
     /// The arrows and their like. In the entry they are for the results too, and go there.
@@ -934,7 +950,7 @@ impl SearchView {
 
     fn focus_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.go_on = false;
-        self.input.update(cx, |i, cx| i.select_all(window, cx));
+        self.input.update(cx, |i, cx| i.select_all(cx));
         self.focus_handle(cx).focus(window, cx);
     }
 
@@ -949,7 +965,7 @@ impl SearchView {
 
     /// Open the list with the recent searches that have in them what was typed.
     fn suggest_recent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = self.input.read(cx).text().trim().to_lowercase();
+        let typed = self.input.read(cx).text(cx).trim().to_lowercase();
         let mut list = cx.global::<Store>().history().to_vec();
         list.retain(|q| {
             let q = q.to_lowercase();
@@ -1022,7 +1038,7 @@ impl SearchView {
     /// What is in the entry was a search, not only the start of one: remember it.
     fn record(&self, cx: &mut App) {
         if cx.global::<Settings>().keep_history && !self.cleared {
-            let query = self.input.read(cx).text();
+            let query = self.input.read(cx).text(cx);
             cx.global_mut::<Store>().record(&query);
         }
     }
@@ -1065,6 +1081,9 @@ impl SearchView {
             let can = Edit::ALL.map(|edit| (edit, input.read(cx).can(edit, cx)));
             Menu::for_text(at, |edit| can.contains(&(edit, true)), cx)
         });
+        // what it would cut or copy stays marked
+        let focus = menu.focus_handle(cx);
+        self.input.read(cx).state.clone().update(cx, |s, cx| s.set_selection_focus(Some(focus), cx));
         self.show_menu(menu, Target::Entry, Task::ready(None), window, cx);
     }
 
@@ -1169,7 +1188,7 @@ impl SearchView {
     fn open_menu_with_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.list.is_focused(window) {
             self.open_menu_at_row(window, cx);
-        } else if let Some(at) = self.input.read(cx).below_cursor() {
+        } else if let Some(at) = self.input.read(cx).below_cursor(cx) {
             self.open_entry_menu(at, window, cx);
         }
     }
@@ -1278,7 +1297,7 @@ impl SearchView {
         };
         let (name, dir) = (text::split_path(&path).0.to_string(), hit.dir);
         self.scroll_to_row(ix, window, cx);
-        let input = cx.new(|cx| SearchInput::for_name(&name, dir, cx));
+        let input = cx.new(|cx| SearchInput::for_name(&name, dir, window, cx));
         let focus = input.focus_handle(cx);
         focus.focus(window, cx);
         let blur = cx.on_blur(&focus, window, |_, window, cx| {
@@ -1292,7 +1311,7 @@ impl SearchView {
         });
         self.renaming = Some(Renaming {
             path,
-            before: input.read(cx).text(),
+            before: input.read(cx).text(cx),
             busy: false,
             input,
             _blur: blur,
@@ -1309,7 +1328,7 @@ impl SearchView {
 
     fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(renaming) = self.renaming.as_mut().filter(|r| !r.busy) else { return };
-        let name = renaming.input.read(cx).text();
+        let name = renaming.input.read(cx).text(cx);
         if name == renaming.before {
             return self.cancel_rename(window, cx);
         }
@@ -1665,7 +1684,7 @@ impl SearchView {
     }
 
     fn render_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let empty = self.input.read(cx).text().is_empty();
+        let empty = self.input.read(cx).text(cx).is_empty();
         let c = theme::colors(cx);
         let any_recent = !cx.global::<Store>().history().is_empty();
         div().h(px(SEARCH_H)).flex_none().p(px(SEARCH_PADDING)).child(
@@ -2140,7 +2159,7 @@ impl Render for SearchView {
         if let WindowBounds::Windowed(bounds) = window.window_bounds() {
             self.bounds = Some(bounds);
         }
-        let title = title(&self.input.read(cx).text()).into();
+        let title = title(&self.input.read(cx).text(cx)).into();
         let content = div()
             .key_context("Grackle")
             .flex()
@@ -2292,7 +2311,7 @@ mod tests {
         cx.run_until_parked();
 
         let saved = || file.store().history().to_vec();
-        let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text().to_string());
+        let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text(cx).to_string());
         let row = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.cursor);
         let keys = |keys: &str, cx: &mut VisualTestContext| {
             cx.simulate_keystrokes(keys);
@@ -2369,7 +2388,7 @@ mod tests {
         cx.run_until_parked();
 
         let saved = || file.store().history().to_vec();
-        let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text().to_string());
+        let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text(cx).to_string());
         // whether the list is open, and its active row
         let open = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.recent.as_ref().map(|r| r.active));
         let keys = |keys: &str, cx: &mut VisualTestContext| {
@@ -2491,7 +2510,7 @@ mod tests {
         cx.simulate_keystrokes("tab");
         cx.simulate_input("år");
         cx.run_until_parked();
-        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), "år"));
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(cx), "år"));
 
         // a click focuses what is clicked
         cx.simulate_click(point(px(200.), px(68. + 30.)), Default::default());
@@ -2501,11 +2520,11 @@ mod tests {
         // and selects the text of the entry, but only the click that focuses it
         cx.simulate_input("å");
         cx.run_until_parked();
-        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), "å"));
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(cx), "å"));
         cx.simulate_click(point(px(200.), px(19.)), Default::default());
         cx.simulate_input("r");
         cx.run_until_parked();
-        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), "år"));
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(cx), "år"));
         cx.simulate_keystrokes("tab");
 
         // the far end of a huge list: its page is fetched, and the last row is in view
@@ -2649,10 +2668,10 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_keystrokes("tab tab home delete");
         cx.run_until_parked();
-        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(), v.notice.as_ref()), ("b".into(), None)));
+        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(cx), v.notice.as_ref()), ("b".into(), None)));
         cx.simulate_keystrokes("tab tab end delete ctrl-x alt-enter");
         cx.run_until_parked();
-        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(), v.notice.as_ref()), ("b".into(), None)));
+        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(cx), v.notice.as_ref()), ("b".into(), None)));
         assert!(selected(&view, cx).is_some());
         cx.simulate_keystrokes("backspace");
         cx.run_until_parked();
@@ -2705,7 +2724,7 @@ mod tests {
         cx.simulate_input("z");
         cx.simulate_keystrokes("backspace");
         cx.run_until_parked();
-        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(), v.notice.as_ref()), ("".into(), None)));
+        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(cx), v.notice.as_ref()), ("".into(), None)));
 
         // all of one type are selected, too many are not, and the next click selects one again
         let marked = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.marked.as_ref().map(|m| m.paths.len()));
@@ -2776,7 +2795,7 @@ mod tests {
         cx.simulate_input("x");
         cx.update(|_, cx| cx.global_mut::<Settings>().esc_closes = false);
         cx.simulate_keystrokes("escape");
-        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), ""));
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(cx), ""));
         cx.update(|_, cx| cx.global_mut::<Settings>().esc_closes = true);
         cx.simulate_keystrokes("escape");
         cx.cx.update(|cx| assert_eq!(cx.windows(), []));
@@ -2984,7 +3003,7 @@ mod tests {
         keys("escape", cx);
 
         // F2 is for the row with the focus, and selects the name without the extension
-        let name = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.renaming.as_ref().map(|r| r.input.read(cx).text().to_string()));
+        let name = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.renaming.as_ref().map(|r| r.input.read(cx).text(cx).to_string()));
         keys("home ctrl-down f2", cx);
         assert_eq!(name(cx).unwrap(), "a.b-1");
         // the keys of the results are for the text now
@@ -3034,7 +3053,7 @@ mod tests {
             assert!(in_entry(cx), "{key}");
             cx.simulate_input("x");
             cx.run_until_parked();
-            view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), "x", "{key}"));
+            view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(cx), "x", "{key}"));
         }
 
         cx.simulate_keystrokes("f11");
@@ -3059,7 +3078,7 @@ mod tests {
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
-        let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text().to_string());
+        let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text(cx).to_string());
         let clipboard = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|i| i.text());
         // opens the menu on the entry and presses keys in it
         let pick = |keys: &str, cx: &mut VisualTestContext| {

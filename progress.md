@@ -127,7 +127,12 @@ What has been done, oldest first. The newest step goes at the end.
 30. **gpui-kit**, on the branch `gpui-kit`: components for GPUI that replace some of Grackle's own, one at a time. The colours, the font and the row height stay Grackle's (`apply_to_kit` in `theme.rs`).
    - Done: the question before Shift+Delete and before opening many files is its dialog. Its own buttons start on Cancel in 1.1.0, so Grackle brings its own, where Enter is a yes. An Enter that is still held down from before doesn't press it.
    - Each window now has gpui-kit's `Root` around it. It draws the shadow and the edges for resizing where the desktop doesn't, so those are gone from `frame.rs`. The title bar is still Grackle's.
-   - Next: the text fields, then the table. The selection and its keys stay Grackle's, because the table has no focus apart from the selection. The context menu stays too: gpui-kit's can't reach outside the window with this GPUI.
+   - Done: the search entry and the one for a new name are its text field. New with it are undo and redo in the text, and a blinking cursor. The text is only marked while the field, or its menu, has the keyboard.
+   - `input.rs` adds what the field lacks: the primary selection with the middle click, selecting all with a click that gives it the focus, Ctrl+Shift+V and Ctrl+Alt+Space, and line breaks that become spaces when pasted.
+   - The field has keys of its own for Tab, Ctrl+F, Enter and the arrows. Grackle binds those for the field by name (`SearchInput > Input`), so that its own win.
+   - It reports a change for Delete at the end of the text too, so the window compares the text before it searches again.
+   - Nothing from GPUI's `input` example is left, so all of Grackle is MIT OR Apache-2.0 again.
+   - Next: the table. The selection and its keys stay Grackle's, because the table has no focus apart from the selection. The context menu stays too: gpui-kit's can't reach outside the window with this GPUI.
    - Its table keeps the scroll position as a 32-bit number of pixels. With 10 million rows, the last ones are a few pixels off.
    - Four small crates that come with it have licences that weren't on the list; see `deny.toml`.
    - The program grew from 36 to 40 MB.

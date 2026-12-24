@@ -40,7 +40,7 @@ A number leads to [Decisions](#decisions).
 | Ctrl+Shift+V | pastes with spaces instead of punctuation (a guess), so that a file name becomes separate words | Done |
 | Ctrl+Alt+Space | types a space that is searched for (a guess), not one that separates two words | Done. Grackle puts it in quotes |
 
-The usual keys for editing text stay, although the 1.5 list leaves them out: Left, Right, Home and End, with Ctrl for words and Shift to select; Delete, Ctrl+Delete, Ctrl+A, Ctrl+X, Ctrl+C and Ctrl+V.
+The usual keys for editing text stay, although the 1.5 list leaves them out: Left, Right, Home and End, with Ctrl for words and Shift to select; Delete, Ctrl+Delete, Ctrl+A, Ctrl+X, Ctrl+C and Ctrl+V. Ctrl+Z and Ctrl+Y undo and redo in the text, and Ctrl+Insert, Shift+Insert and Shift+Delete copy, paste and cut. All of these work in the entry for a new name too.
 
 A double click selects a word, and a triple click selects everything.
 

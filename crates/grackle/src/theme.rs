@@ -207,6 +207,7 @@ fn apply_to_kit(theme: &Theme, dark: bool, cx: &mut App) {
         t.window_border = c.border.into();
         t.ring = c.progress.into();
         t.selection = c.text_selected.into();
+        t.caret = c.strong_text.into();
         // the button that Enter presses
         t.button_primary = c.row_focused.into();
         t.button_primary_hover = c.row_selected.into();

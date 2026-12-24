@@ -1,6 +1,6 @@
 # Attribution
 
-Grackle is licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option, except for the parts of one file that come from [GPUI](#gpuis-input-example).
+Grackle is licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
 
 ## Kestrel
 
@@ -21,13 +21,6 @@ Grackle's daemon and index are derived from **Kestrel**, https://github.com/Stol
 Every file of these that was changed says "Modified for Grackle, 2026" at the top. `git log --follow` shows its history in Kestrel, and [DIVERGENCE.md](DIVERGENCE.md) lists the changes. `Cargo.toml` files are included; `Cargo.lock` is generated.
 
 Grackle is a project of its own. It is not made or endorsed by Kestrel's author.
-
-## GPUI's input example
-
-`crates/grackle/src/input.rs` is adapted from `examples/input.rs` of **GPUI** 0.3.0, https://github.com/zed-industries/gpui.
-
-- Copyright 2022 - 2025 Zed Industries, Inc.
-- Licence: Apache-2.0 only. The parts of that file that come from the example are therefore not available under the MIT licence.
 
 ## Libraries in the binaries
 

@@ -164,4 +164,4 @@ The tests start daemons of their own, without root, each with one folder of made
 
 ## Licence
 
-Grackle is licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option. The parts of `crates/grackle/src/input.rs` that come from GPUI are Apache-2.0 only. [ATTRIBUTION.md](ATTRIBUTION.md) says what comes from other projects.
+Grackle is licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option. [ATTRIBUTION.md](ATTRIBUTION.md) says what comes from other projects.

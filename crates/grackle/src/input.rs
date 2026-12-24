@@ -1,79 +1,24 @@
-// Modified for Grackle, 2026
-// Adapted from the `input` example of GPUI 0.3.0, https://github.com/zed-industries/gpui
-// Copyright 2022 - 2025 Zed Industries, Inc.
-// Licensed under the Apache License, Version 2.0; see LICENSE-APACHE. Unlike the rest of Grackle,
-// the parts that come from the example are not available under the MIT licence.
-
-//! A single-line text field, adapted from GPUI's `input` example. Emits `Changed` on every edit.
+//! The search entry, and the one for a new name: gpui-kit's text field, with what is special about
+//! searching, and with the primary selection of Linux desktops.
 
 use crate::theme;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size, svg,
+    App, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    SharedString, Subscription, Window, actions, div, prelude::*, px, svg,
 };
+use gpui_kit::component::input::{Input, InputState, SelectAll};
 use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
 
-actions!(
-    search_input,
-    [
-        Backspace,
-        Delete,
-        DeleteWordLeft,
-        DeleteWordRight,
-        Left,
-        Right,
-        WordLeft,
-        WordRight,
-        Home,
-        End,
-        SelectLeft,
-        SelectRight,
-        SelectWordLeft,
-        SelectWordRight,
-        SelectHome,
-        SelectEnd,
-        SelectAll,
-        Paste,
-        PasteWords,
-        LiteralSpace,
-        Cut,
-        Copy,
-    ]
-);
+actions!(search_input, [PasteWords, LiteralSpace]);
 
+/// The other keys for editing are gpui-kit's.
 pub fn bind_keys(cx: &mut App) {
-    // of the search entry and of the one for a name
-    let c = Some("TextInput");
+    let c = Some("SearchInput");
     cx.bind_keys([
-        KeyBinding::new("backspace", Backspace, c),
-        KeyBinding::new("shift-backspace", Backspace, c),
-        KeyBinding::new("delete", Delete, c),
-        KeyBinding::new("ctrl-backspace", DeleteWordLeft, c),
-        KeyBinding::new("ctrl-delete", DeleteWordRight, c),
-        KeyBinding::new("left", Left, c),
-        KeyBinding::new("right", Right, c),
-        KeyBinding::new("ctrl-left", WordLeft, c),
-        KeyBinding::new("ctrl-right", WordRight, c),
-        KeyBinding::new("home", Home, c),
-        KeyBinding::new("end", End, c),
-        KeyBinding::new("shift-left", SelectLeft, c),
-        KeyBinding::new("shift-right", SelectRight, c),
-        KeyBinding::new("ctrl-shift-left", SelectWordLeft, c),
-        KeyBinding::new("ctrl-shift-right", SelectWordRight, c),
-        KeyBinding::new("shift-home", SelectHome, c),
-        KeyBinding::new("shift-end", SelectEnd, c),
-        KeyBinding::new("ctrl-a", SelectAll, c),
-        KeyBinding::new("ctrl-v", Paste, c),
-        KeyBinding::new("ctrl-shift-v", PasteWords, Some("SearchInput")),
-        KeyBinding::new("ctrl-alt-space", LiteralSpace, Some("SearchInput")),
-        KeyBinding::new("ctrl-x", Cut, c),
-        KeyBinding::new("ctrl-c", Copy, c),
+        KeyBinding::new("ctrl-shift-v", PasteWords, c),
+        KeyBinding::new("ctrl-alt-space", LiteralSpace, c),
     ]);
 }
-
-pub struct Changed;
 
 /// What the context menu can do with the text.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,7 +33,7 @@ pub enum Edit {
 impl Edit {
     pub const ALL: [Edit; 5] = [Edit::Cut, Edit::Copy, Edit::Paste, Edit::Delete, Edit::SelectAll];
 
-    /// The key that does the same, for the menu to show. `bind_keys` binds it.
+    /// The key that does the same, for the menu to show. gpui-kit binds it.
     pub fn keys(self) -> Option<&'static str> {
         match self {
             Edit::Cut => Some("ctrl-x"),
@@ -103,317 +48,163 @@ impl Edit {
 pub struct SearchInput {
     /// For the name of a file: without the magnifier and what is only for searching.
     for_name: bool,
-    focus: FocusHandle,
-    content: SharedString,
-    selected: Range<usize>,
-    reversed: bool,
-    /// Text an input method is still composing.
-    marked: Option<Range<usize>>,
-    /// The text as last painted, and where its first character was (left of the field when scrolled).
-    painted: Option<(ShapedLine, Bounds<Pixels>)>,
-    selecting: bool,
-    /// The mouse button that is down gave it the focus.
+    /// Tells of every edit.
+    pub state: Entity<InputState>,
+    /// The selection that other programs know of, or needn't hear of.
+    seen: Range<usize>,
+    /// The left mouse button went down in the field and is still down.
+    pressed: bool,
+    /// That gave it the focus.
     refocused: bool,
-    /// When the last mouse button went down, anywhere in the window.
-    had_focus: bool,
+    _selection: Subscription,
 }
 
-impl EventEmitter<Changed> for SearchInput {}
-
 impl SearchInput {
-    pub fn new(text: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(text: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = one_line(&text);
+        let state = cx.new(|cx| InputState::new(window, cx).context_menu(false).default_value(text));
         SearchInput {
             for_name: false,
-            focus: cx.focus_handle(),
-            selected: text.len()..text.len(),
-            content: text.into(),
-            reversed: false,
-            marked: None,
-            painted: None,
-            selecting: false,
+            seen: state.read(cx).selected_range(),
+            pressed: false,
             refocused: false,
-            had_focus: false,
+            _selection: cx.observe(&state, |this, _, cx| {
+                // while the mouse selects, its button coming up is the end
+                if !this.pressed {
+                    this.offer_selection(cx);
+                }
+                cx.notify();
+            }),
+            state,
         }
     }
 
     /// With the name selected, but not the extension.
-    pub fn for_name(name: &str, dir: bool, cx: &mut Context<Self>) -> Self {
-        let mut input = SearchInput::new(name.into(), cx);
+    pub fn for_name(name: &str, dir: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut input = SearchInput::new(name.into(), window, cx);
         input.for_name = true;
-        let end = input.content.rfind('.').filter(|dot| *dot > 0 && !dir);
-        input.selected = 0..end.unwrap_or(input.content.len());
+        let name = input.text(cx);
+        let end = name.rfind('.').filter(|dot| *dot > 0 && !dir);
+        input.select(0..end.unwrap_or(name.len()), cx);
         input
     }
 
-    pub fn text(&self) -> SharedString {
-        self.content.clone()
+    pub fn text(&self, cx: &App) -> SharedString {
+        self.state.read(cx).value()
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.content.is_empty() {
-            self.marked = None;
-            self.edit(0..self.content.len(), "", window, cx);
+        if !self.text(cx).is_empty() {
+            self.set_text("", window, cx);
         }
     }
 
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.marked = None;
-        self.edit(0..self.content.len(), &one_line(text), window, cx);
-    }
-
-    fn edit(&mut self, range: Range<usize>, new: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.content = format!("{}{new}{}", &self.content[..range.start], &self.content[range.end..]).into();
-        let end = range.start + new.len();
-        self.selected = end..end;
-        self.reversed = false;
-        window.notify_text_input_changed(&self.focus);
-        cx.emit(Changed);
-        cx.notify();
-    }
-
-    fn cursor(&self) -> usize {
-        if self.reversed { self.selected.start } else { self.selected.end }
-    }
-
-    fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
-        self.selected = offset..offset;
-        self.reversed = false;
-        window.notify_text_selection_changed(&self.focus);
-        cx.notify();
-    }
-
-    fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
-        if self.reversed {
-            self.selected.start = offset;
-        } else {
-            self.selected.end = offset;
-        }
-        if self.selected.end < self.selected.start {
-            self.reversed = !self.reversed;
-            self.selected = self.selected.end..self.selected.start;
-        }
-        window.notify_text_selection_changed(&self.focus);
-        cx.notify();
+        self.state.update(cx, |s, cx| s.replace_all(one_line(text), window, cx));
     }
 
     /// Without telling other programs: this is also for Tab, which shouldn't replace what the user
     /// selected elsewhere.
-    pub fn select_all(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.move_to(0, window, cx);
-        self.select_to(self.content.len(), window, cx);
+    fn select(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| s.set_selected_range(range, cx));
+        self.seen = self.state.read(cx).selected_range();
     }
 
-    /// The user selected text: a middle click pastes it, here or in another program.
-    fn offer_selection(&self, cx: &mut App) {
-        if !self.selected.is_empty() {
-            cx.write_to_primary(ClipboardItem::new_string(self.content[self.selected.clone()].to_string()));
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.select(0..self.text(cx).len(), cx);
+    }
+
+    /// If the user selected other text: a middle click pastes it, here or in another program.
+    fn offer_selection(&mut self, cx: &mut App) {
+        let state = self.state.read(cx);
+        let range = state.selected_range();
+        if range != self.seen {
+            if !range.is_empty() {
+                cx.write_to_primary(ClipboardItem::new_string(state.selected_value().to_string()));
+            }
+            self.seen = range;
         }
-    }
-
-    /// Select with the keyboard.
-    fn extend_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
-        self.select_to(offset, window, cx);
-        self.offer_selection(cx);
     }
 
     /// Whether `edit` would do anything now.
     pub fn can(&self, edit: Edit, cx: &App) -> bool {
         match edit {
-            Edit::Cut | Edit::Copy | Edit::Delete => !self.selected.is_empty(),
+            Edit::Cut | Edit::Copy | Edit::Delete => !self.state.read(cx).selected_range().is_empty(),
             Edit::Paste => cx.read_from_clipboard().and_then(|i| i.text()).is_some_and(|t| !t.is_empty()),
             Edit::SelectAll => true,
         }
     }
 
     pub fn run(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can(edit, cx) {
+            return;
+        }
+        if matches!(edit, Edit::Cut | Edit::Copy) {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.state.read(cx).selected_value().to_string()));
+        }
         match edit {
-            Edit::Cut => self.cut(&Cut, window, cx),
-            Edit::Copy => self.copy(&Copy, window, cx),
-            Edit::Paste => self.paste(&Paste, window, cx),
-            Edit::Delete => self.delete_to(self.cursor(), window, cx),
+            Edit::Copy => {}
+            Edit::Cut | Edit::Delete => self.insert("", window, cx),
+            Edit::Paste => self.paste(one_line, window, cx),
             Edit::SelectAll => {
-                self.select_all(window, cx);
-                self.offer_selection(cx);
+                self.seen = 0..0;
+                self.state.update(cx, |s, cx| s.select_all(window, cx));
             }
         }
     }
 
     /// The lower end of the cursor in the window, for a menu that is opened with the keyboard.
-    pub fn below_cursor(&self) -> Option<Point<Pixels>> {
-        let (line, painted) = self.painted.as_ref()?;
-        Some(point(painted.left() + line.x_for_index(self.cursor()), painted.bottom()))
+    pub fn below_cursor(&self, cx: &App) -> Option<Point<Pixels>> {
+        let state = self.state.read(cx);
+        let cursor = state.cursor();
+        Some(state.range_to_bounds(&(cursor..cursor))?.bottom_left())
     }
 
-    fn delete_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let range = if self.selected.is_empty() {
-            let c = self.cursor();
-            c.min(offset)..c.max(offset)
-        } else {
-            self.selected.clone()
-        };
-        if range.is_empty() {
-            return;
-        }
-        self.marked = None;
-        self.edit(range, "", window, cx);
+    /// In place of what is selected.
+    fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| s.replace(text.to_string(), window, cx));
     }
 
-    fn prev_char(&self) -> usize {
-        self.content[..self.cursor()].grapheme_indices(true).next_back().map_or(0, |(i, _)| i)
-    }
-
-    fn next_char(&self) -> usize {
-        let c = self.cursor();
-        self.content[c..].graphemes(true).next().map_or(c, |g| c + g.len())
-    }
-
-    fn prev_word(&self) -> usize {
-        self.content[..self.cursor()].unicode_word_indices().next_back().map_or(0, |(i, _)| i)
-    }
-
-    fn next_word(&self) -> usize {
-        let c = self.cursor();
-        self.content[c..]
-            .unicode_word_indices()
-            .next()
-            .map_or(self.content.len(), |(i, w)| c + i + w.len())
-    }
-
-    fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
-        let to = if self.selected.is_empty() { self.prev_char() } else { self.selected.start };
-        self.move_to(to, window, cx);
-    }
-
-    fn right(&mut self, _: &Right, window: &mut Window, cx: &mut Context<Self>) {
-        let to = if self.selected.is_empty() { self.next_char() } else { self.selected.end };
-        self.move_to(to, window, cx);
-    }
-
-    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_empty() {
-            return;
-        }
-        cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.selected.clone()].to_string()));
-    }
-
-    fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_empty() {
-            return;
-        }
-        self.copy(&Copy, window, cx);
-        self.delete_to(self.cursor(), window, cx);
-    }
-
-    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, how: fn(&str) -> String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-            self.replace_text_in_range(None, &text, window, cx);
-        }
-    }
-
-    /// Without punctuation, so that a file name becomes words to search for.
-    fn paste_words(&mut self, _: &PasteWords, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-            self.replace_text_in_range(None, &words(&text), window, cx);
+            self.insert(&how(&text), window, cx);
         }
     }
 
     /// A space to search for. One that is only typed separates two words.
     fn literal_space(&mut self, _: &LiteralSpace, window: &mut Window, cx: &mut Context<Self>) {
-        let quoted = self.content[..self.selected.start].matches('"').count() % 2 == 1;
-        self.replace_text_in_range(None, if quoted { " " } else { "\" \"" }, window, cx);
+        let start = self.state.read(cx).selected_range().start;
+        let quoted = self.text(cx)[..start].matches('"').count() % 2 == 1;
+        self.insert(if quoted { " " } else { "\" \"" }, window, cx);
     }
 
-    /// The word under the mouse, or the space or punctuation between two.
-    fn word_at(&self, position: Point<Pixels>) -> Range<usize> {
-        let under = self.painted.as_ref().and_then(|(line, bounds)| line.index_for_x(position.x - bounds.left()));
-        let at = under.unwrap_or(self.content.len());
-        let mut words = self.content.split_word_bound_indices().map(|(i, w)| i..i + w.len());
-        words.rfind(|w| w.start <= at).unwrap_or(0..0)
+    /// Before the field gets the focus and moves its cursor.
+    fn before_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if e.button == MouseButton::Left {
+            self.pressed = true;
+            self.refocused = !self.focus_handle(cx).is_focused(window);
+        }
     }
 
-    fn index_at(&self, position: Point<Pixels>) -> usize {
-        self.painted
-            .as_ref()
-            .map_or(0, |(line, bounds)| line.closest_index_for_x(position.x - bounds.left()).min(self.content.len()))
-    }
-
-    fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.selecting = true;
-        self.refocused = !self.had_focus;
-        let at = self.index_at(e.position);
-        if e.click_count >= 2 {
-            if e.click_count == 2 {
-                let word = self.word_at(e.position);
-                self.move_to(word.start, window, cx);
-                self.select_to(word.end, window, cx);
-            } else {
-                self.select_all(window, cx);
-            }
-            self.end_selecting(cx);
-        } else if e.modifiers.shift {
-            self.select_to(at, window, cx);
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.pressed) {
+            return;
+        }
+        // not if a part was selected by dragging
+        if self.refocused && self.state.read(cx).selected_range().is_empty() {
+            self.select_all(cx);
         } else {
-            self.move_to(at, window, cx);
-        }
-    }
-
-    fn on_mouse_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !e.dragging() {
-            self.end_selecting(cx);
-        }
-        if self.selecting {
-            self.select_to(self.index_at(e.position), window, cx);
-        }
-    }
-
-    /// Other programs hear of the selection only now, not at every movement.
-    fn end_selecting(&mut self, cx: &mut App) {
-        if std::mem::take(&mut self.selecting) {
             self.offer_selection(cx);
         }
     }
 
     /// Puts what was last selected, in any program, where the mouse is.
     fn on_middle_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.marked = None;
-        self.move_to(self.index_at(e.position), window, cx);
+        let (at, _) = self.state.read(cx).index_for_mouse_position(e.position);
+        self.select(at..at, cx);
         if let Some(text) = cx.read_from_primary().and_then(|i| i.text()).filter(|t| !t.is_empty()) {
-            self.replace_text_in_range(None, &text, window, cx);
+            self.insert(&one_line(&text), window, cx);
         }
-    }
-
-    // Input methods count in UTF-16 units.
-
-    fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut units = 0;
-        self.content
-            .char_indices()
-            .find_map(|(i, c)| {
-                let at = units;
-                units += c.len_utf16();
-                (at >= offset).then_some(i)
-            })
-            .unwrap_or(self.content.len())
-    }
-
-    fn offset_to_utf16(&self, offset: usize) -> usize {
-        self.content[..offset].encode_utf16().count()
-    }
-
-    fn range_from_utf16(&self, r: &Range<usize>) -> Range<usize> {
-        self.offset_from_utf16(r.start)..self.offset_from_utf16(r.end)
-    }
-
-    fn range_to_utf16(&self, r: &Range<usize>) -> Range<usize> {
-        self.offset_to_utf16(r.start)..self.offset_to_utf16(r.end)
-    }
-
-    fn target(&self, range_utf16: Option<Range<usize>>) -> Range<usize> {
-        range_utf16
-            .map(|r| self.range_from_utf16(&r))
-            .or(self.marked.clone())
-            .unwrap_or(self.selected.clone())
     }
 }
 
@@ -422,306 +213,79 @@ fn one_line(s: &str) -> String {
     s.trim_end_matches(['\r', '\n']).replace(|c: char| c.is_control(), " ")
 }
 
+/// Without punctuation, so that a file name becomes words to search for.
 fn words(s: &str) -> String {
     let spaced = s.replace(|c: char| c.is_ascii_punctuation(), " ");
     spaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-impl EntityInputHandler for SearchInput {
-    fn text_for_range(&mut self, r: Range<usize>, actual: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
-        let range = self.range_from_utf16(&r);
-        actual.replace(self.range_to_utf16(&range));
-        Some(self.content[range].to_string())
-    }
-
-    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
-        Some(UTF16Selection {
-            range: self.range_to_utf16(&self.selected),
-            reversed: self.reversed,
-        })
-    }
-
-    fn set_selected_text_range(&mut self, r: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = self.range_from_utf16(&r);
-        self.reversed = false;
-        window.notify_text_selection_changed(&self.focus);
-        cx.notify();
-    }
-
-    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.offset_to_utf16(self.content.len()))
-    }
-
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.marked.as_ref().map(|r| self.range_to_utf16(r))
-    }
-
-    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.marked = None;
-        window.notify_text_input_changed(&self.focus);
-        cx.notify();
-    }
-
-    fn replace_text_in_range(&mut self, r: Option<Range<usize>>, new: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let range = self.target(r);
-        self.marked = None;
-        self.edit(range, &one_line(new), window, cx);
-    }
-
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        r: Option<Range<usize>>,
-        new: &str,
-        new_selected: Option<Range<usize>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let range = self.target(r);
-        let new = one_line(new);
-        let start = range.start;
-        self.marked = (!new.is_empty()).then(|| start..start + new.len());
-        self.edit(range, &new, window, cx);
-        if let Some(s) = new_selected {
-            let base = self.offset_to_utf16(start);
-            let len = new.encode_utf16().count();
-            self.selected = self.range_from_utf16(&(base + s.start.min(len)..base + s.end.min(len)));
-        }
-    }
-
-    fn bounds_for_range(&mut self, r: Range<usize>, element: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
-        let (line, painted) = self.painted.as_ref()?;
-        if line.text != self.content {
-            return None;
-        }
-        let r = self.range_from_utf16(&r);
-        Some(Bounds::from_corners(
-            point(painted.left() + line.x_for_index(r.start), element.top()),
-            point(painted.left() + line.x_for_index(r.end), element.bottom()),
-        ))
-    }
-
-    fn selection_bounds_for_range(&mut self, r: Range<usize>, element: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Vec<Bounds<Pixels>> {
-        self.bounds_for_range(r, element, window, cx).into_iter().collect()
-    }
-
-    fn character_index_for_point(&mut self, p: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.offset_to_utf16(self.index_at(p)))
-    }
-}
-
-struct TextElement(Entity<SearchInput>);
-
-struct Prepaint {
-    line: ShapedLine,
-    origin: Point<Pixels>,
-    cursor: PaintQuad,
-    selection: Option<PaintQuad>,
-}
-
-impl Element for TextElement {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<Prepaint>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<Prepaint> {
-        let input = self.0.read(cx);
-        let style = window.text_style();
-        let marked = input.marked.clone().unwrap_or(0..0);
-        let underline = Some(UnderlineStyle {
-            color: Some(style.color),
-            thickness: px(1.),
-            wavy: false,
-        });
-        let runs: Vec<TextRun> = [(marked.start, None), (marked.len(), underline), (input.content.len() - marked.end, None)]
-            .into_iter()
-            .filter(|(len, _)| *len > 0)
-            .map(|(len, underline)| TextRun {
-                len,
-                font: style.font(),
-                color: style.color,
-                background_color: None,
-                underline,
-                strikethrough: None,
-            })
-            .collect();
-        let line = window
-            .text_system()
-            .shape_line(input.content.clone(), style.font_size.to_pixels(window.rem_size()), &runs, None);
-
-        // a query wider than the field scrolls just enough to keep the cursor in view
-        let cursor_x = line.x_for_index(input.cursor());
-        let scrolled = (cursor_x + px(2.) - bounds.size.width).max(px(0.));
-        let origin = point(bounds.left() - scrolled, bounds.top());
-        let cursor = fill(Bounds::new(point(origin.x + cursor_x, origin.y), size(px(1.), bounds.size.height)), style.color);
-        let selection = (!input.selected.is_empty()).then(|| {
-            let (a, b) = (line.x_for_index(input.selected.start), line.x_for_index(input.selected.end));
-            fill(
-                Bounds::from_corners(point(origin.x + a, bounds.top()), point(origin.x + b, bounds.bottom())),
-                theme::colors(cx).text_selected,
-            )
-        });
-        Some(Prepaint {
-            line,
-            origin,
-            cursor,
-            selection,
-        })
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        prepaint: &mut Option<Prepaint>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let Some(Prepaint {
-            line,
-            origin,
-            cursor,
-            selection,
-        }) = prepaint.take()
-        else {
-            return;
-        };
-        let focus = self.0.read(cx).focus.clone();
-        window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
-        if let Some(s) = selection {
-            window.paint_quad(s);
-        }
-        let _ = line.paint(origin, window.line_height(), gpui::TextAlign::Left, None, window, cx);
-        if focus.is_focused(window) {
-            window.paint_quad(cursor);
-        }
-        self.0.update(cx, |input, _| input.painted = Some((line, Bounds::new(origin, bounds.size))));
-
-        // on the window, because an element's own `on_mouse_move` stops at the element's edge
-        let input = self.0.clone();
-        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture {
-                input.update(cx, |input, cx| input.on_mouse_move(e, window, cx));
-            }
-        });
-        let input = self.0.clone();
-        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                input.update(cx, |input, cx| {
-                    input.end_selecting(cx);
-                    // not if a part was selected by dragging
-                    if std::mem::take(&mut input.refocused) && input.selected.is_empty() {
-                        input.select_all(window, cx);
-                    }
-                });
-            }
-        });
-    }
-}
-
 impl Render for SearchInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme::colors(cx);
-        let hint = !self.for_name && self.content.is_empty() && !self.focus.is_focused(window);
+        let hint = !self.for_name && self.text(cx).is_empty() && !self.focus_handle(cx).is_focused(window);
+        let this = cx.weak_entity();
+        let input = Input::new(&self.state)
+            .appearance(false)
+            .aria_label(if self.for_name { "Name" } else { "Search" })
+            // gpui-kit would leave out a line break, and join two words
+            .on_paste(move |_, window, cx| this.update(cx, |this, cx| this.paste(one_line, window, cx)).is_ok())
+            .p_0()
+            .gap(px(6.))
+            .text_size(px(14.))
+            .text_color(c.strong_text);
         div()
-            .key_context(if self.for_name { "TextInput" } else { "TextInput SearchInput" })
-            .track_focus(&self.focus)
+            .when(!self.for_name, |d| d.key_context("SearchInput"))
             .cursor(CursorStyle::IBeam)
+            .relative()
             .size_full()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .text_color(c.strong_text)
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::cut))
-            .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::paste_words))
+            .overflow_hidden()
+            .on_action(cx.listener(|this, _: &PasteWords, w, cx| this.paste(words, w, cx)))
             .on_action(cx.listener(Self::literal_space))
-            .on_action(cx.listener(|this, _: &Backspace, w, cx| this.delete_to(this.prev_char(), w, cx)))
-            .on_action(cx.listener(|this, _: &Delete, w, cx| this.delete_to(this.next_char(), w, cx)))
-            .on_action(cx.listener(|this, _: &DeleteWordLeft, w, cx| this.delete_to(this.prev_word(), w, cx)))
-            .on_action(cx.listener(|this, _: &DeleteWordRight, w, cx| this.delete_to(this.next_word(), w, cx)))
-            .on_action(cx.listener(|this, _: &WordLeft, w, cx| this.move_to(this.prev_word(), w, cx)))
-            .on_action(cx.listener(|this, _: &WordRight, w, cx| this.move_to(this.next_word(), w, cx)))
-            .on_action(cx.listener(|this, _: &Home, w, cx| this.move_to(0, w, cx)))
-            .on_action(cx.listener(|this, _: &End, w, cx| this.move_to(this.content.len(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectLeft, w, cx| this.extend_to(this.prev_char(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectRight, w, cx| this.extend_to(this.next_char(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectWordLeft, w, cx| this.extend_to(this.prev_word(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectWordRight, w, cx| this.extend_to(this.next_word(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectHome, w, cx| this.extend_to(0, w, cx)))
-            .on_action(cx.listener(|this, _: &SelectEnd, w, cx| this.extend_to(this.content.len(), w, cx)))
-            .on_action(cx.listener(|this, _: &SelectAll, w, cx| this.run(Edit::SelectAll, w, cx)))
-            // before GPUI moves the focus here
-            .capture_any_mouse_down(cx.listener(|this, _, window, _| this.had_focus = this.focus.is_focused(window)))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            // also if all is selected already, but wasn't offered
+            .capture_action(cx.listener(|this, _: &SelectAll, _, _| this.seen = 0..0))
+            .capture_any_mouse_down(cx.listener(Self::before_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down))
-            .when(!self.for_name, |d| {
-                d.child(svg().path("search.svg").flex_none().size(px(16.)).text_color(c.text))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .child(Styled::h_full(input).when(!self.for_name, |i| {
+                i.prefix(svg().path("search.svg").flex_none().size(px(16.)).text_color(c.text))
+            }))
+            .when(hint, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "hint".into())
+                        .absolute()
+                        .inset_0()
+                        // beside the magnifier
+                        .left(px(22.))
+                        .flex()
+                        .items_center()
+                        .whitespace_nowrap()
+                        .text_color(c.dim_text)
+                        .child("Search..."),
+                )
             })
-            .child(
-                // clips a long query, so that it doesn't scroll over the magnifier
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .child(TextElement(cx.entity()))
-                    .when(hint, |d| {
-                        d.child(
-                            div()
-                                .debug_selector(|| "hint".into())
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .whitespace_nowrap()
-                                .text_color(c.dim_text)
-                                .child("Search..."),
-                        )
-                    }),
-            )
     }
 }
 
 impl Focusable for SearchInput {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.state.focus_handle(cx)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, VisualTestContext, point, size};
+
+    /// Where a character begins in the window.
+    fn at(input: &Entity<SearchInput>, ix: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
+        let bounds = input.read_with(cx, |i, cx| i.state.read(cx).range_to_bounds(&(ix..ix))).unwrap();
+        point(bounds.left(), px(15.))
+    }
 
     /// The selection follows the mouse outside the entry, until the button is released there.
     #[gpui::test]
@@ -730,14 +294,11 @@ mod tests {
             gpui_kit::init(cx);
             theme::apply(&theme::System::default(), cx);
         });
-        let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("report 2026".into(), cx));
+        let (input, cx) = cx.add_window_view(|window, cx| SearchInput::new("report 2026".into(), window, cx));
         cx.simulate_resize(size(px(400.), px(30.)));
         cx.run_until_parked();
-        let selected = |cx: &mut gpui::VisualTestContext| input.read_with(cx, |i, _| i.selected.clone());
-        let x = input.read_with(cx, |i, _| {
-            let (line, painted) = i.painted.as_ref().unwrap();
-            painted.left() + line.x_for_index(6)
-        });
+        let selected = |cx: &mut VisualTestContext| input.read_with(cx, |i, cx| i.state.read(cx).selected_range());
+        let x = at(&input, 6, cx).x;
         let left = MouseButton::Left;
 
         cx.simulate_mouse_down(point(x, px(15.)), left, Default::default());
@@ -760,18 +321,13 @@ mod tests {
             theme::apply(&theme::System::default(), cx);
             bind_keys(cx);
         });
-        let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("report 2026".into(), cx));
+        let (input, cx) = cx.add_window_view(|window, cx| SearchInput::new("report 2026".into(), window, cx));
         cx.simulate_resize(size(px(400.), px(30.)));
         cx.run_until_parked();
-        let x = |ix, cx: &mut gpui::VisualTestContext| {
-            input.read_with(cx, |i, _| {
-                let (line, painted) = i.painted.as_ref().unwrap();
-                point(painted.left() + line.x_for_index(ix), px(15.))
-            })
-        };
-        let primary = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.read_from_primary().and_then(|i| i.text()));
-        let text = |cx: &mut gpui::VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
-        let middle_click = |at, cx: &mut gpui::VisualTestContext| {
+        let x = |ix, cx: &mut VisualTestContext| at(&input, ix, cx);
+        let primary = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.read_from_primary().and_then(|i| i.text()));
+        let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, cx| i.text(cx).to_string());
+        let middle_click = |at, cx: &mut VisualTestContext| {
             cx.simulate_mouse_down(at, MouseButton::Middle, Default::default());
             cx.simulate_mouse_up(at, MouseButton::Middle, Default::default());
             cx.run_until_parked();
@@ -790,7 +346,7 @@ mod tests {
         // so do the keys, but not the selecting that Tab does
         cx.simulate_keystrokes("end shift-left shift-left");
         assert_eq!(primary(cx).unwrap(), "26");
-        input.update_in(cx, |i, window, cx| i.select_all(window, cx));
+        input.update_in(cx, |i, _, cx| i.select_all(cx));
         assert_eq!(primary(cx).unwrap(), "26");
         cx.simulate_keystrokes("ctrl-a");
         assert_eq!(primary(cx).unwrap(), "report 2026");
@@ -813,15 +369,12 @@ mod tests {
             theme::apply(&theme::System::default(), cx);
             bind_keys(cx);
         });
-        let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("big report 2026".into(), cx));
+        let (input, cx) = cx.add_window_view(|window, cx| SearchInput::new("big report 2026".into(), window, cx));
         cx.simulate_resize(size(px(400.), px(30.)));
-        input.update_in(cx, |i, window, cx| i.focus.focus(window, cx));
+        input.update_in(cx, |i, window, cx| i.focus_handle(cx).focus(window, cx));
         cx.run_until_parked();
-        let selected = |cx: &mut gpui::VisualTestContext| input.read_with(cx, |i, _| i.content[i.selected.clone()].to_string());
-        let position = input.read_with(cx, |i, _| {
-            let (line, painted) = i.painted.as_ref().unwrap();
-            point(painted.left() + line.x_for_index(6), px(15.))
-        });
+        let selected = |cx: &mut VisualTestContext| input.read_with(cx, |i, cx| i.state.read(cx).selected_value().to_string());
+        let position = at(&input, 6, cx);
         for (click_count, text) in [(2, "report"), (3, "big report 2026")] {
             cx.simulate_event(MouseDownEvent {
                 position,
@@ -832,7 +385,7 @@ mod tests {
             assert_eq!(selected(cx), text);
         }
 
-        let text = |cx: &mut gpui::VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
+        let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, cx| i.text(cx).to_string());
         cx.write_to_clipboard(ClipboardItem::new_string("år_2026 (final).tar.gz\n".into()));
         cx.simulate_keystrokes("ctrl-shift-v");
         assert_eq!(text(cx), "år 2026 final tar gz");
@@ -844,6 +397,13 @@ mod tests {
         cx.simulate_input("file \"a");
         cx.simulate_keystrokes("ctrl-alt-space");
         assert_eq!(text(cx), "my\" \"file \"a ");
+
+        // a line break between two words is a space, and what was pasted can be taken back
+        cx.write_to_clipboard(ClipboardItem::new_string("two\nwords\n".into()));
+        cx.simulate_keystrokes("ctrl-a ctrl-v");
+        assert_eq!(text(cx), "two words");
+        cx.simulate_keystrokes("ctrl-z");
+        assert_eq!(text(cx), "my\" \"file \"a ");
     }
 
     /// The hint is there only while the entry is empty and doesn't have the focus.
@@ -853,7 +413,7 @@ mod tests {
             gpui_kit::init(cx);
             theme::apply(&theme::System::default(), cx);
         });
-        let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("".into(), cx));
+        let (input, cx) = cx.add_window_view(|window, cx| SearchInput::new("".into(), window, cx));
         cx.simulate_resize(size(px(400.), px(30.)));
         cx.run_until_parked();
         assert!(cx.debug_bounds("hint").is_some());
