@@ -504,6 +504,7 @@ fn peer_cred(s: &UnixStream) -> Option<Cred> {
     if r != 0 {
         return None;
     }
+    // primary gid first: `content:` uses it as the fsgid
     let mut gids = vec![uc.gid];
     gids.extend(peer_groups(s)?);
     Some(Cred { uid: uc.uid, gids })
@@ -580,7 +581,7 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, fd: std::os::fd::RawFd
         ..Default::default()
     };
     // also for reading the query: a `regex:` takes megabytes
-    let _slot = slots.take(cred.uid, || hung_up(fd));
+    let slot = slots.take(cred.uid, slots::Work::Index, || hung_up(fd));
     let q = Query::parse(&req.q).map_err(say)?;
     let epoch = ix.read().unwrap().epoch;
     if epoch == 0 {
@@ -592,6 +593,12 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, fd: std::os::fd::RawFd
     let want = req.limit.map(|l| req.offset.saturating_add(l));
     if !(req.more && last.as_ref().is_some_and(|l| l.key == (req.q.clone(), req.sort, req.desc, epoch))) {
         *last = None; // two results at once are twice the memory
+        let _slot = if q.reads() {
+            drop(slot);
+            slots.take(cred.uid, slots::Work::Files, || hung_up(fd))
+        } else {
+            slot
+        };
         *last = Some(search_unless_hung_up(ix, q, req, cred, want, fd).map_err(|e| say(format!("too busy to search: {e}")))?);
     }
     let found = last.as_mut().unwrap();

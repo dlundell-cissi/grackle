@@ -2410,7 +2410,6 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "grackle-index",
- "memchr",
  "raw-window-handle",
  "rustix",
  "serde_json",

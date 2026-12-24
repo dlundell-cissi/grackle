@@ -1,6 +1,7 @@
 // Modified for Grackle, 2026
 //! In-memory filesystem index: flat entry table + name arenas, Everything-style.
 
+mod content;
 mod open;
 pub mod proto;
 pub mod query;
@@ -157,10 +158,11 @@ const BLOCK: usize = 128 << 10;
 /// Start the threads that searches run on, while there is certainly room for them.
 pub fn start_threads() {
     let _ = rayon::ThreadPoolBuilder::new().build_global();
+    std::sync::LazyLock::force(&content::THREADS);
 }
 
 /// The entries that match `q` and that `cred` may see, in no order, and the epoch of the index they
-/// belong to. `index` is asked again for every block.
+/// belong to. `index` is asked again for every block, and not held while files are read.
 ///
 /// `within` can name the only entries to look at. Setting `cancel` ends it with too few hits.
 pub fn filter<G: std::ops::Deref<Target = Index>>(
@@ -188,10 +190,26 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
             if ix.epoch != epoch {
                 continue 'again; // replaced meanwhile: the entries are others now
             }
-            let ix = &*ix;
+            let (found, unread) = ix.sift(block, q, cred, cancel);
+            drop(ix);
+            hits.extend(found);
+            if unread.is_empty() {
+                continue;
+            }
+            let Some(threads) = &*content::THREADS else { continue };
+            let look = |f: &content::Unread| content::look_into(f, cred, &q.contents, cancel).map(|bits| (f.id, bits));
+            // one at a time: some files take far longer than others
+            let read: Vec<(u32, u64)> = threads.install(|| unread.par_iter().with_max_len(1).filter_map(look).collect());
+            let ix = index();
+            if ix.epoch != epoch {
+                continue 'again;
+            }
             let viewer = cred.map(|c| ix.viewer(c));
-            let found = |i: &u32| !cancel.load(Relaxed) && q.matches(ix, *i) && ix.shows(*i, viewer.as_ref());
-            hits.par_extend(block.par_iter().copied().filter(found));
+            hits.extend(
+                read.into_iter()
+                    .filter(|&(i, bits)| ix.shows(i, viewer.as_ref()) && q.matches(&ix, i, Some(bits)) == Some(true))
+                    .map(|(i, _)| i),
+            );
         }
         return (epoch, hits);
     }
@@ -386,6 +404,40 @@ impl Index {
     /// Still there, and visible (to anyone, without a viewer)?
     pub fn shows(&self, i: u32, viewer: Option<&Viewer>) -> bool {
         self.entries[i as usize].kind != Kind::Gone && viewer.is_none_or(|v| self.visible(i, v))
+    }
+
+    /// The entries of a block that match, and those that depend on what is in the file.
+    fn sift(&self, block: &[u32], q: &Query, cred: Option<&Cred>, cancel: &std::sync::atomic::AtomicBool) -> (Vec<u32>, Vec<content::Unread>) {
+        let viewer = cred.map(|c| self.viewer(c));
+        let (found, unread): (Vec<_>, Vec<_>) = block
+            .par_iter()
+            .filter_map(|&i| {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) || self.entries[i as usize].kind == Kind::Gone {
+                    return None;
+                }
+                let sure = q.matches(self, i, None);
+                (sure != Some(false) && self.shows(i, viewer.as_ref())).then_some((i, sure.is_some()))
+            })
+            .partition(|&(_, sure)| sure);
+        let unread = unread.into_iter().map(|(i, _)| self.unread(i)).collect();
+        (found.into_iter().map(|(i, _)| i).collect(), unread)
+    }
+
+    fn unread(&self, i: u32) -> content::Unread {
+        let mut root = i;
+        while self.entries[root as usize].parent != NO_PARENT {
+            root = self.entries[root as usize].parent;
+        }
+        let e = &self.entries[i as usize];
+        let path = |b: &[u8]| std::path::PathBuf::from(OsStr::from_bytes(b));
+        content::Unread {
+            id: i,
+            root: path(self.name(root)),
+            path: path(&self.path(i)),
+            mode: e.mode,
+            uid: e.uid,
+            gid: e.gid,
+        }
     }
 
     /// Detach a whole filesystem (unplugged drive).

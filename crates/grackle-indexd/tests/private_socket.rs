@@ -123,14 +123,18 @@ fn hostile_queries_are_only_errors() {
     assert_eq!(d.search("alpha").len(), 1);
 }
 
-/// Opening files is the client's work, with the rights of its user.
+/// The indexed file has become a pipe that nobody writes into.
 #[test]
-fn files_are_never_opened() {
-    let f = Folder::new("content", &["alpha.txt"]);
+fn a_pipe_doesnt_hold_up_the_daemon() {
+    let f = Folder::new("pipe", &["alpha.txt", "beta.txt"]);
     let d = Daemon::start(&f.0);
     d.search("alpha");
-    let s = UnixStream::connect(&d.sock).unwrap();
-    assert!(ask(&s, r#"{"q":"content:alpha"}"#).unwrap().error.unwrap().contains("never opens files"));
+    let path = f.0.join("files/alpha.txt");
+    std::fs::remove_file(&path).unwrap();
+    let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+    assert_eq!(d.search("content:txt").len(), 1, "beta.txt");
+    d.stop();
 }
 
 /// More hits than are written at a time, and than fit in the socket: whole, in order, and not in

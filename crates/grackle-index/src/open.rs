@@ -1,4 +1,4 @@
-//! Opening folders below an indexed root. Not from Kestrel.
+//! Opening files and folders below an indexed root. Not from Kestrel.
 //!
 //! Their owners can swap them at any moment, so a path from the index may lead somewhere else by
 //! the time it is opened. Nothing here follows a symbolic link or leaves the root's file system.
@@ -50,6 +50,17 @@ impl Base {
 
     pub(crate) fn folder(&self, path: &Path) -> io::Result<Folder> {
         self.open(path, libc::O_RDONLY | libc::O_DIRECTORY).map(Folder)
+    }
+
+    /// A regular file of at most `max` bytes, to read. It is looked at before it is really opened:
+    /// that alone can wait forever (a pipe), or do something (a device).
+    pub(crate) fn file(&self, path: &Path, max: u64) -> io::Result<std::fs::File> {
+        let found = self.open(path, libc::O_PATH)?;
+        let m = found.metadata()?;
+        if !m.is_file() || m.len() > max {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        std::fs::File::open(format!("/proc/self/fd/{}", found.as_raw_fd()))
     }
 }
 

@@ -85,14 +85,6 @@ What has been done, oldest first. The newest step goes at the end.
    - Files and folders are opened without following links. Staying on one disk is checked by its device number, not with `RESOLVE_NO_XDEV`: the service's own `ProtectHome=` puts a second mount on `/home`, which that flag would have shut out.
    - Tried on a private copy with 300,000 files and several users in a namespace of their own. Searches took about as long as before. Live updates were not tried, because they need root.
    - Not solved: moving a very large folder still blocks searches while it is listed again.
-23. **`content:` moved from the daemon to the window.** The daemon runs as root, so it should never open what is in files. It now refuses `content:`, and has lost the code for it and the two capabilities to act as another user.
-   - The window takes the `content:` terms out of the search, asks the daemon for the rest, and reads the files that it names (`crates/grackle/src/content.rs`). It does that as the user, so the kernel decides what can be read.
-   - Results now come in while the search goes on. A new search, or closing the window, stops the reading. A repeated search shows its results at the end, so that the rows stay where they are.
-   - All results of such a search are in the window, so scrolling and Select All don't ask the daemon again.
-   - `report|content:text` is no longer possible, because the daemon answers one half and the window the other. The status bar says so.
-   - Links are not followed, in the folders above a file either. Tests swap a file for a link to `/etc/shadow`, and for links to files that the user can read, which only the check itself stops.
-   - Tried in a nested KDE session with 9,000 made-up files: results came in during the search, and reading stopped when the search changed.
-   - The window works with a daemon from before this change. A window from before it gets an error for `content:` from the new daemon.
 
 ## Later
 

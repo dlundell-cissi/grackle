@@ -1,11 +1,9 @@
 //! Decimal sizes in the query. The daemon counts `size:>1mb` in powers of 1024, but takes plain
 //! bytes too, so the units are turned into bytes just before a query is sent.
 
-use std::ops::Range;
-
 /// Modifiers that the daemon looks behind: `file:size:>1mb` is a size filter as well. After any
 /// other one, the rest of the term is that one's value or literal text.
-pub const PREFIXES: &[&str] = &[
+const PREFIXES: &[&str] = &[
     "case", "nocase", "regex", "path", "file", "files", "folder", "folders", "empty", // flags
     "audio", "video", "pic", "doc", "zip", "exe", "lib", "code", "font", "diagram", "cad", "gis", "data", "cert", // file types
 ];
@@ -25,62 +23,34 @@ pub fn sizes_to_bytes(query: &str) -> String {
     out.concat()
 }
 
-/// A term without its quotes, or an operator.
+/// A term without its quotes, and where in the query each of its characters is.
 #[derive(Default)]
-pub struct Term {
-    /// `|`, `<`, `>`, or `!` for `!<`. The text is empty then.
-    pub op: Option<char>,
-    pub text: String,
-    /// Where in the query each of its characters is, and where all of it is, with the quotes.
-    pub at: Vec<usize>,
-    pub span: Range<usize>,
+struct Term {
+    text: String,
+    at: Vec<usize>,
 }
 
-/// Split like `tokens` in the daemon's `query.rs`.
-pub fn terms(query: &str) -> Vec<Term> {
+/// Split like `tokens` in the daemon's `query.rs`, without the operators.
+fn terms(query: &str) -> Vec<Term> {
     let mut out = Vec::new();
-    let mut cur: Option<Term> = None;
+    let mut cur = Term::default();
     let mut quoted = false;
     let mut chars = query.chars().enumerate().peekable();
     while let Some((i, c)) = chars.next() {
         let closes = |next: Option<&(usize, char)>| next.is_none_or(|(_, n)| n.is_whitespace() || matches!(n, '|' | '>'));
-        let text = cur.as_ref().map_or("", |t| &t.text);
-        let op = |op: char, start: usize| Term {
-            op: Some(op),
-            span: start..i + 1,
-            ..Default::default()
-        };
         match c {
-            '|' if !quoted => {
-                out.extend(cur.take());
-                out.push(op('|', i));
-            }
-            '<' if !quoted && matches!(text, "" | "!") => {
-                let start = cur.as_ref().map_or(i, |t| t.span.start);
-                out.push(op(if text == "!" { '!' } else { '<' }, start));
-                cur = None;
-            }
-            '>' if !quoted && !text.ends_with(':') && closes(chars.peek()) => {
-                out.extend(cur.take());
-                out.push(op('>', i));
-            }
-            c if c.is_whitespace() && !quoted => out.extend(cur.take()),
+            '"' => quoted = !quoted,
+            '|' if !quoted => out.push(std::mem::take(&mut cur)),
+            '<' if !quoted && matches!(cur.text.as_str(), "" | "!") => cur = Term::default(),
+            '>' if !quoted && !cur.text.ends_with(':') && closes(chars.peek()) => out.push(std::mem::take(&mut cur)),
+            c if c.is_whitespace() && !quoted => out.push(std::mem::take(&mut cur)),
             c => {
-                let cur = cur.get_or_insert_with(|| Term {
-                    span: i..i,
-                    ..Default::default()
-                });
-                cur.span.end = i + 1;
-                if c == '"' {
-                    quoted = !quoted;
-                } else {
-                    cur.text.push(c);
-                    cur.at.push(i);
-                }
+                cur.text.push(c);
+                cur.at.push(i);
             }
         }
     }
-    out.extend(cur);
+    out.push(cur);
     out
 }
 

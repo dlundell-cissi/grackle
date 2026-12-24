@@ -4,7 +4,6 @@ mod activation;
 mod client;
 mod clipboard;
 mod columns;
-mod content;
 mod files;
 mod frame;
 mod input;

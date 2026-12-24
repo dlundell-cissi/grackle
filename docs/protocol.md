@@ -48,11 +48,12 @@ An entry is visible if the user has read and execute permission on its folder, a
 |---|---|
 | Open connections per uid | 32 |
 | Open connections in total | 256 |
-| Searches running at once per uid | 4; others wait for their turn |
+| Searches running at once per uid | 4, and 2 with `content:`; others wait for their turn |
 | Request line, including its newline | 65,536 bytes |
 | Query (`q`) | 8,192 bytes |
 | Groups (`<`) inside each other | 50 |
 | `regex:` terms in a query | 4, each at most 2 MiB when compiled |
+| `content:` terms in a query | 64 |
 | Reading nothing of a reply | 15 to 30 seconds, then the daemon hangs up |
 | Idle timeout | none |
 
@@ -203,6 +204,7 @@ Bare `pdf`, `word`, `excel`, `spreadsheet`, `powerpoint` and `presentation` also
 | `under:/dir` | anywhere below this folder, not the folder itself; ignores case |
 | `depth:2`, `len:<9` | folder depth; name length in characters |
 | `empty:` | empty folders |
+| `content:text` | file contents; **slow**, skips files over 64 MiB, files the user can't read, and what isn't the regular file that was indexed any more |
 | `dupe:`, `sizedupe:`, `namesizedupe:` | same name, same size, or both |
 | `audio:` `video:` `pic:` `doc:` `zip:` `exe:` `lib:` `code:` `font:` `diagram:` `cad:` `gis:` `data:` `cert:` | files of that kind; the extensions are in `macro_exts` in `query.rs` |
 
@@ -216,7 +218,7 @@ Details that surprise people:
 - A modifier with no value yet (`ext:`, `size:`) is ignored, so results don't vanish while typing. An unknown one (`foo:bar`) is literal text.
 - Quotes only protect spaces and `|<>`. `"!a"` still negates, and `"ext:pdf"` is still a modifier.
 - Quote a regex that contains `|`, spaces, or `<` or `>`: `"regex:^(a|b)"`.
-- `content:` is an error. [The client searches in files](#searching-in-files).
+- `case:` must come before `content:`, as in `case:content:Hello`.
 - A literal `"` can't be written in a query. In a regex, use `\x22`. A folder with `"` in its path can't be used with `under:` or `parent:`.
 
 ### Limiting a query to a folder
@@ -230,29 +232,6 @@ Put the scope first and wrap the user's text in a group:
 The quotes are needed for paths with spaces. Keep the space before `>`, or a query ending in `size:` would swallow it.
 
 Appending the scope instead (`USER TEXT "under:/dir"`) works for complete queries, but a trailing `|`, as in `report|`, turns the scope into an alternative and matches outside the folder.
-
-### Searching in files
-
-The daemon never opens files. It answers a query with `content:` with an error. A client that offers `content:` does that part itself, with the rights of its user. Grackle's window does it like this (`crates/grackle/src/content.rs`):
-
-1. Take the `content:` terms out of the query, and send the daemon the rest.
-2. Get the hits 5,000 at a time on one connection, so that they all come from the same result.
-3. Read those files, and show the ones that match as they are found, in the daemon's order.
-4. On new input, stop reading and close the connection.
-
-The rules for `content:` in Grackle:
-
-- `report ext:pdf content:text` works, and so do `!content:text`, `content:a|content:b` and groups with only `content:` terms.
-- A `|` or `!<…>` can't combine `content:` with other terms, as in `report|content:text`. That is an error, because the two parts are answered by different programs.
-- Case is ignored for A to Z, unless `case:` comes first, as in `case:content:Hello`.
-- With `dupe:` and its relatives, the daemon looks for the duplicates first, among the names alone. Only some of a group may then have the text.
-- At most 64 `content:` terms.
-
-The index can be older than the disk, and other users can change folders that they own. So before reading:
-
-- Open the path without following links, in the folders above it either (`openat2` with `RESOLVE_NO_SYMLINKS`). Otherwise someone could lead the search to another file.
-- Open it with `O_PATH` first, and read it only if it is a regular file of at most 64 MiB. Opening a pipe can wait forever, and a device can have no end.
-- Skip what can't be opened or read, also for `!content:`.
 
 ## Network shares
 
@@ -279,7 +258,7 @@ Resending is always safe, because requests change nothing. Limit it to one immed
 
 After a timeout, never reuse the connection. The late reply would be taken as the answer to your next request.
 
-Choose timeouts by purpose. Kestrel's GUI uses 5 seconds for its quick-search window. Grackle's window has no time limit: new input cancels the search.
+Choose timeouts by purpose. Kestrel's GUI uses 5 seconds for its quick-search window, and none for the main search, where `content:` can legitimately take minutes.
 
 ### Errors in a reply
 
@@ -301,7 +280,7 @@ bad length: x
 regex parse error: …            (several lines)
 Compiled regex exceeds size limit of 2097152 bytes.
 too many regex: terms (at most 4)
-the search service never opens files: content: is up to the client
+too many content: terms (at most 64)
 too many groups inside each other (at most 50)
 the search is too long (at most 8192 bytes)
 too busy to search: …           (no thread left; try again)
@@ -486,7 +465,6 @@ Cases worth testing: no daemon; daemon killed between two pages; no saved index 
 | Query language | `crates/grackle-index/src/query.rs` |
 | Sorting, ranking, permissions | `crates/grackle-index/src/lib.rs` |
 | What is indexed | `crates/grackle-index/src/scan.rs` |
-| Opening folders | `open.rs` in the same folder |
-| `content:`, in the client | `crates/grackle/src/content.rs` |
+| Opening files and folders, `content:` | `open.rs` and `content.rs` in the same folder |
 | Example client | `crates/grackle/src/client.rs` |
 | Tests with a real daemon | `crates/grackle-indexd/tests/private_socket.rs`, and `crates/grackle/src/client.rs` |

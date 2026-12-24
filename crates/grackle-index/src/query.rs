@@ -6,7 +6,7 @@
 //! Modifiers: `case:` `nocase:` `regex:` `path:` `file:` `folder:` `ext:a;b` `size:` `dm:`,
 //! macros `audio:` `video:` `pic:` `doc:` `zip:` `exe:` `diagram:` `cad:` `gis:` `data:` `cert:` `lib:` `code:` `font:`, `parent:/dir` (direct
 //! children), `under:/dir` (everything below), `depth:2` `depth:<3`, `empty:` (empty folders),
-//! `dupe:` (same name), `sizedupe:` (same size),
+//! `content:text` (reads files; slow), `dupe:` (same name), `sizedupe:` (same size),
 //! `namesizedupe:` (both).
 //! A bare `.deb` ranks .deb files first; bare `pdf` `word` `excel` `powerpoint` (and
 //! `spreadsheet` `presentation`) also match files of that type and rank them first.
@@ -22,11 +22,18 @@ pub struct Query {
     root: Node,
     /// Keep only hits sharing this key with another hit, grouped together.
     pub dupe: Option<Dupe>,
+    /// The texts to look for in files. Not empty: this search opens files (`content.rs`).
+    pub(crate) contents: Vec<Text>,
     /// Extensions the user typed as a type (`.deb`, `excel`): those hits rank first.
     pub boost: Vec<Vec<u8>>,
 }
 
 impl Query {
+    /// Does it look inside files?
+    pub fn reads(&self) -> bool {
+        !self.contents.is_empty()
+    }
+
     /// The `under:` folder every hit must be below (lowercased, ending in `/`), when the query is
     /// that or an AND containing it: the search then only visits that folder's entries.
     pub fn under(&self) -> Option<&[u8]> {
@@ -50,18 +57,27 @@ pub enum Dupe {
     NameSize,
 }
 
+/// Files bigger than this are skipped by `content:`.
+pub const CONTENT_MAX: u64 = 64 << 20;
+
 /// What one query may cost. Any local user can send one, and the daemon answers everybody.
 pub const MAX_QUERY: usize = 8 * 1024;
 const MAX_DEPTH: usize = 50;
 const MAX_REGEXES: usize = 4;
+/// One bit each in the answer of `content.rs`.
+const MAX_CONTENTS: usize = 64;
 /// Bytes one compiled `regex:` may take, and its cache in every thread that uses it.
 const REGEX_SIZE: usize = 2 << 20;
 const REGEX_CACHE: usize = 512 << 10;
+
+/// A text to look for in files, and whether case counts (if not, it is lowercased).
+pub(crate) type Text = (Finder<'static>, bool);
 
 /// What the terms of a query add to, besides the tree.
 #[derive(Default)]
 struct Found {
     dupe: Option<Dupe>,
+    contents: Vec<Text>,
     regexes: usize,
 }
 
@@ -87,6 +103,8 @@ enum Leaf {
     Under(Vec<u8>),
     Depth(i64, i64),
     EmptyDir,
+    /// The text at this place in `Query::contents`.
+    Content(usize),
     Created(i64, i64),
     Accessed(i64, i64),
     /// Name length in characters.
@@ -131,14 +149,17 @@ impl Query {
         }
         let root = Node::All(seq(&mut toks.into_iter(), &mut found, 0)?);
         Ok(Query {
+            contents: found.contents,
             root,
             dupe: found.dupe,
             boost,
         })
     }
 
-    pub fn matches(&self, ix: &Index, i: u32) -> bool {
-        eval(&self.root, ix, i)
+    /// `read`: which of `contents` are in the file, one bit each. None = not read yet; the answer is
+    /// then None too if it depends on that.
+    pub(crate) fn matches(&self, ix: &Index, i: u32, read: Option<u64>) -> Option<bool> {
+        eval(&self.root, ix, i, read)
     }
 }
 
@@ -199,13 +220,14 @@ fn seq(toks: &mut std::vec::IntoIter<String>, found: &mut Found, depth: usize) -
             items.push(n);
         }
     }
-    // cheap name checks first, path reconstruction last
+    // cheap name checks first, path reconstruction later, file reads last
     items.sort_by_key(cost);
     Ok(items)
 }
 
 fn cost(n: &Node) -> u8 {
     match n {
+        Node::Leaf(Leaf::Content(..)) => 3,
         Node::Leaf(Leaf::Path(_) | Leaf::Parent(_) | Leaf::Under(_)) => 2,
         Node::Leaf(Leaf::Name(Pat::Re(_))) => 1,
         Node::Leaf(_) => 0,
@@ -214,14 +236,26 @@ fn cost(n: &Node) -> u8 {
     }
 }
 
-fn eval(n: &Node, ix: &Index, i: u32) -> bool {
+fn eval(n: &Node, ix: &Index, i: u32, read: Option<u64>) -> Option<bool> {
+    // the first child that says `stop` decides; else an unknown one leaves it open
+    let first = |v: &[Node], stop: bool| {
+        let mut all = Some(!stop);
+        for n in v {
+            match eval(n, ix, i, read) {
+                Some(b) if b == stop => return Some(stop),
+                Some(_) => {}
+                None => all = None,
+            }
+        }
+        all
+    };
     match n {
-        Node::All(v) => v.iter().all(|n| eval(n, ix, i)),
-        Node::Any(v) => v.iter().any(|n| eval(n, ix, i)),
-        Node::Not(n) => !eval(n, ix, i),
+        Node::All(v) => first(v, false),
+        Node::Any(v) => first(v, true),
+        Node::Not(n) => eval(n, ix, i, read).map(|b| !b),
         Node::Leaf(l) => {
             let e = &ix.entries[i as usize];
-            match l {
+            Some(match l {
                 Leaf::Name(p) => p.is_match(if p.case() { ix.name(i) } else { ix.lname(i) }),
                 Leaf::Path(p) => p.is_match(&if p.case() { ix.path(i) } else { ix.lpath(i) }),
                 Leaf::Ext(list) => ix.ext(i).is_some_and(|x| list.iter().any(|l| l == x)),
@@ -239,7 +273,14 @@ fn eval(n: &Node, ix: &Index, i: u32) -> bool {
                 Leaf::Under(p) => ix.lpath(i).starts_with(p),
                 Leaf::Depth(lo, hi) => (*lo..*hi).contains(&(ix.depth(i) as i64)),
                 Leaf::EmptyDir => e.kind == Kind::Dir && ix.children(i).next().is_none(),
-            }
+                Leaf::Content(n) => {
+                    if e.kind != Kind::File || e.size > CONTENT_MAX {
+                        false
+                    } else {
+                        return read.map(|bits| bits & (1 << n) != 0);
+                    }
+                }
+            })
         }
     }
 }
@@ -429,8 +470,19 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
                 t = "";
                 break;
             }
-            // clients read the files themselves, with the rights of their user
-            "content" => return Err("the search service never opens files: content: is up to the client".into()),
+            "content" => {
+                let p = if case { v.to_string() } else { v.to_ascii_lowercase() };
+                if p.is_empty() {
+                    return Err("content: needs text".into());
+                }
+                if found.contents.len() == MAX_CONTENTS {
+                    return Err(format!("too many content: terms (at most {MAX_CONTENTS})"));
+                }
+                leaves.push(Leaf::Content(found.contents.len()));
+                found.contents.push((Finder::new(p.as_bytes()).into_owned(), case));
+                t = "";
+                break;
+            }
             "parent" | "under" => {
                 let p = v.trim_end_matches('/').to_lowercase();
                 let p = if p.is_empty() { "/".to_string() } else { p };
@@ -743,14 +795,8 @@ mod tests {
         assert!(Query::parse(&"regex:x ".repeat(MAX_REGEXES + 1)).is_err());
         assert!(Query::parse(r"regex:\w{20}").is_ok());
         assert!(Query::parse(r"regex:\w{1000}").is_err());
-    }
-
-    #[test]
-    fn files_are_not_opened() {
-        for q in ["content:x", "a !file:case:content:x", "a|<b CONTENT:x>"] {
-            assert!(Query::parse(q).err().unwrap().contains("never opens files"), "{q}");
-        }
-        assert!(Query::parse("a content:").is_ok(), "half typed");
+        assert!(Query::parse(&"content:x ".repeat(MAX_CONTENTS)).is_ok());
+        assert!(Query::parse(&"content:x ".repeat(MAX_CONTENTS + 1)).is_err());
     }
 
     #[test]
