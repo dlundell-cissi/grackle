@@ -43,13 +43,17 @@ pub struct Colors {
     pub match_text: Rgba,
     pub match_selected: Rgba,
     pub border: Rgba,
-    /// The frame around what has the keyboard.
-    pub focused: Rgba,
+    pub progress: Rgba,
     pub hover: Rgba,
     pub header_sorted: Rgba,
     pub sorted_column: Rgba,
     pub row_hover: Rgba,
     pub row_selected: Rgba,
+    /// The one with the focus, if it is selected.
+    pub row_focused: Rgba,
+    /// Both of them, while the keyboard is in the search entry.
+    pub row_selected_dim: Rgba,
+    pub row_focused_dim: Rgba,
     pub text_selected: Rgba,
     pub thumb: Rgba,
     pub thumb_dragged: Rgba,
@@ -60,31 +64,38 @@ pub struct Colors {
 impl Colors {
     pub fn new(dark: bool, accent: Rgba) -> Colors {
         let base = if dark { rgb(0x000000) } else { rgb(0xffffff) };
-        // Text is drawn on these two. An accent can be any colour, so only part of it is used:
-        // that keeps the text readable whatever it is.
-        let row_selected = mix(base, accent, if dark { 0.4 } else { 0.3 });
+        let text = if dark { rgb(0xf0f0f0) } else { rgb(0x1f1f1f) };
+        // Text is drawn on these. An accent can be any colour, so only part of it is used: as much
+        // as keeps the text readable.
+        let most = (0..=60).rev().map(|t| t as f32 / 100.).find(|t| contrast(text, mix(base, accent, *t)) >= 4.5);
+        let most = most.unwrap_or(0.).min(if dark { 0.6 } else { 0.5 });
+        let row = |part: f32| mix(base, accent, most * part);
+        let (row_focused, row_selected, row_focused_dim, row_selected_dim) = (row(1.), row(0.86), row(0.6), row(0.48));
         let text_selected = mix(base, accent, if dark { 0.45 } else { 0.4 });
         let strong_text = if dark { rgb(0xffffff) } else { rgb(0x000000) };
         let row_hover = if dark { rgb(0x2a2a2a) } else { rgb(0xededed) };
         let match_text = match_color(accent, strong_text, &[base, row_hover]);
-        let match_selected = match_color(accent, strong_text, &[row_selected]);
+        let match_selected = match_color(accent, strong_text, &[row_selected, row_focused, row_selected_dim, row_focused_dim]);
         if dark {
             Colors {
                 window: rgb(0x202020),
                 base,
-                text: rgb(0xf0f0f0),
+                text,
                 strong_text,
                 dim_text: rgb(0xa8a8a8),
                 error_text: rgb(0xff9b8a),
                 match_text,
                 match_selected,
                 border: rgb(0x3c3c3c),
-                focused: accent,
+                progress: accent,
                 hover: rgb(0x444444),
                 header_sorted: rgb(0x383838),
                 sorted_column: rgb(0x191919),
                 row_hover,
                 row_selected,
+                row_focused,
+                row_selected_dim,
+                row_focused_dim,
                 text_selected,
                 thumb: rgb(0x808080),
                 thumb_dragged: rgb(0xb0b0b0),
@@ -95,19 +106,22 @@ impl Colors {
             Colors {
                 window: rgb(0xf3f3f3),
                 base,
-                text: rgb(0x1f1f1f),
+                text,
                 strong_text,
                 dim_text: rgb(0x5f5f5f),
                 error_text: rgb(0xb3261e),
                 match_text,
                 match_selected,
                 border: rgb(0xd4d4d4),
-                focused: accent,
+                progress: accent,
                 hover: rgb(0xd9d9d9),
                 header_sorted: rgb(0xe4e4e4),
                 sorted_column: rgb(0xf7f7f7),
                 row_hover,
                 row_selected,
+                row_focused,
+                row_selected_dim,
+                row_focused_dim,
                 text_selected,
                 thumb: rgb(0x8f8f8f),
                 thumb_dragged: rgb(0x606060),
@@ -294,6 +308,11 @@ mod tests {
                     (c.match_text, c.base),
                     (c.match_text, c.row_hover),
                     (c.match_selected, c.row_selected),
+                    (c.text, c.row_focused),
+                    (c.match_selected, c.row_focused),
+                    (c.text, c.row_selected_dim),
+                    (c.match_selected, c.row_selected_dim),
+                    (c.match_selected, c.row_focused_dim),
                     (c.strong_text, c.text_selected),
                     (c.dim_text, c.window),
                     (c.error_text, c.window),

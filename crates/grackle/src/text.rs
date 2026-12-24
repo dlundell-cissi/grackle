@@ -117,9 +117,9 @@ pub fn highlight_terms(query: &str) -> Vec<Vec<char>> {
             quoted ^= c == '"';
             !quoted && (c.is_whitespace() || matches!(c, '|' | '<' | '>'))
         })
-        .map(|t| t.trim_matches('"'))
+        .map(|t| t.replace('"', ""))
         .filter(|t| !t.starts_with('!') && !t.contains([':', '/']))
-        .flat_map(|t| t.split(['*', '?']))
+        .flat_map(|t| t.split(['*', '?']).map(str::to_string).collect::<Vec<_>>())
         .filter(|t| !t.is_empty())
         .map(|t| t.chars().map(lower).collect())
         .collect()
@@ -180,6 +180,7 @@ mod tests {
         assert_eq!(bold("Årsmöte.pdf", "års MÖTE ext:pdf"), ["Årsmöte"]);
         assert_eq!(bold("aaa", "aa"), ["aaa"]);
         assert_eq!(bold("my file.txt", "\"my file\" !txt"), ["my file"]);
+        assert_eq!(bold("my file.txt", "my\" \"file"), ["my file"]);
         assert_eq!(bold("report.pdf", "re|pdf *port*"), ["report", "pdf"]);
         assert!(bold("x", "").is_empty());
         assert!(bold("", "x").is_empty());

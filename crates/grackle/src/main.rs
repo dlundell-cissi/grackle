@@ -61,7 +61,7 @@ fn main() {
         let theme = theme::follow_system(cx);
         cx.spawn(async move |cx| {
             theme.await;
-            let opened = cx.update(|cx| open_window(query, cx));
+            let opened = cx.update(|cx| open_window(query, true, cx));
             if let Err(e) = opened.await {
                 eprintln!("grackle: can't open a window: {e:#}");
                 std::process::exit(1);
@@ -72,10 +72,22 @@ fn main() {
     });
 }
 
-fn open_window(query: String, cx: &mut App) -> Task<gpui::Result<WindowHandle<view::SearchView>>> {
+/// Ctrl+N. It belongs to the same process, so Ctrl+Q closes it too.
+fn open_another_window(cx: &mut App) {
+    let opened = open_window(String::new(), false, cx);
+    cx.spawn(async move |_| {
+        if let Err(e) = opened.await {
+            eprintln!("grackle: can't open another window: {e:#}");
+        }
+    })
+    .detach();
+}
+
+/// Only the first window goes to the place where the last one was; another would cover it.
+fn open_window(query: String, first: bool, cx: &mut App) -> Task<gpui::Result<WindowHandle<view::SearchView>>> {
     let state = cx.global::<state::Store>().state();
     let bounds = place::opening(state, cx);
-    let has_place = place::on_x11(cx) && state.position.is_some();
+    let has_place = first && place::on_x11(cx) && state.position.is_some();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(place::MIN_SIZE),

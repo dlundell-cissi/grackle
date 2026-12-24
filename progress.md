@@ -104,6 +104,19 @@ What has been done, oldest first. The newest step goes at the end.
    - The daemon tells the window how far it is, if the window asks for it (`docs/protocol.md`, Progress). An older window or daemon works as before, without a bar.
    - A file counts by its size, plus a fixed amount for opening it. So the bar moves evenly through large files and through many small ones.
    - The daemon now finds all files that it has to read before it reads the first one. Before, it did that for one part of the index at a time, and so it didn't know how much was left.
+28. **The keys of Everything 1.5**, the first part: the window, the search entry, and moving and selecting in the results. `docs/shortcuts.md` compares the two programs, and says what was decided and what is still to do. The keys that change files come next.
+   - Enter, Up and Down in the search entry go to the results. Stepping through the history with Up and Down is gone; the list of recent searches stays, and Ctrl+Space shows those that match.
+   - An Enter that comes before the answer waits for it, and is forgotten if one types on. Otherwise it would go to a file of the search before.
+   - The row with the keyboard and the selected files are two things now, so that Ctrl can move without selecting. A command for one file takes the row with the keyboard only if that is selected.
+   - Shift+End can select rows that were never loaded. The window gets them from the result that the daemon keeps on the connection, not with a new search, because rows could have moved in that.
+   - Ctrl+N opens a window in the same process. Ctrl+W now closes one window, and Ctrl+Q all.
+   - The focus has a dotted frame, also on a selected row, and that row is a little lighter, as in Everything. Shift and Ctrl work with the mouse too. The status bar counts the selection only from two files.
+   - The size in the status bar is that of the selected files, or of all results if nothing is selected. Folders don't count: the daemon only knows the size of their own inode. With only folders selected it is empty.
+   - Rows reach to where the next one begins. GPUI rounds a height and a position apart from each other, so at a scale of 125% there was an unpainted line after every fourth row, which showed in a selection.
+   - Space also takes a row out of the selection. In Everything one clicks beside the columns to select nothing, but in Grackle the columns fill the window.
+   - The accent frames around the search entry and the results are gone, as a try. The selection is brighter instead while the results have the focus, and dimmer than before while the search entry has it. How much of the accent it uses follows from the contrast with the text, so a light accent gets less.
+   - A click that moves the focus to the search entry selects its text, as Tab and Ctrl+F did already. Dragging still selects a part.
+   - Tried in nested sessions: KDE on X11 and GNOME on Wayland.
 
 ## Later
 

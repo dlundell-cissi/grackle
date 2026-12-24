@@ -12,25 +12,37 @@ Grackle follows the desktop's light or dark style, accent colour and font throug
 
 ## Keys
 
-Tab switches between the search entry and the results, and a click focuses what is clicked. The one that has the focus has a frame in the accent colour, and only that one gets the keys.
+Tab switches between the search entry and the results, and a click focuses what is clicked. Only the one with the focus gets the keys. The search entry then has a cursor, and its text is selected when it gets the focus, so that typing starts a new search. The selected files have a brighter colour while the results have the focus.
+
+The keys follow Everything 1.5. [docs/shortcuts.md](docs/shortcuts.md) compares the two, and says what is still missing.
 
 In both:
 
 | Key | What |
 |---|---|
-| Tab, Shift+Tab | switches between the search entry and the results |
+| Tab, Shift+Tab, F6, Shift+F6 | switches between the search entry and the results |
+| Alt+D, Ctrl+E, Ctrl+L, Ctrl+F | goes to the search entry and selects its text |
+| F4, Shift+F4 | goes to the next or previous selected file |
+| F5 | searches again |
+| F11 | switches full screen on or off |
+| Ctrl+N | opens another window |
 | Ctrl+Shift+Delete | clears the search history |
-| Esc, Ctrl+W, Ctrl+Q | quits |
+| Esc, Ctrl+W | closes the window |
+| Ctrl+Q, Ctrl+Shift+Q | closes all windows |
 
 In the search entry, besides the usual keys for editing text:
 
 | Key | What |
 |---|---|
-| Enter | searches again |
-| Up, Down | goes to older and newer searches |
+| Enter | goes to the first result. A `content:` search that still waits for a pause in the typing starts at once |
+| Up, Down, Page Up, Page Down, also with Shift and Ctrl | goes to the results, and does there what it always does |
 | Alt+Down, Alt+Up | opens or closes the list of recent searches |
+| Ctrl+Space | lists the recent searches that have the typed text in them |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cuts, copies, pastes, selects all |
+| Ctrl+Shift+V | pastes with spaces instead of punctuation, so that a file name becomes separate words |
+| Ctrl+Alt+Space | types a space to search for, in quotes; other spaces separate words |
 | Menu, Shift+F10 | opens the entry's context menu |
+| Double click, triple click | selects a word, or everything |
 | Middle click | pastes what was last selected, in any program |
 
 Text that is selected in the entry can be pasted in other programs with a middle click too.
@@ -39,7 +51,11 @@ In the results:
 
 | Key | What |
 |---|---|
-| Up, Down, Page Up, Page Down, Home, End | moves through the results |
+| Up, Down, Page Up, Page Down, Home, End | moves through the results, and selects one |
+| Shift + these | selects everything from where it began |
+| Ctrl + these | moves the focus only, and leaves the selection alone |
+| Ctrl+Shift + these | selects more, and keeps what is selected |
+| Space, Ctrl+Space | selects the file with the focus, or takes it out of the selection |
 | Enter | opens the selected file |
 | Menu, Shift+F10 | opens the context menu of the selected file |
 | Ctrl+Enter | shows the selected file in the file manager |
@@ -47,6 +63,12 @@ In the results:
 | Ctrl+C, Ctrl+X, Ctrl+Shift+C | copies or cuts the selected files, or copies their full paths |
 | Delete | moves the selected files to the trash |
 | Alt+Enter | shows the properties of the selected file |
+| Click, double click | selects one file, or opens it |
+| Shift+click, Ctrl+click, Ctrl+Shift+click | selects up to there, selects one more or one less, or selects up to there and keeps what is selected |
+
+The selection and the focus are two things. The selected files are coloured, and a dotted frame shows the one with the focus, where the keys start from. The status bar tells how many are selected if there are several. At the right it shows the size of the selected files, or of all results if nothing is selected. Folders don't count, because their size isn't known.
+
+No more than 50,000 files can be selected at once. Enter, Ctrl+Enter and Alt+Enter work on one file, also when several are selected: the one with the focus, or else the first one that was selected.
 
 Tab selects the first visible result if none is selected, and the whole search on the way back, so that typing replaces it.
 
@@ -77,7 +99,6 @@ The daemon lists every file once, under its real path. If `~/Documents` is a lin
 Grackle remembers the size of its window, the columns and the last 10 searches in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is.
 
 - A search is remembered when Enter is pressed, when a result is opened, when the search entry loses the focus and when Grackle closes; not while typing.
-- In the search entry, Up recalls older searches and Down goes back, at last to what was typed before.
 - The arrow at the right end of the entry opens a list of the remembered searches, the newest first. Click one, or choose with Up and Down and press Enter, to search for it again. Typing, Esc, Tab or a click elsewhere closes the list.
 - Ctrl+Shift+Delete clears the history, and nothing else in the file. What is in the entry then is not remembered unless it is changed.
 - `keep_history` in `crates/grackle/src/settings.rs` switches the history off, and removes the arrow. Searches that were saved before stay until they are cleared.

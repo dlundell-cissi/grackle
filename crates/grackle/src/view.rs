@@ -15,13 +15,14 @@ use crate::text;
 use crate::theme;
 use ashpd::WindowIdentifier;
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText, Subscription, Task, Window, WindowBounds,
-    WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, relative, svg,
+    Action, AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle,
+    KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText,
+    Subscription, Task, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, relative, svg,
 };
 use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -49,19 +50,20 @@ actions!(
     grackle,
     [
         SwitchFocus,
-        Older,
-        Newer,
+        FocusEntry,
         Search,
         ToggleRecent,
-        Up,
-        Down,
-        PageUp,
-        PageDown,
-        First,
-        Last,
+        SuggestRecent,
+        ToggleRow,
+        NextSelected,
+        PreviousSelected,
         Open,
         OpenMenu,
+        Refresh,
+        Fullscreen,
+        NewWindow,
         Escape,
+        CloseWindow,
         Quit,
         ClearHistory
     ]
@@ -70,30 +72,54 @@ actions!(
 pub fn bind_keys(cx: &mut App) {
     // what the focused one of the two does with a key, and what works in both
     let (entry, list, c) = (Some("SearchInput"), Some("Results"), Some("Grackle"));
+    // alone, and with Shift, Ctrl and both
+    let ways = [How::Select, How::Extend, How::Move, How::Add];
+    let moves = [
+        (To::Up, ["up", "shift-up", "ctrl-up", "ctrl-shift-up"]),
+        (To::Down, ["down", "shift-down", "ctrl-down", "ctrl-shift-down"]),
+        (To::PageUp, ["pageup", "shift-pageup", "ctrl-pageup", "ctrl-shift-pageup"]),
+        (To::PageDown, ["pagedown", "shift-pagedown", "ctrl-pagedown", "ctrl-shift-pagedown"]),
+        (To::First, ["home", "shift-home", "ctrl-home", "ctrl-shift-home"]),
+        (To::Last, ["end", "shift-end", "ctrl-end", "ctrl-shift-end"]),
+    ];
+    for (to, keys) in moves {
+        for (key, how) in keys.into_iter().zip(ways) {
+            cx.bind_keys([KeyBinding::new(key, Go(to, how), list)]);
+            // in the entry, Home and End are for the text
+            if !matches!(to, To::First | To::Last) {
+                cx.bind_keys([KeyBinding::new(key, Go(to, how), entry)]);
+            }
+        }
+    }
     cx.bind_keys([
-        KeyBinding::new("up", Older, entry),
-        KeyBinding::new("down", Newer, entry),
         KeyBinding::new("enter", Search, entry),
         KeyBinding::new("alt-down", ToggleRecent, entry),
         KeyBinding::new("alt-up", ToggleRecent, entry),
+        KeyBinding::new("ctrl-space", SuggestRecent, entry),
         KeyBinding::new("menu", OpenMenu, entry),
         KeyBinding::new("shift-f10", OpenMenu, entry),
-        KeyBinding::new("up", Up, list),
-        KeyBinding::new("down", Down, list),
-        KeyBinding::new("pageup", PageUp, list),
-        KeyBinding::new("pagedown", PageDown, list),
-        KeyBinding::new("home", First, list),
-        KeyBinding::new("end", Last, list),
-        KeyBinding::new("ctrl-home", First, list),
-        KeyBinding::new("ctrl-end", Last, list),
+        KeyBinding::new("space", ToggleRow, list),
+        KeyBinding::new("ctrl-space", ToggleRow, list),
         KeyBinding::new("enter", Open, list),
         KeyBinding::new("menu", OpenMenu, list),
         KeyBinding::new("shift-f10", OpenMenu, list),
+        KeyBinding::new("f4", NextSelected, c),
+        KeyBinding::new("shift-f4", PreviousSelected, c),
         KeyBinding::new("tab", SwitchFocus, c),
         KeyBinding::new("shift-tab", SwitchFocus, c),
+        KeyBinding::new("f6", SwitchFocus, c),
+        KeyBinding::new("shift-f6", SwitchFocus, c),
+        KeyBinding::new("alt-d", FocusEntry, c),
+        KeyBinding::new("ctrl-e", FocusEntry, c),
+        KeyBinding::new("ctrl-l", FocusEntry, c),
+        KeyBinding::new("ctrl-f", FocusEntry, c),
+        KeyBinding::new("f5", Refresh, c),
+        KeyBinding::new("f11", Fullscreen, c),
+        KeyBinding::new("ctrl-n", NewWindow, c),
         KeyBinding::new("escape", Escape, c),
+        KeyBinding::new("ctrl-w", CloseWindow, c),
         KeyBinding::new("ctrl-q", Quit, c),
-        KeyBinding::new("ctrl-w", Quit, c),
+        KeyBinding::new("ctrl-shift-q", Quit, c),
         KeyBinding::new("ctrl-shift-delete", ClearHistory, c),
     ]);
 }
@@ -110,19 +136,10 @@ fn typing_delay(query: &str) -> Duration {
     }
 }
 
-/// Stepping through the history. It has its own copy, because the history may change meanwhile.
-struct Recall {
-    list: Vec<String>,
-    /// The one in the entry.
-    at: usize,
-    /// What was in the entry before.
-    draft: SharedString,
-}
-
 /// The open list of recent searches. The entry keeps the keyboard, so that one can type on. That is
 /// also why the list is drawn in the window: a popup would take the keyboard.
 struct Recent {
-    /// A copy, as in `Recall`.
+    /// A copy, because the history may change meanwhile.
     list: Vec<String>,
     active: Option<usize>,
     scroll: ScrollHandle,
@@ -184,12 +201,76 @@ enum MenuPlace {
     InWindow,
 }
 
-/// Files selected together, in the order of the results. They are kept by path, because most of
-/// their rows may never have been loaded.
+/// Files selected together. They are kept by path, because most of their rows may never have been
+/// loaded. Those that were selected in one go are in the order of the results.
+#[derive(Clone, Default)]
 struct Marked {
     paths: Vec<String>,
-    set: HashSet<String>,
+    sizes: HashMap<String, Option<u64>>,
+    /// Of all files in it. None if there are only folders.
+    bytes: Option<u64>,
 }
+
+impl Marked {
+    fn add<'a>(&mut self, hits: impl IntoIterator<Item = &'a Hit>) {
+        for hit in hits {
+            let size = file_size(hit);
+            if self.sizes.insert(hit.path.clone(), size).is_none() {
+                self.paths.push(hit.path.clone());
+                self.bytes = add_sizes(self.bytes, size);
+            }
+        }
+    }
+
+    fn toggle(&mut self, hit: &Hit) {
+        if self.sizes.remove(&hit.path).is_some() {
+            self.paths.retain(|p| *p != hit.path);
+            self.bytes = self.sizes.values().copied().fold(None, add_sizes);
+        } else {
+            self.add([hit]);
+        }
+    }
+
+    fn has(&self, path: &str) -> bool {
+        self.sizes.contains_key(path)
+    }
+}
+
+/// The daemon only knows the size of a folder's own inode, which says nothing about its contents.
+fn file_size(hit: &Hit) -> Option<u64> {
+    (!hit.dir).then_some(hit.size)
+}
+
+fn add_sizes(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    a.map_or(b, |a| Some(a + b.unwrap_or(0)))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum To {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    First,
+    Last,
+}
+
+/// What moving through the results does to the selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum How {
+    /// Selects that row only.
+    Select,
+    /// Shift: selects from the anchor to that row.
+    Extend,
+    /// Ctrl: only moves the cursor.
+    Move,
+    /// Ctrl+Shift: selects from the anchor to that row, besides what is selected already.
+    Add,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Action)]
+#[action(namespace = grackle, no_json)]
+struct Go(To, How);
 
 /// The dates that the daemon doesn't send, for the rows that were on screen.
 #[derive(Default)]
@@ -234,9 +315,17 @@ pub struct SearchView {
     /// First visible row, with fraction. Pixels won't do: GPUI's are f32, which can't address
     /// single pixels in a list of a million rows.
     top: f64,
-    selected: Option<usize>,
-    /// Selected as well, together with that row.
+    /// The row that the keys start from. Selected too, unless `marked` says otherwise.
+    cursor: Option<usize>,
+    /// Exactly the files that are selected. None = only the one at the cursor.
     marked: Option<Arc<Marked>>,
+    /// Where Shift starts to select from.
+    anchor: Option<usize>,
+    /// Looks for the next selected row, outside the pages that are here.
+    finding: Option<Task<()>>,
+    /// Go from the entry to the first result when the answer is here.
+    go_on: bool,
+    window: AnyWindowHandle,
     /// The search for files to mark, while it runs.
     marking: Option<Task<()>>,
     /// A key that was pressed meanwhile. It is meant for all of those files.
@@ -246,7 +335,6 @@ pub struct SearchView {
     menu: Option<OpenedMenu>,
     /// Why the last command from the menu failed.
     notice: Option<String>,
-    recall: Option<Recall>,
     recent: Option<Recent>,
     /// The history was cleared with the search that is still in the entry, which must not bring that back.
     cleared: bool,
@@ -267,9 +355,7 @@ impl SearchView {
             this.notice = None;
             this.cleared = false;
             this.recent = None;
-            if this.recall.as_ref().is_some_and(|r| r.list[r.at] != query.as_ref()) {
-                this.recall = None; // it was edited
-            }
+            this.go_on = false;
             // the rows on screen are about to go, so Enter must not open one of them
             this.set_selected(None);
             this.start_search(typing_delay(&query), false, cx);
@@ -277,6 +363,7 @@ impl SearchView {
         let left = cx.on_blur(&input.focus_handle(cx), window, |this, window, cx| {
             // GPUI tells this while it draws, and would ignore that the window has to be drawn again
             cx.defer_in(window, |this, _, cx| this.close_recent(cx));
+            this.go_on = false;
             // its own menu takes the keyboard, but that doesn't end the search
             if !this.menu.as_ref().is_some_and(|m| matches!(m.target, Target::Entry | Target::Columns { .. })) {
                 this.record(cx);
@@ -299,14 +386,17 @@ impl SearchView {
             searching: false,
             progress: Progress::default(),
             top: 0.,
-            selected: None,
+            cursor: None,
             marked: None,
+            anchor: None,
+            finding: None,
+            go_on: false,
+            window: Window::window_handle(window),
             marking: None,
             queued: None,
             drag: None,
             menu: None,
             notice: None,
-            recall: None,
             recent: None,
             cleared: false,
             bounds: None,
@@ -410,7 +500,7 @@ impl SearchView {
                     self.top = 0.;
                     self.set_selected(None);
                 }
-                self.selected = self.selected.filter(|s| *s < resp.total);
+                self.cursor = self.cursor.filter(|s| *s < resp.total);
                 self.dates.search += 1;
                 self.results = Some(Results {
                     terms: text::highlight_terms(&req.q),
@@ -422,6 +512,20 @@ impl SearchView {
                     fetch: None,
                     at: Instant::now(),
                 });
+                if std::mem::take(&mut self.go_on) {
+                    let (this, window) = (cx.weak_entity(), self.window);
+                    cx.defer(move |cx| {
+                        let go = |window: &mut Window, cx: &mut App| {
+                            this.update(cx, |this, cx| {
+                                // unless the user went elsewhere
+                                if this.focus_handle(cx).is_focused(window) {
+                                    this.go_to_first(window, cx);
+                                }
+                            })
+                        };
+                        window.update(cx, |_, window, cx| go(window, cx).ok()).ok();
+                    });
+                }
             }
             Err(e) => {
                 match e {
@@ -435,7 +539,7 @@ impl SearchView {
                         self.start_search(Duration::from_millis(1500), keep, cx);
                         self.slow = None;
                     }
-                    Error::Query(_) => {}
+                    Error::Query(_) => self.go_on = false,
                 }
                 self.error = Some(e);
             }
@@ -558,9 +662,11 @@ impl SearchView {
     }
 
     fn set_selected(&mut self, ix: Option<usize>) {
-        self.selected = ix;
+        self.cursor = ix;
+        self.anchor = ix;
         self.marked = None;
         self.marking = None;
+        self.finding = None;
         self.queued = None;
     }
 
@@ -568,22 +674,200 @@ impl SearchView {
         let Some(last) = self.total().checked_sub(1) else { return };
         let ix = ix.min(last);
         self.set_selected(Some(ix));
+        self.scroll_to_row(ix, window, cx);
+    }
+
+    fn scroll_to_row(&mut self, ix: usize, window: &Window, cx: &mut Context<Self>) {
         let visible = list_height(window) / ROW_H as f64;
         let top = self.top.min(ix as f64).max((ix + 1) as f64 - visible);
         self.scroll_to(top, window, cx);
     }
 
-    fn step(&mut self, by: isize, window: &Window, cx: &mut Context<Self>) {
-        let ix = self.selected.map_or(0, |s| s.saturating_add_signed(by));
-        self.select(ix, window, cx);
+    /// Whether the results are those of the search in the entry.
+    fn is_current(&self, cx: &App) -> bool {
+        self.results.as_ref().is_some_and(|r| r.req.q == self.input.read(cx).text().as_ref())
     }
 
-    /// Enter in the search entry searches at once: it cuts a wait short, or repeats a finished search
-    /// to pick up changes on disk.
-    fn search_now(&mut self, cx: &mut Context<Self>) {
-        self.close_recent(cx);
-        self.record(cx);
-        self.recall = None; // the recalled search is the current one now
+    /// The arrows and their like. In the entry they are for the results too, and go there.
+    fn go(&mut self, Go(to, how): Go, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.list.is_focused(window) {
+            if self.recent.is_some() {
+                if how == How::Select && matches!(to, To::Up | To::Down) {
+                    return self.step_recent(to == To::Down, cx);
+                }
+                self.close_recent(cx);
+            }
+            if !self.is_current(cx) {
+                // the rows on screen are about to go
+                self.go_on = self.phase != Phase::Idle;
+                return;
+            }
+            if self.total() == 0 {
+                return;
+            }
+            self.list.focus(window, cx);
+        }
+        let Some(last) = self.total().checked_sub(1) else { return };
+        let page = (list_height(window) / ROW_H as f64).max(1.) as isize;
+        let by = |n| self.cursor.map_or(0, |c| c.saturating_add_signed(n)).min(last);
+        let ix = match to {
+            To::Up => by(-1),
+            To::Down => by(1),
+            To::PageUp => by(-page),
+            To::PageDown => by(page),
+            To::First => 0,
+            To::Last => last,
+        };
+        self.go_to_row(ix, how, window, cx);
+    }
+
+    fn go_to_row(&mut self, ix: usize, how: How, window: &mut Window, cx: &mut Context<Self>) {
+        self.finding = None;
+        match how {
+            How::Select => return self.select(ix, window, cx),
+            How::Move => {
+                if self.marked.is_none() {
+                    // from now on, the selection isn't where the cursor is
+                    let Some(marks) = self.marks() else { return };
+                    self.marked = Some(Arc::new(marks));
+                }
+            }
+            How::Extend | How::Add => {
+                let last = self.total().saturating_sub(1);
+                let anchor = self.anchor.or(self.cursor).unwrap_or(ix).min(last);
+                let base = if how == How::Add { self.marks() } else { Some(Marked::default()) };
+                let Some(base) = base else { return };
+                if !self.mark_rows(anchor.min(ix)..anchor.max(ix) + 1, base, window, cx) {
+                    return;
+                }
+                self.anchor = Some(anchor);
+            }
+        }
+        self.cursor = Some(ix);
+        self.scroll_to_row(ix, window, cx);
+    }
+
+    /// Shift and Ctrl do the same with the mouse as with the keys, but a Ctrl+click also selects the
+    /// row, or takes it out of the selection.
+    fn click_row(&mut self, ix: usize, modifiers: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        match (modifiers.shift, modifiers.control) {
+            (false, false) => {
+                self.set_selected(Some(ix)); // without scrolling, for a double click
+                cx.notify();
+            }
+            (true, false) => self.go_to_row(ix, How::Extend, window, cx),
+            (true, true) => self.go_to_row(ix, How::Add, window, cx),
+            (false, true) => {
+                self.go_to_row(ix, How::Move, window, cx);
+                if self.cursor == Some(ix) {
+                    self.toggle_row(cx);
+                }
+            }
+        }
+    }
+
+    /// A copy of what is selected. None if that is a row whose file isn't known yet.
+    fn marks(&self) -> Option<Marked> {
+        if let Some(marked) = &self.marked {
+            return Some(Marked::clone(marked));
+        }
+        let mut marks = Marked::default();
+        if self.cursor.is_some() {
+            marks.add([self.cursor_hit()?]);
+        }
+        Some(marks)
+    }
+
+    /// Select the row at the cursor, or take it out of the selection.
+    fn toggle_row(&mut self, cx: &mut Context<Self>) {
+        // what will be selected isn't known while files are looked up
+        if self.marking.is_some() {
+            return;
+        }
+        let (Some(hit), Some(mut marks)) = (self.cursor_hit(), self.marks()) else {
+            return;
+        };
+        marks.toggle(hit);
+        self.anchor = self.cursor;
+        self.marked = Some(Arc::new(marks));
+        cx.notify();
+    }
+
+    /// Move the cursor to the next or previous selected row.
+    fn find_marked(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(marked), Some(r)) = (self.marked.clone(), &self.results) else {
+            return;
+        };
+        let cursor = self.cursor.unwrap_or(0);
+        let mut rest = if forward { cursor + 1..r.total } else { 0..cursor };
+        self.list.focus(window, cx);
+        // first in the pages that are here
+        loop {
+            let Some(ix) = (if forward { rest.clone().next() } else { rest.clone().next_back() }) else {
+                return;
+            };
+            match r.hit(ix) {
+                Some(hit) if marked.has(&hit.path) => {
+                    self.finding = None;
+                    self.cursor = Some(ix);
+                    return self.scroll_to_row(ix, window, cx);
+                }
+                Some(_) if forward => rest.start += 1,
+                Some(_) => rest.end -= 1,
+                None => break,
+            }
+        }
+        let (conn, req, total) = (r.conn.clone(), r.req.clone(), r.total);
+        self.finding = Some(cx.spawn_in(window, async move |this, cx| {
+            while !rest.is_empty() {
+                let rows = if forward {
+                    rest.start..rest.end.min(rest.start + MAX_MARKED)
+                } else {
+                    rest.end.saturating_sub(MAX_MARKED).max(rest.start)..rest.end
+                };
+                let (conn, req, marked, asked) = (conn.clone(), req.clone(), marked.clone(), rows.clone());
+                let found = cx.background_executor().spawn(async move {
+                    let hits = hits_at(&conn, &req, asked.clone(), total)?;
+                    if hits.len() < asked.len() {
+                        return Err(CHANGED.to_string()); // the rows can't be told any more
+                    }
+                    let mut rows = asked.zip(&hits).filter(|(_, h)| marked.has(&h.path)).map(|(ix, _)| ix);
+                    Ok(if forward { rows.next() } else { rows.next_back() })
+                });
+                match found.await {
+                    Ok(None) if forward => rest.start = rows.end,
+                    Ok(None) => rest.end = rows.start,
+                    found => {
+                        this.update_in(cx, |this, window, cx| match found {
+                            Ok(ix) => {
+                                this.cursor = ix;
+                                this.scroll_to_row(ix.unwrap_or(0), window, cx);
+                            }
+                            Err(e) => {
+                                this.notice = Some(e);
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                        return;
+                    }
+                }
+            }
+        }));
+    }
+
+    /// To the first result, now or when it is there.
+    fn go_to_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_current(cx) {
+            self.go_on = self.phase != Phase::Idle;
+        } else if self.total() > 0 {
+            self.list.focus(window, cx);
+            self.select(0, window, cx);
+        }
+    }
+
+    /// Search again, to pick up changes on disk, or cut a wait short.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
         match self.phase {
             Phase::Waiting { keep } => self.start_search(Duration::ZERO, keep, cx),
             Phase::Idle => self.start_search(Duration::ZERO, true, cx),
@@ -592,13 +876,23 @@ impl SearchView {
         }
     }
 
-    fn selected_hit(&self) -> Option<&Hit> {
-        self.results.as_ref()?.hit(self.selected?)
+    fn cursor_hit(&self) -> Option<&Hit> {
+        self.results.as_ref()?.hit(self.cursor?)
+    }
+
+    /// The selected file that a command for one file is for: the one at the cursor, if it is selected.
+    fn target(&self) -> Option<String> {
+        let path = self.cursor_hit().map(|h| &h.path);
+        match &self.marked {
+            Some(m) => path.filter(|p| m.has(p)).or(m.paths.first()),
+            None => path,
+        }
+        .cloned()
     }
 
     fn open(&mut self, cx: &mut Context<Self>) {
-        if let Some(h) = self.selected_hit() {
-            cx.open_with_system(Path::new(&h.path));
+        if let Some(path) = self.target() {
+            cx.open_with_system(Path::new(&path));
             self.record(cx);
         }
     }
@@ -607,58 +901,19 @@ impl SearchView {
     /// Shift+Tab does the same.
     fn switch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.list.is_focused(window) {
-            self.input.update(cx, |i, cx| i.select_all(window, cx));
-            self.focus_handle(cx).focus(window, cx);
+            self.focus_entry(window, cx);
         } else {
             self.list.focus(window, cx);
-            if self.selected.is_none() {
+            if self.cursor.is_none() {
                 self.select(self.top.ceil() as usize, window, cx);
             }
         }
     }
 
-    fn older(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.recent.is_some() {
-            return self.step_recent(false, cx);
-        }
-        if !cx.global::<Settings>().keep_history {
-            return;
-        }
-        match &mut self.recall {
-            Some(r) if r.at + 1 < r.list.len() => r.at += 1,
-            Some(_) => return,
-            None => {
-                let draft = self.input.read(cx).text();
-                let list = cx.global::<Store>().history().to_vec();
-                // recalling what is there already would look as if the key did nothing
-                let at = usize::from(list.first().is_some_and(|q| q == draft.trim()));
-                if at >= list.len() {
-                    return;
-                }
-                self.recall = Some(Recall { list, at, draft });
-            }
-        }
-        self.show_recalled(window, cx);
-    }
-
-    fn newer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.recent.is_some() {
-            return self.step_recent(true, cx);
-        }
-        let Some(r) = &mut self.recall else { return };
-        let first = usize::from(r.list[0] == r.draft.trim());
-        if r.at > first {
-            r.at -= 1;
-            self.show_recalled(window, cx);
-        } else if let Some(r) = self.recall.take() {
-            self.input.update(cx, |i, cx| i.set_text(&r.draft, window, cx));
-        }
-    }
-
-    fn show_recalled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(r) = &self.recall {
-            self.input.update(cx, |i, cx| i.set_text(&r.list[r.at], window, cx));
-        }
+    fn focus_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_on = false;
+        self.input.update(cx, |i, cx| i.select_all(window, cx));
+        self.focus_handle(cx).focus(window, cx);
     }
 
     /// Open or close the list of recent searches.
@@ -667,6 +922,22 @@ impl SearchView {
             return self.close_recent(cx);
         }
         let list = cx.global::<Store>().history().to_vec();
+        self.open_recent(list, window, cx);
+    }
+
+    /// Open the list with the recent searches that have in them what was typed.
+    fn suggest_recent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).text().trim().to_lowercase();
+        let mut list = cx.global::<Store>().history().to_vec();
+        list.retain(|q| {
+            let q = q.to_lowercase();
+            q != typed && q.contains(&typed)
+        });
+        self.close_recent(cx);
+        self.open_recent(list, window, cx);
+    }
+
+    fn open_recent(&mut self, list: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         if cx.global::<Settings>().keep_history && !list.is_empty() {
             self.focus_handle(cx).focus(window, cx);
             self.recent = Some(Recent {
@@ -704,15 +975,25 @@ impl SearchView {
         let Some(recent) = self.recent.take() else { return };
         self.input.update(cx, |i, cx| i.set_text(&recent.list[ix], window, cx));
         // after the entry has told of the change, which starts a search that may wait
-        cx.defer_in(window, |this, _, cx| this.search_now(cx));
+        cx.defer_in(window, |this, _, cx| {
+            this.record(cx);
+            this.refresh(cx);
+        });
         cx.notify();
     }
 
-    /// Enter in the search entry.
+    /// Enter in the search entry goes to the results. A search that still waits starts at once.
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.recent.as_ref().and_then(|r| r.active) {
             Some(ix) => self.pick_recent(ix, window, cx),
-            None => self.search_now(cx),
+            None => {
+                self.close_recent(cx);
+                self.record(cx);
+                if matches!(self.phase, Phase::Waiting { .. }) {
+                    self.refresh(cx);
+                }
+                self.go_to_first(window, cx);
+            }
         }
     }
 
@@ -726,7 +1007,6 @@ impl SearchView {
 
     fn clear_history(&mut self, cx: &mut Context<Self>) {
         cx.global_mut::<Store>().clear_history();
-        self.recall = None;
         self.recent = None;
         self.cleared = true;
         cx.notify();
@@ -745,7 +1025,7 @@ impl SearchView {
 
     /// Open the context menu of the selected row.
     fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.selected_hit().map(|h| h.path.clone()) else { return };
+        let Some(path) = self.target() else { return };
         self.notice = None;
         let marked = self.marked.clone();
         let menu = cx.new(|cx| Menu::new(at, PathBuf::from(&path), marked.as_ref().map_or(1, |m| m.paths.len()), cx));
@@ -874,10 +1154,8 @@ impl SearchView {
 
     /// At the selected row instead of the mouse.
     fn open_menu_at_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.selected else { return };
-        let marked = self.marked.take();
-        self.select(ix, window, cx); // scrolls it into view
-        self.marked = marked;
+        let Some(ix) = self.cursor else { return };
+        self.scroll_to_row(ix, window, cx);
         let y = frame::insets(window).0 + SEARCH_H + HEADER_H + ((ix as f64 - self.top) as f32 + 1.) * ROW_H;
         self.open_menu(point(frame::area(window).left() + px(24.), px(y)), window, cx);
     }
@@ -908,7 +1186,7 @@ impl SearchView {
             self.queued = Some(command);
             return;
         }
-        let Some(path) = self.selected_hit().map(|h| h.path.clone()) else { return };
+        let Some(path) = self.target() else { return };
         self.notice = None;
         let trash = command == Command::Trash;
         self.run(command, path, self.marked.clone(), Task::ready(None), window, cx);
@@ -1026,7 +1304,7 @@ impl SearchView {
             return cx.notify();
         }
         // the keys and the menu need a row to start from
-        if self.selected.is_none() {
+        if self.cursor.is_none() {
             self.select(self.top.ceil() as usize, window, cx);
         }
         self.mark(q, |_| true, window, cx);
@@ -1034,7 +1312,10 @@ impl SearchView {
 
     /// Select every result with the same extension as `path`, or every folder if it is one.
     fn select_type(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(r), Some(hit)) = (&self.results, self.selected_hit()) else { return };
+        let Some(r) = &self.results else { return };
+        let Some(hit) = r.pages.values().flatten().find(|h| h.path == path) else {
+            return;
+        };
         let kind = text::kind(path, hit.dir);
         let q = text::of_kind(&r.req.q, &kind);
         // the daemon's filter can be wider, see `of_kind`
@@ -1062,29 +1343,58 @@ impl SearchView {
                 if resp.total > MAX_MARKED {
                     return Err(too_many(resp.total));
                 }
-                let paths: Vec<_> = resp.hits.into_iter().filter(|h| wanted(h)).map(|h| h.path).collect();
-                Ok(Marked {
-                    set: paths.iter().cloned().collect(),
-                    paths,
-                })
+                let mut marked = Marked::default();
+                marked.add(resp.hits.iter().filter(|h| wanted(h)));
+                Ok(marked)
             });
             let found = found.await;
-            this.update_in(cx, |this, window, cx| {
-                this.marking = None;
-                let queued = this.queued.take();
-                match found {
-                    Ok(marked) => {
-                        this.marked = Some(Arc::new(marked));
-                        if let Some(command) = queued {
-                            this.run_on_selected(command, window, cx);
-                        }
-                    }
-                    Err(e) => this.notice = Some(e),
-                }
-                cx.notify();
-            })
-            .ok();
+            this.update_in(cx, |this, window, cx| this.finish_marking(found, window, cx)).ok();
         }));
+    }
+
+    fn finish_marking(&mut self, found: Result<Marked, String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.marking = None;
+        let queued = self.queued.take();
+        match found {
+            Ok(marked) => {
+                self.marked = Some(Arc::new(marked));
+                if let Some(command) = queued {
+                    self.run_on_selected(command, window, cx);
+                }
+            }
+            Err(e) => self.notice = Some(e),
+        }
+        cx.notify();
+    }
+
+    /// Select these rows as well as `base`. False if they are too many.
+    fn mark_rows(&mut self, rows: Range<usize>, mut base: Marked, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(r) = &self.results else { return false };
+        let count = base.paths.len() + rows.len();
+        if count > MAX_MARKED {
+            self.notice = Some(too_many(count));
+            cx.notify();
+            return false;
+        }
+        self.notice = None;
+        self.queued = None;
+        let here: Option<Vec<_>> = rows.clone().map(|ix| r.hit(ix)).collect();
+        if let Some(hits) = here {
+            base.add(hits);
+            self.marking = None;
+            self.marked = Some(Arc::new(base));
+            return true;
+        }
+        let (conn, req, total) = (r.conn.clone(), r.req.clone(), r.total);
+        self.marking = Some(cx.spawn_in(window, async move |this, cx| {
+            let found = cx.background_executor().spawn(async move {
+                base.add(&hits_at(&conn, &req, rows, total)?);
+                Ok(base)
+            });
+            let found = found.await;
+            this.update_in(cx, |this, window, cx| this.finish_marking(found, window, cx)).ok();
+        }));
+        true
     }
 
     fn on_wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1146,7 +1456,7 @@ impl SearchView {
         }
     }
 
-    fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let empty = self.input.read(cx).text().is_empty();
         let c = theme::colors(cx);
         let any_recent = !cx.global::<Store>().history().is_empty();
@@ -1157,7 +1467,7 @@ impl SearchView {
                 .items_center()
                 .bg(c.base)
                 .border_1()
-                .border_color(if self.focus_handle(cx).is_focused(window) { c.focused } else { c.border })
+                .border_color(c.border)
                 .child(
                     div()
                         .flex_1()
@@ -1291,27 +1601,23 @@ impl SearchView {
             .child(div().flex_none().w(px(SCROLLBAR_W)))
     }
 
-    fn render_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let found = self.results.as_ref().and_then(|r| Some((r, r.hit(ix)?)));
         // named after the file, so that a tooltip goes when another file takes the row
         let id = found.map_or(ix.into(), |(_, hit)| ElementId::from(hit.path.clone()));
-        let row = div()
-            .id(id)
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(px(((ix as f64 - self.top) * ROW_H as f64) as f32))
-            .h(px(ROW_H))
-            .flex()
-            .items_center();
+        // GPUI rounds a height by itself, so at a scale such as 125% some rows would end a pixel
+        // before the next one. So each goes on until where the next begins.
+        let y = |ix: usize| window.pixel_snap(px(((ix as f64 - self.top) * ROW_H as f64) as f32));
+        let row = div().id(id).absolute().left_0().right_0().top(y(ix)).h(y(ix + 1) - y(ix)).flex().items_center();
         let Some((r, hit)) = found else {
             return row.into_any_element(); // its page is on the way
         };
         let c = theme::colors(cx);
         let (name, dir) = text::split_path(&hit.path);
         let name = text::printable(name);
-        let marked = self.marked.as_ref().is_some_and(|m| m.set.contains(&hit.path));
-        let selected = marked || self.selected == Some(ix);
+        let marked = self.marked.as_ref().is_some_and(|m| m.has(&hit.path));
+        let at_cursor = self.cursor == Some(ix);
+        let selected = marked || at_cursor && self.marked.is_none();
         let bold = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
             color: Some(if selected { c.match_selected } else { c.match_text }.into()),
@@ -1323,64 +1629,71 @@ impl SearchView {
         let path = SharedString::from(text::printable(&hit.path));
         let dates = self.dates.known.get(&hit.path).map(|(_, dates)| *dates).unwrap_or_default();
 
-        row.when(selected, |d| d.bg(c.row_selected))
-            // the menu and a tooltip would lie over each other
-            .when(self.menu.is_none() && self.recent.is_none(), |d| {
-                d.tooltip(move |_, cx| cx.new(|_| PathTooltip(path.clone())).into())
+        row.when(selected, |d| {
+            // a menu over the results leaves them as they are
+            d.bg(match (at_cursor, self.focus_handle(cx).is_focused(window)) {
+                (true, false) => c.row_focused,
+                (false, false) => c.row_selected,
+                (true, true) => c.row_focused_dim,
+                (false, true) => c.row_selected_dim,
             })
-            .when(!selected, |d| d.hover(|s| s.bg(c.row_hover)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+        })
+        // the menu and a tooltip would lie over each other
+        .when(self.menu.is_none() && self.recent.is_none(), |d| {
+            d.tooltip(move |_, cx| cx.new(|_| PathTooltip(path.clone())).into())
+        })
+        .when(!selected, |d| d.hover(|s| s.bg(c.row_hover)))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| this.click_row(ix, e.modifiers, window, cx)),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                // a right click on one of several selected files is for all of them
+                if marked {
+                    this.cursor = Some(ix);
+                } else {
                     this.set_selected(Some(ix));
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    // a right click on one of several selected files is for all of them
-                    if marked {
-                        this.selected = Some(ix);
-                    } else {
-                        this.set_selected(Some(ix));
-                    }
-                    this.open_menu(e.position, window, cx);
-                }),
-            )
-            .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
-                if e.click_count() == 2 {
-                    this.open(cx);
                 }
-            }))
-            .child(
-                Column::Name
-                    .sized(div())
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .child(svg().path(icon).size(px(16.)).flex_none().text_color(tint))
-                    .child(div().flex_1().min_w_0().truncate().child(StyledText::new(name).with_highlights(marks))),
-            )
-            .children(self.columns.iter().filter(|c| *c != Column::Name).map(|column| {
-                let cell = match column {
-                    Column::Name => String::new(), // above
-                    Column::Path => text::printable(dir),
-                    Column::Extension => match text::kind(&hit.path, hit.dir) {
-                        text::Kind::File(ext) => text::printable(&ext),
-                        text::Kind::Folder => String::new(),
-                    },
-                    Column::Type => text::type_name(&text::kind(&hit.path, hit.dir)),
-                    // the daemon only knows the size of a folder's own inode, which says nothing about its contents
-                    Column::Size if hit.dir => String::new(),
-                    Column::Size => text::size_kb(hit.size),
-                    Column::Modified => text::date(hit.mtime),
-                    Column::Created => text::date(dates.created),
-                    Column::Accessed => text::date(dates.accessed),
-                };
-                column.sized(div()).truncate().when(column == Column::Size, |d| d.text_right()).child(cell)
-            }))
-            .into_any_element()
+                this.open_menu(e.position, window, cx);
+            }),
+        )
+        .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
+            if e.click_count() == 2 && !e.modifiers().modified() {
+                this.open(cx);
+            }
+        }))
+        .child(
+            Column::Name
+                .sized(div())
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .child(svg().path(icon).size(px(16.)).flex_none().text_color(tint))
+                .child(div().flex_1().min_w_0().truncate().child(StyledText::new(name).with_highlights(marks))),
+        )
+        .children(self.columns.iter().filter(|c| *c != Column::Name).map(|column| {
+            let cell = match column {
+                Column::Name => String::new(), // above
+                Column::Path => text::printable(dir),
+                Column::Extension => match text::kind(&hit.path, hit.dir) {
+                    text::Kind::File(ext) => text::printable(&ext),
+                    text::Kind::Folder => String::new(),
+                },
+                Column::Type => text::type_name(&text::kind(&hit.path, hit.dir)),
+                Column::Size => file_size(hit).map(text::size_kb).unwrap_or_default(),
+                Column::Modified => text::date(hit.mtime),
+                Column::Created => text::date(dates.created),
+                Column::Accessed => text::date(dates.accessed),
+            };
+            column.sized(div()).truncate().when(column == Column::Size, |d| d.text_right()).child(cell)
+        }))
+        // the focus is one thing and the selection another, so it shows on a selected row too
+        .when(at_cursor, |d| {
+            d.child(div().absolute().inset_0().border_1().border_dashed().border_color(c.text))
+        })
+        .into_any_element()
     }
 
     fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1391,7 +1704,7 @@ impl SearchView {
         let last = ((self.top + height / ROW_H as f64).ceil() as usize).min(total);
         self.fetch_visible(first, last, cx);
         self.fetch_dates(first, last, cx);
-        let rows: Vec<_> = (first..last).map(|ix| self.render_row(ix, cx)).collect();
+        let rows: Vec<_> = (first..last).map(|ix| self.render_row(ix, window, cx)).collect();
         let thumb = Thumb::new(self.top, total, height);
         let c = theme::colors(cx);
 
@@ -1442,10 +1755,21 @@ impl SearchView {
                         )
                     }),
             )
-            // over the rows, so that they stay where they are
-            .when(self.list.is_focused(window), |d| {
-                d.child(div().absolute().inset_0().border_1().border_color(c.focused))
-            })
+    }
+
+    /// Only for several: that a row is selected can be seen.
+    fn selected_label(&self) -> Option<String> {
+        let count = self.marked.as_ref()?.paths.len();
+        (count > 1).then(|| format!("{} items selected", text::thousands(count as u64)))
+    }
+
+    /// The size of what is selected, or else of all results.
+    fn bytes(&self) -> Option<u64> {
+        match (&self.marked, self.cursor) {
+            (Some(m), _) if !m.paths.is_empty() => m.bytes,
+            (None, Some(_)) => file_size(self.cursor_hit()?),
+            _ => Some(self.results.as_ref()?.bytes).filter(|b| *b > 0),
+        }
     }
 
     fn render_status(&self, cx: &App) -> impl IntoElement + use<> {
@@ -1461,7 +1785,6 @@ impl SearchView {
             Error::Query(e) => text::printable(e.lines().last().unwrap_or_default().trim()),
         });
         let error = error.or_else(|| self.notice.as_deref().map(text::printable));
-        let bytes = self.results.as_ref().filter(|r| r.bytes > 0).map(|r| text::size_short(r.bytes));
         div()
             .h(px(STATUS_H))
             .flex_none()
@@ -1472,11 +1795,11 @@ impl SearchView {
             .border_t_1()
             .border_color(c.border)
             .children(count)
-            .children(self.marked.as_ref().map(|m| format!("{} selected", text::thousands(m.paths.len() as u64))))
+            .children(self.selected_label())
             .children(error.map(|e| div().flex_1().min_w_0().truncate().text_color(c.error_text).child(e)))
             .when(self.cleared, |d| d.child(div().text_color(c.dim_text).child("Search history cleared")))
             .when(self.searching, |d| d.child(div().text_color(c.dim_text).child("Searching…")))
-            .child(div().ml_auto().flex_none().children(bytes))
+            .child(div().ml_auto().flex_none().children(self.bytes().map(text::size_short)))
             .children(self.progress.get().filter(|_| self.searching).map(|part| {
                 div()
                     .flex_none()
@@ -1485,13 +1808,31 @@ impl SearchView {
                     .border_1()
                     .border_color(c.border)
                     .bg(c.base)
-                    .child(div().h_full().w(relative(part)).bg(c.focused))
+                    .child(div().h_full().w(relative(part)).bg(c.progress))
             }))
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.clear(window, cx));
         self.focus_handle(cx).focus(window, cx);
+    }
+}
+
+const CHANGED: &str = "The results have changed. Search again with F5";
+
+/// The files in these rows of the results on screen. The daemon keeps those on this connection, so
+/// the rows are the same, which they may not be in a new search.
+fn hits_at(conn: &Mutex<Conn>, req: &Request, rows: Range<usize>, total: usize) -> Result<Vec<Hit>, String> {
+    let req = Request {
+        offset: rows.start,
+        limit: Some(rows.len()),
+        more: true,
+        ..req.clone()
+    };
+    match conn.lock().unwrap().ask(&req, &Progress::default()) {
+        Ok(resp) if resp.total == total => Ok(resp.hits),
+        Ok(_) => Err(CHANGED.into()),
+        Err(_) => Err("The search service didn't answer".into()),
     }
 }
 
@@ -1575,23 +1916,24 @@ impl Render for SearchView {
         if let WindowBounds::Windowed(bounds) = window.window_bounds() {
             self.bounds = Some(bounds);
         }
-        let page = (list_height(window) / ROW_H as f64).max(1.) as isize;
         let title = title(&self.input.read(cx).text()).into();
         let content = div()
             .key_context("Grackle")
             .flex()
             .flex_col()
             .on_action(cx.listener(|this, _: &SwitchFocus, w, cx| this.switch_focus(w, cx)))
-            .on_action(cx.listener(|this, _: &Older, w, cx| this.older(w, cx)))
-            .on_action(cx.listener(|this, _: &Newer, w, cx| this.newer(w, cx)))
+            .on_action(cx.listener(|this, _: &FocusEntry, w, cx| this.focus_entry(w, cx)))
             .on_action(cx.listener(|this, _: &Search, w, cx| this.enter(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleRecent, w, cx| this.toggle_recent(w, cx)))
-            .on_action(cx.listener(|this, _: &Up, w, cx| this.step(-1, w, cx)))
-            .on_action(cx.listener(|this, _: &Down, w, cx| this.step(1, w, cx)))
-            .on_action(cx.listener(move |this, _: &PageUp, w, cx| this.step(-page, w, cx)))
-            .on_action(cx.listener(move |this, _: &PageDown, w, cx| this.step(page, w, cx)))
-            .on_action(cx.listener(|this, _: &First, w, cx| this.select(0, w, cx)))
-            .on_action(cx.listener(|this, _: &Last, w, cx| this.select(usize::MAX, w, cx)))
+            .on_action(cx.listener(|this, _: &SuggestRecent, w, cx| this.suggest_recent(w, cx)))
+            .on_action(cx.listener(|this, go: &Go, w, cx| this.go(*go, w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleRow, _, cx| this.toggle_row(cx)))
+            .on_action(cx.listener(|this, _: &NextSelected, w, cx| this.find_marked(true, w, cx)))
+            .on_action(cx.listener(|this, _: &PreviousSelected, w, cx| this.find_marked(false, w, cx)))
+            .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
+            .on_action(|_: &Fullscreen, w, _| w.toggle_fullscreen())
+            .on_action(|_: &NewWindow, _, cx| crate::open_another_window(cx))
+            .on_action(|_: &CloseWindow, w, _| w.remove_window())
             .on_action(cx.listener(|this, _: &Open, _, cx| this.open(cx)))
             .on_action(cx.listener(|this, Run(command), w, cx| this.run_on_selected(command.clone(), w, cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, w, cx| this.open_menu_with_key(w, cx)))
@@ -1606,7 +1948,7 @@ impl Render for SearchView {
             }))
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_action(cx.listener(|this, _: &ClearHistory, _, cx| this.clear_history(cx)))
-            .child(self.render_search(window, cx))
+            .child(self.render_search(cx))
             .child(self.render_header(cx))
             .child(self.render_list(window, cx))
             .child(self.render_status(cx));
@@ -1712,7 +2054,7 @@ mod tests {
 
         let saved = || file.store().history().to_vec();
         let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.input.read(cx).text().to_string());
-        let row = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.selected);
+        let row = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.cursor);
         let keys = |keys: &str, cx: &mut VisualTestContext| {
             cx.simulate_keystrokes(keys);
             cx.run_until_parked();
@@ -1729,36 +2071,14 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(std::fs::read(&file.0).unwrap(), before);
 
-        // Enter searches again; Up then recalls, skipping what is there already
+        // Enter saves, and goes to the first result; so do the arrows
         keys("enter", cx);
-        assert_eq!(saved(), ["report", "old", "older"]);
-        keys("up", cx);
-        assert_eq!(text(cx), "old");
-        keys("up up up", cx);
-        assert_eq!(text(cx), "older");
-        view.read_with(cx, |v, _| assert_eq!(v.results.as_ref().unwrap().req.q, "older", "it searches"));
+        assert_eq!((saved(), row(cx)), (vec!["report".into(), "old".into(), "older".into()], Some(0)));
+        keys("tab", cx);
+        cx.simulate_input("reports");
         keys("down", cx);
-        assert_eq!(text(cx), "old");
-        keys("down", cx);
-        assert_eq!(text(cx), "report", "back at what was typed");
-        keys("down", cx);
-        assert_eq!((row(cx), text(cx).as_str()), (None, "report"), "Down stays in the entry");
-
-        // what was typed comes back also if it was never a search
-        keys("ctrl-a", cx);
-        cx.simulate_input("dra");
-        keys("up up down down", cx);
-        assert_eq!(text(cx), "dra");
-        assert_eq!(saved(), ["report", "old", "older"], "recalling alone saves nothing");
-
-        // Enter takes the recalled search, and so does an edit
-        keys("up up enter down", cx);
-        assert_eq!(text(cx), "old");
-        assert_eq!(saved(), ["old", "report", "older"]);
-        keys("up", cx);
-        cx.simulate_input("s");
-        keys("down", cx);
-        assert_eq!(text(cx), "reports");
+        assert_eq!((saved()[0].as_str(), row(cx), text(cx).as_str()), ("reports", Some(0), "reports"));
+        keys("tab", cx);
 
         // the entry loses the focus, to the results or to another window
         keys("tab", cx);
@@ -1773,22 +2093,20 @@ mod tests {
         // clearing empties the file, and what is in the entry doesn't come back
         keys("ctrl-shift-delete enter", cx);
         assert_eq!(saved(), [""; 0]);
-        keys("up", cx);
-        assert_eq!(text(cx), "other");
 
-        // switched off, nothing is saved or recalled
+        // switched off, nothing is saved
         cx.update(|_, cx| {
             cx.global_mut::<Store>().record("kept");
             cx.global_mut::<Settings>().keep_history = false;
         });
-        keys("ctrl-a", cx);
+        keys("alt-d", cx);
         cx.simulate_input("private");
-        keys("enter up", cx);
+        keys("enter", cx);
         assert_eq!((text(cx).as_str(), saved()), ("private", vec!["kept".to_string()]));
 
         // closing saves the search and the size
         cx.update(|_, cx| cx.global_mut::<Settings>().keep_history = true);
-        keys("ctrl-a", cx);
+        keys("tab", cx);
         cx.simulate_input(" last ");
         keys("escape", cx);
         drop(view); // Grackle itself has no other hold on it
@@ -1865,15 +2183,26 @@ mod tests {
         click(button.0, button.1, cx);
         click(200., 400., cx);
         assert_eq!(open(cx), None);
-        view.read_with(cx, |v, _| assert_eq!(v.selected, None));
+        view.read_with(cx, |v, _| assert_eq!(v.cursor, None));
 
-        // Enter without a row searches for what is in the entry
-        keys("alt-down enter", cx);
+        // Enter without a row is for what is in the entry
+        keys("alt-d alt-down enter", cx);
         assert_eq!((open(cx), text(cx).as_str()), (None, "firsts"));
+        view.update_in(cx, |v, window, _| assert!(v.list.is_focused(window)));
+
+        // Ctrl+Space lists only those with the typed text in them
+        keys("alt-d", cx);
+        cx.simulate_input("SECOND");
+        keys("ctrl-space down", cx);
+        view.read_with(cx, |v, _| assert_eq!(v.recent.as_ref().unwrap().list, ["content:second"]));
+        keys("enter", cx);
+        assert_eq!((open(cx), text(cx).as_str()), (None, "content:second"));
+        keys("ctrl-space", cx);
+        assert_eq!(open(cx), None, "nothing to suggest");
 
         // in a low window the list scrolls
         cx.simulate_resize(size(px(900.), px(100.)));
-        keys("alt-down up", cx);
+        keys("alt-d alt-down up", cx);
         click(200., 100. - 4. - 1. - 13., cx);
         assert_eq!(text(cx), "third");
 
@@ -1899,15 +2228,14 @@ mod tests {
         cx.run_until_parked();
 
         let selected = |view: &Entity<SearchView>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, _| v.results.as_ref().and_then(|r| r.hit(v.selected?)).map(|h| h.path.clone()))
+            view.read_with(cx, |v, _| v.results.as_ref().and_then(|r| r.hit(v.cursor?)).map(|h| h.path.clone()))
         };
 
         // every keystroke searches
         cx.simulate_input("år");
         cx.run_until_parked();
+        assert_eq!(selected(&view, cx), None);
         cx.simulate_keystrokes("down");
-        assert_eq!(selected(&view, cx), None, "the arrows stay in the entry");
-        cx.simulate_keystrokes("tab");
         assert_eq!(selected(&view, cx).unwrap(), "/d/år-0");
         cx.simulate_keystrokes("up down");
         assert_eq!(selected(&view, cx).unwrap(), "/d/år-1");
@@ -1931,6 +2259,14 @@ mod tests {
         assert_eq!((focus(cx), selected(&view, cx).unwrap().as_str()), ((false, true), "/d/år-1"));
         cx.simulate_click(point(px(200.), px(19.)), Default::default());
         assert_eq!(focus(cx), (true, false));
+        // and selects the text of the entry, but only the click that focuses it
+        cx.simulate_input("å");
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), "å"));
+        cx.simulate_click(point(px(200.), px(19.)), Default::default());
+        cx.simulate_input("r");
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), "år"));
         cx.simulate_keystrokes("tab");
 
         // the far end of a huge list: its page is fetched, and the last row is in view
@@ -1986,10 +2322,15 @@ mod tests {
         cx.simulate_input("content:abc");
         cx.run_until_parked();
         assert_eq!(shown(&view, cx), "size:>lot");
-        view.read_with(cx, |v, _| assert_eq!((v.phase, v.selected), (Phase::Waiting { keep: false }, None)));
+        view.read_with(cx, |v, _| assert_eq!((v.phase, v.cursor), (Phase::Waiting { keep: false }, None)));
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
-        assert_eq!(shown(&view, cx), "content:abc");
+        assert_eq!(
+            (shown(&view, cx).as_str(), selected(&view, cx).unwrap().as_str()),
+            ("content:abc", "/d/content:abc-0")
+        );
+        assert_eq!(focus(cx), (false, true));
+        cx.simulate_keystrokes("tab end");
         cx.simulate_input("d");
         cx.run_until_parked();
         assert_eq!(shown(&view, cx), "content:abc");
@@ -1997,17 +2338,30 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(shown(&view, cx), "content:abcd");
 
-        // Enter repeats the search in the entry, also with a row selected, and not in the results
+        // F5 repeats the search and leaves the row; Enter goes to the results, and there it doesn't search
         let ran_at = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.results.as_ref().unwrap().at);
         let before = ran_at(&view, cx);
-        cx.simulate_keystrokes("tab tab enter");
+        cx.simulate_keystrokes("down down f5");
         cx.run_until_parked();
         assert_ne!(ran_at(&view, cx), before);
+        view.read_with(cx, |v, _| assert_eq!(v.cursor, Some(1)));
         let before = ran_at(&view, cx);
-        cx.simulate_keystrokes("tab enter");
+        cx.simulate_keystrokes("tab enter enter");
         cx.run_until_parked();
         assert_eq!(ran_at(&view, cx), before);
-        view.read_with(cx, |v, _| assert_eq!((v.phase, v.selected), (Phase::Idle, Some(0))));
+        view.read_with(cx, |v, _| assert_eq!((v.phase, v.cursor), (Phase::Idle, Some(0))));
+
+        // typing on while an Enter waits for its answer
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("content:x");
+        view.update_in(cx, |v, window, cx| {
+            v.enter(window, cx);
+            assert!(v.go_on);
+            v.input.update(cx, |i, cx| i.set_text("content:xy", window, cx));
+        });
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        assert_eq!((shown(&view, cx).as_str(), focus(cx)), ("content:xy", (true, false)));
 
         // the clear button empties the entry and lists everything again
         cx.simulate_click(point(px(858.), px(19.)), Default::default());
@@ -2098,7 +2452,7 @@ mod tests {
         right_click(cx, 68. + 60.);
         popup(&view, cx).update(|window, _| window.remove_window());
         view.update_in(cx, |v, window, cx| {
-            v.selected = Some(2);
+            v.cursor = Some(2);
             v.open_menu(point(px(200.), px(100.)), window, cx);
             let id = v.menu.as_ref().unwrap().menu.entity_id();
             v.finish_open_menu(id, Err(PopupNotSupportedError.into()), window, cx);
@@ -2187,6 +2541,181 @@ mod tests {
         cx.update(|_, cx| cx.global_mut::<Settings>().esc_closes = true);
         cx.simulate_keystrokes("escape");
         cx.cx.update(|cx| assert_eq!(cx.windows(), []));
+    }
+
+    #[test]
+    fn selected_size() {
+        let hit = |path: &str, size, dir| Hit {
+            path: path.into(),
+            size,
+            mtime: 0,
+            dir,
+        };
+        let (a, b, empty, folder) = (hit("/a", 5, false), hit("/b", 7, false), hit("/e", 0, false), hit("/f", 4096, true));
+        let mut m = Marked::default();
+        m.add([&folder]);
+        assert_eq!(m.bytes, None);
+        m.add([&empty]);
+        assert_eq!(m.bytes, Some(0));
+        m.add([&a, &b, &a]);
+        assert_eq!((m.bytes, m.paths.len()), (Some(12), 4));
+        m.toggle(&a);
+        assert_eq!(m.bytes, Some(7));
+        m.toggle(&b);
+        m.toggle(&empty);
+        assert_eq!((m.bytes, m.paths.len()), (None, 1));
+    }
+
+    /// The selection as the results show it: rows, of those on screen, and the cursor.
+    #[gpui::test]
+    fn selecting(cx: &mut TestAppContext) {
+        set_up(Store::open(None), cx);
+        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("a".into(), window, cx));
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.run_until_parked();
+        let state = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let row = |p: &String| p.rsplit('-').next().unwrap().parse::<usize>().unwrap();
+                let rows = match &v.marked {
+                    Some(m) => m.paths.iter().map(row).collect::<Vec<_>>(),
+                    None => v.cursor.into_iter().collect(),
+                };
+                (rows, v.cursor.unwrap())
+            })
+        };
+        let keys = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            state(cx)
+        };
+
+        // Shift selects from where it began, in both directions, also from the entry
+        assert_eq!(keys("shift-down", cx), (vec![0], 0));
+        assert_eq!(keys("down down shift-down shift-down", cx), (vec![2, 3, 4], 4));
+        assert_eq!(keys("shift-up shift-up shift-up", cx), (vec![1, 2], 1));
+        assert_eq!(keys("shift-home", cx), (vec![0, 1, 2], 0));
+
+        // Ctrl only moves, Ctrl+Space and Space select there, or no longer
+        assert_eq!(keys("ctrl-down ctrl-down ctrl-down ctrl-down", cx), (vec![0, 1, 2], 4));
+        assert_eq!(keys("ctrl-space", cx), (vec![0, 1, 2, 4], 4));
+        assert_eq!(keys("space", cx), (vec![0, 1, 2], 4));
+        assert_eq!(keys("space", cx), (vec![0, 1, 2, 4], 4));
+        assert_eq!(keys("ctrl-up ctrl-up ctrl-up ctrl-space", cx), (vec![0, 2, 4], 1));
+
+        // F4 goes through the selected ones, and stops at the last
+        assert_eq!(keys("f4", cx), (vec![0, 2, 4], 2));
+        assert_eq!(keys("f4 shift-f4 shift-f4", cx), (vec![0, 2, 4], 0));
+
+        // Ctrl+Shift keeps what was selected
+        assert_eq!(
+            keys("ctrl-down ctrl-down ctrl-down ctrl-down ctrl-down ctrl-down space", cx),
+            (vec![0, 2, 4, 6], 6)
+        );
+        assert_eq!(keys("ctrl-shift-down", cx), (vec![0, 2, 4, 6, 7], 7));
+
+        // nothing selected: a command has nothing to do
+        assert_eq!(keys("up ctrl-space", cx), (vec![], 6));
+        view.update_in(cx, |v, window, cx| {
+            assert_eq!(v.target(), None);
+            v.run_on_selected(Command::Copy, window, cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert_eq!(v.notice, None));
+
+        // a command for one file takes one that is selected, not the one at the cursor
+        keys("up ctrl-down", cx);
+        view.read_with(cx, |v, _| assert_eq!((v.target().unwrap().as_str(), v.cursor), ("/d/a-5", Some(6))));
+
+        // rows that were never loaded: a command waits until they are known
+        view.update_in(cx, |v, window, cx| {
+            v.select(10, window, cx);
+            v.results.as_mut().unwrap().fetch = Some(Task::ready(())); // no more pages
+            assert!(v.mark_rows(10..30_000, Marked::default(), window, cx));
+            assert!(v.marking.is_some());
+            v.run_on_selected(Command::Copy, window, cx);
+            assert_eq!(v.queued, Some(Command::Copy));
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let paths = &v.marked.as_ref().unwrap().paths;
+            assert_eq!((paths.len(), paths[0].as_str(), paths[29_989].as_str()), (29_990, "/d/a-10", "/d/a-29999"));
+            assert_eq!((v.queued.as_ref(), v.notice.as_deref()), (None, Some("The file is no longer there")));
+        });
+        // F4 finds them too
+        view.update_in(cx, |v, window, cx| {
+            let mut marks = Marked::default();
+            let hit = |path: &str| Hit {
+                path: path.into(),
+                size: 0,
+                mtime: 0,
+                dir: false,
+            };
+            marks.add(&[hit("/d/a-3"), hit("/d/a-120000")]);
+            (v.marked, v.cursor) = (Some(Arc::new(marks)), Some(3));
+            v.find_marked(true, window, cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert_eq!(v.cursor, Some(120_000)));
+        view.update_in(cx, |v, window, cx| v.find_marked(false, window, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert_eq!(v.cursor, Some(3)));
+
+        // the mouse does the same with Shift and Ctrl, and a click alone selects one row again
+        let click = |row: usize, modifiers: Modifiers, cx: &mut VisualTestContext| {
+            cx.simulate_click(point(px(200.), px(68. + 25. * row as f32 + 12.)), modifiers);
+            cx.run_until_parked();
+            (state(cx), view.read_with(cx, |v, _| v.selected_label()))
+        };
+        let (none, ctrl, shift) = (Modifiers::default(), Modifiers::control(), Modifiers::shift());
+        let both = Modifiers { shift: true, ..ctrl };
+        let label = |s: &str| Some(s.to_string());
+        keys("home", cx);
+        assert_eq!(click(2, none, cx), ((vec![2], 2), None));
+        assert_eq!(click(4, shift, cx), ((vec![2, 3, 4], 4), label("3 items selected")));
+        assert_eq!(click(6, ctrl, cx), ((vec![2, 3, 4, 6], 6), label("4 items selected")));
+        assert_eq!(click(8, both, cx), ((vec![2, 3, 4, 6, 7, 8], 8), label("6 items selected")));
+        assert_eq!(click(3, ctrl, cx), ((vec![2, 4, 6, 7, 8], 3), label("5 items selected")));
+        assert_eq!(click(5, none, cx), ((vec![5], 5), None));
+        assert_eq!(click(5, ctrl, cx), ((vec![], 5), None));
+        assert_eq!(click(5, ctrl, cx), ((vec![5], 5), None));
+        keys("home down down down", cx);
+
+        // too many: nothing changes
+        assert_eq!(keys("down shift-down shift-end", cx), (vec![4, 5], 5));
+        view.read_with(cx, |v, _| assert!(v.notice.as_ref().unwrap().contains("too many")));
+    }
+
+    #[gpui::test]
+    fn window_keys(cx: &mut TestAppContext) {
+        set_up(Store::open(None), cx);
+        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("report".into(), window, cx));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.run_until_parked();
+        let in_entry = |cx: &mut VisualTestContext| view.update_in(cx, |v, window, cx| v.focus_handle(cx).is_focused(window));
+
+        // these go to the entry and select its text
+        for key in ["alt-d", "ctrl-e", "ctrl-l", "ctrl-f"] {
+            cx.simulate_keystrokes("f6");
+            assert!(!in_entry(cx));
+            cx.simulate_keystrokes(key);
+            assert!(in_entry(cx), "{key}");
+            cx.simulate_input("x");
+            cx.run_until_parked();
+            view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(), "x", "{key}"));
+        }
+
+        cx.simulate_keystrokes("f11");
+        assert!(cx.update(|window, _| window.is_fullscreen()));
+        cx.simulate_keystrokes("f11");
+        assert!(!cx.update(|window, _| window.is_fullscreen()));
+
+        // another window, with an empty search; closing this one leaves it
+        cx.simulate_keystrokes("ctrl-n");
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 2);
+        cx.simulate_keystrokes("ctrl-w");
+        assert_eq!(cx.cx.update(|cx| cx.windows().len()), 1);
     }
 
     #[gpui::test]

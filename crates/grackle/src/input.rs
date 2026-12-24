@@ -36,6 +36,8 @@ actions!(
         SelectEnd,
         SelectAll,
         Paste,
+        PasteWords,
+        LiteralSpace,
         Cut,
         Copy,
     ]
@@ -63,6 +65,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-end", SelectEnd, c),
         KeyBinding::new("ctrl-a", SelectAll, c),
         KeyBinding::new("ctrl-v", Paste, c),
+        KeyBinding::new("ctrl-shift-v", PasteWords, c),
+        KeyBinding::new("ctrl-alt-space", LiteralSpace, c),
         KeyBinding::new("ctrl-x", Cut, c),
         KeyBinding::new("ctrl-c", Copy, c),
     ]);
@@ -105,6 +109,10 @@ pub struct SearchInput {
     /// The text as last painted, and where its first character was (left of the field when scrolled).
     painted: Option<(ShapedLine, Bounds<Pixels>)>,
     selecting: bool,
+    /// The mouse button that is down gave it the focus.
+    refocused: bool,
+    /// When the last mouse button went down, anywhere in the window.
+    had_focus: bool,
 }
 
 impl EventEmitter<Changed> for SearchInput {}
@@ -120,6 +128,8 @@ impl SearchInput {
             marked: None,
             painted: None,
             selecting: false,
+            refocused: false,
+            had_focus: false,
         }
     }
 
@@ -288,6 +298,27 @@ impl SearchInput {
         }
     }
 
+    /// Without punctuation, so that a file name becomes words to search for.
+    fn paste_words(&mut self, _: &PasteWords, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+            self.replace_text_in_range(None, &words(&text), window, cx);
+        }
+    }
+
+    /// A space to search for. One that is only typed separates two words.
+    fn literal_space(&mut self, _: &LiteralSpace, window: &mut Window, cx: &mut Context<Self>) {
+        let quoted = self.content[..self.selected.start].matches('"').count() % 2 == 1;
+        self.replace_text_in_range(None, if quoted { " " } else { "\" \"" }, window, cx);
+    }
+
+    /// The word under the mouse, or the space or punctuation between two.
+    fn word_at(&self, position: Point<Pixels>) -> Range<usize> {
+        let under = self.painted.as_ref().and_then(|(line, bounds)| line.index_for_x(position.x - bounds.left()));
+        let at = under.unwrap_or(self.content.len());
+        let mut words = self.content.split_word_bound_indices().map(|(i, w)| i..i + w.len());
+        words.rfind(|w| w.start <= at).unwrap_or(0..0)
+    }
+
     fn index_at(&self, position: Point<Pixels>) -> usize {
         self.painted
             .as_ref()
@@ -296,9 +327,16 @@ impl SearchInput {
 
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.selecting = true;
+        self.refocused = !self.had_focus;
         let at = self.index_at(e.position);
         if e.click_count >= 2 {
-            self.select_all(window, cx);
+            if e.click_count == 2 {
+                let word = self.word_at(e.position);
+                self.move_to(word.start, window, cx);
+                self.select_to(word.end, window, cx);
+            } else {
+                self.select_all(window, cx);
+            }
             self.end_selecting(cx);
         } else if e.modifiers.shift {
             self.select_to(at, window, cx);
@@ -369,6 +407,11 @@ impl SearchInput {
 /// The field, and the daemon's line protocol, hold one line.
 fn one_line(s: &str) -> String {
     s.trim_end_matches(['\r', '\n']).replace(|c: char| c.is_control(), " ")
+}
+
+fn words(s: &str) -> String {
+    let spaced = s.replace(|c: char| c.is_ascii_punctuation(), " ");
+    spaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl EntityInputHandler for SearchInput {
@@ -572,9 +615,15 @@ impl Element for TextElement {
             }
         });
         let input = self.0.clone();
-        window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
             if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                input.update(cx, |input, cx| input.end_selecting(cx));
+                input.update(cx, |input, cx| {
+                    input.end_selecting(cx);
+                    // not if a part was selected by dragging
+                    if std::mem::take(&mut input.refocused) && input.selected.is_empty() {
+                        input.select_all(window, cx);
+                    }
+                });
             }
         });
     }
@@ -598,6 +647,8 @@ impl Render for SearchInput {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::paste_words))
+            .on_action(cx.listener(Self::literal_space))
             .on_action(cx.listener(|this, _: &Backspace, w, cx| this.delete_to(this.prev_char(), w, cx)))
             .on_action(cx.listener(|this, _: &Delete, w, cx| this.delete_to(this.next_char(), w, cx)))
             .on_action(cx.listener(|this, _: &DeleteWordLeft, w, cx| this.delete_to(this.prev_word(), w, cx)))
@@ -613,6 +664,8 @@ impl Render for SearchInput {
             .on_action(cx.listener(|this, _: &SelectHome, w, cx| this.extend_to(0, w, cx)))
             .on_action(cx.listener(|this, _: &SelectEnd, w, cx| this.extend_to(this.content.len(), w, cx)))
             .on_action(cx.listener(|this, _: &SelectAll, w, cx| this.run(Edit::SelectAll, w, cx)))
+            // before GPUI moves the focus here
+            .capture_any_mouse_down(cx.listener(|this, _, window, _| this.had_focus = this.focus.is_focused(window)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down))
             .child(svg().path("search.svg").flex_none().size(px(16.)).text_color(c.text))
@@ -732,6 +785,45 @@ mod tests {
         assert_eq!(text(cx), "older report 2026", "the cursor is after what was pasted");
         assert_eq!(primary(cx).unwrap(), "old\n");
         assert!(cx.read_from_clipboard().is_none());
+    }
+
+    #[gpui::test]
+    fn words_and_spaces(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            theme::apply(&theme::System::default(), cx);
+            bind_keys(cx);
+        });
+        let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("big report 2026".into(), cx));
+        cx.simulate_resize(size(px(400.), px(30.)));
+        input.update_in(cx, |i, window, cx| i.focus.focus(window, cx));
+        cx.run_until_parked();
+        let selected = |cx: &mut gpui::VisualTestContext| input.read_with(cx, |i, _| i.content[i.selected.clone()].to_string());
+        let position = input.read_with(cx, |i, _| {
+            let (line, painted) = i.painted.as_ref().unwrap();
+            point(painted.left() + line.x_for_index(6), px(15.))
+        });
+        for (click_count, text) in [(2, "report"), (3, "big report 2026")] {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                click_count,
+                button: MouseButton::Left,
+                ..Default::default()
+            });
+            assert_eq!(selected(cx), text);
+        }
+
+        let text = |cx: &mut gpui::VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
+        cx.write_to_clipboard(ClipboardItem::new_string("år_2026 (final).tar.gz\n".into()));
+        cx.simulate_keystrokes("ctrl-shift-v");
+        assert_eq!(text(cx), "år 2026 final tar gz");
+
+        // quotes make the space part of the word, unless it is between quotes already
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("my");
+        cx.simulate_keystrokes("ctrl-alt-space");
+        cx.simulate_input("file \"a");
+        cx.simulate_keystrokes("ctrl-alt-space");
+        assert_eq!(text(cx), "my\" \"file \"a ");
     }
 
     /// The hint is there only while the entry is empty and doesn't have the focus.
