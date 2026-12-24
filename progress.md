@@ -100,6 +100,10 @@ What has been done, oldest first. The newest step goes at the end.
    - What was typed stays in the search as an alternative, because it can also be a part of other paths, such as those in a backup.
    - The window looks up the link, not the daemon. It does that with the user's own rights, and the daemon stays as it is.
    - Only links in the typed path count. `path:/home/me/` doesn't include a disk that a link in there leads to.
+27. **A progress bar for `content:` searches**, at the right end of the status bar, like the one in Everything. Reading many files takes long, and "Searching…" didn't tell how long.
+   - The daemon tells the window how far it is, if the window asks for it (`docs/protocol.md`, Progress). An older window or daemon works as before, without a bar.
+   - A file counts by its size, plus a fixed amount for opening it. So the bar moves evenly through large files and through many small ones.
+   - The daemon now finds all files that it has to read before it reads the first one. Before, it did that for one part of the index at a time, and so it didn't know how much was left.
 
 ## Later
 

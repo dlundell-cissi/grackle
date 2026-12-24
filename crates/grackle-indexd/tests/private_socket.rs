@@ -2,7 +2,7 @@
 //! saved index of its own (docs/protocol.md, "Running a test daemon"). It never touches the
 //! installed service, and only stops the processes that it started.
 
-use grackle_index::proto::{Request, Response};
+use grackle_index::proto::{Progress, Request, Response};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -246,6 +246,26 @@ fn cancelling_stops_the_helper() {
     BufReader::new(&s).read_line(&mut reply).unwrap();
     assert!(reply.contains("can't look into files"), "{reply}");
     assert_eq!(d.search("alpha").len(), 1);
+}
+
+#[test]
+fn progress_only_when_asked_for() {
+    let f = Folder::new("progress", &["alpha.txt"]);
+    slow_files(&f);
+    let d = Daemon::start(&f.0);
+    d.search("alpha");
+    let s = UnixStream::connect(&d.sock).unwrap();
+    (&s).write_all(b"{\"q\":\"content:nowhere\",\"progress\":true}\n").unwrap();
+    let mut lines = BufReader::new(&s).lines();
+    let parts: Vec<f32> = (0..4).map(|_| serde_json::from_str::<Progress>(&lines.next().unwrap().unwrap()).unwrap().progress).collect();
+    assert!(parts.is_sorted() && parts[0] < parts[3] && parts[0] >= 0. && parts[3] <= 1., "{parts:?}");
+    drop(lines);
+    drop(s);
+
+    let mut s = UnixStream::connect(&d.sock).unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    s.write_all(b"{\"q\":\"content:nowhere\"}\n").unwrap();
+    assert!(BufReader::new(&s).read_line(&mut String::new()).is_err(), "nothing yet");
 }
 
 /// The tests below need several users. They run once more as root of a user namespace, where this

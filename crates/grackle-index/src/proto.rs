@@ -25,6 +25,15 @@ pub struct Request {
     /// Page through the previous result of the same query on this connection instead of re-running it.
     #[serde(default)]
     pub more: bool,
+    /// Send `Progress` lines before the answer, while files are read for `content:`.
+    #[serde(default)]
+    pub progress: bool,
+}
+
+/// How much of the reading is done, 0 to 1. Only for who asked for it.
+#[derive(Serialize, Deserialize)]
+pub struct Progress {
+    pub progress: f32,
 }
 
 #[derive(Serialize, Deserialize, Default)]

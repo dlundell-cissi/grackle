@@ -6,7 +6,7 @@ Contents: [Overview](#overview) · [Connecting](#connecting) · [Framing](#frami
 
 ## Overview
 
-`grackle-indexd` runs as root, keeps an in-memory index of every local disk, and answers searches on a Unix stream socket. A client sends one JSON object on one line and gets one JSON object on one line back.
+`grackle-indexd` runs as root, keeps an in-memory index of every local disk, and answers searches on a Unix stream socket. A client sends one JSON object on one line and gets one JSON object on one line back. Only a client that asks for [progress](#progress) can get more lines.
 
 ```console
 $ python3 - <<'PY'
@@ -83,6 +83,7 @@ At a connection limit, `connect()` still succeeds and the daemon closes the sock
 | `offset` | integer ≥ 0 | `0` | Hits to skip. |
 | `limit` | integer ≥ 0 or `null` | `null` | Most hits to return. `null` returns all of them; `0` returns only the totals. |
 | `more` | bool | `false` | Reuse this connection's previous result, see [Paging](#paging). |
+| `progress` | bool | `false` | Send lines about the progress of a `content:` search, see [Progress](#progress). |
 
 Unknown fields are ignored. Only `limit` accepts `null`. A wrong type, a negative number or an unknown `sort` value fails the whole request.
 
@@ -125,6 +126,20 @@ What to watch for:
 - **Names that aren't valid UTF-8 are damaged in transit.** Bad bytes become U+FFFD (`�`), and the resulting path can't be opened. Show such a hit, but expect opening it to fail.
 - **A hit is a snapshot.** The file may be gone, or unreadable, by the time the user clicks it.
 - **Names are untrusted text.** They can contain newlines and control characters. Escape them for display, and pass paths as arguments, never through a shell.
+
+### Progress
+
+With `progress: true`, a search that reads files can send lines like these before its response:
+
+```json
+{"progress":0.1273}
+{"progress":0.2518}
+```
+
+- The number goes from 0 to 1 and is the part of the reading that is done. It starts over if the index is replaced during the search.
+- A line comes at most every 100 ms, and only when a file has been read. A short search sends none, and neither does one without `content:` or one that waits for its turn.
+- The last one is seldom 1. The response is what ends the search.
+- Read these lines all the time. The time limit for a client that reads nothing counts here too.
 
 ### Useful request patterns
 

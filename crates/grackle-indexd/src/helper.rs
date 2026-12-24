@@ -73,7 +73,7 @@ impl Helper {
             put(&mut hello, case as u32);
             put_bytes(&mut hello, text);
         }
-        match helper.exchange(&hello, 1, cancel)?[0] {
+        match helper.exchange(&hello, 1, cancel, |_| Ok(()))?[0] {
             0 => Ok(helper),
             n => {
                 let at = STOPPED_AT.get(n as usize).unwrap_or(&"?");
@@ -83,7 +83,13 @@ impl Helper {
     }
 
     /// Which texts are in each file, one bit each, by id. Files that can't be read are left out.
-    pub fn look(&mut self, files: &[Unread], cancel: &AtomicBool) -> io::Result<Vec<(u32, u64)>> {
+    /// `done` hears the `work` of each file as soon as there is an answer for it.
+    pub fn look(
+        &mut self,
+        files: &[Unread],
+        cancel: &AtomicBool,
+        mut done: impl FnMut(u64) -> io::Result<()>,
+    ) -> io::Result<Vec<(u32, u64)>> {
         let mut found = Vec::new();
         for batch in files.chunks(BATCH) {
             let mut paths = Vec::new();
@@ -93,21 +99,34 @@ impl Helper {
                 put_bytes(&mut paths, f.path.as_os_str().as_bytes());
             }
             let mut left: Vec<Option<u32>> = batch.iter().map(|f| Some(f.id)).collect();
-            for a in self.exchange(&paths, batch.len() * ANSWER, cancel)?.as_chunks::<ANSWER>().0 {
-                let n = u32::from_le_bytes(a[..4].try_into().unwrap());
-                // the helper belongs to the user, so it isn't trusted: one answer for each path
-                let id = left.get_mut(n as usize).and_then(Option::take).ok_or(io::ErrorKind::InvalidData)?;
-                if a[4] == 1 {
-                    found.push((id, u64::from_le_bytes(a[5..].try_into().unwrap())));
+            let mut answered = 0;
+            self.exchange(&paths, batch.len() * ANSWER, cancel, |got| {
+                let answers = got.as_chunks::<ANSWER>().0;
+                for a in &answers[answered..] {
+                    let n = u32::from_le_bytes(a[..4].try_into().unwrap()) as usize;
+                    // the helper belongs to the user, so it isn't trusted: one answer for each path
+                    let id = left.get_mut(n).and_then(Option::take).ok_or(io::ErrorKind::InvalidData)?;
+                    if a[4] == 1 {
+                        found.push((id, u64::from_le_bytes(a[5..].try_into().unwrap())));
+                    }
+                    done(batch[n].work)?;
                 }
-            }
+                answered = answers.len();
+                Ok(())
+            })?;
         }
         Ok(found)
     }
 
     /// Send all of `out` and receive `want` bytes, both at once so that neither side waits for the
-    /// other for good.
-    fn exchange(&mut self, mut out: &[u8], want: usize, cancel: &AtomicBool) -> io::Result<Vec<u8>> {
+    /// other for good. `seen` gets all that was received so far, each time that there is more.
+    fn exchange(
+        &mut self,
+        mut out: &[u8],
+        want: usize,
+        cancel: &AtomicBool,
+        mut seen: impl FnMut(&[u8]) -> io::Result<()>,
+    ) -> io::Result<Vec<u8>> {
         let (to, from) = self.pipes.as_mut().unwrap();
         let mut got = vec![0; want];
         let mut n = 0;
@@ -125,7 +144,10 @@ impl Helper {
             if fds[1].revents != 0 {
                 match from.read(&mut got[n..]) {
                     Ok(0) => return Err(io::Error::other("the helper has stopped")),
-                    Ok(more) => n += more,
+                    Ok(more) => {
+                        n += more;
+                        seen(&got[..n])?;
+                    }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                     Err(e) => return Err(e),
                 }

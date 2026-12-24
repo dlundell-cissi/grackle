@@ -679,7 +679,7 @@ mod tests {
             ix.read().unwrap()
         };
         let q = Query::parse("f").unwrap();
-        let (epoch, hits) = crate::filter(read, &q, None, &AtomicBool::new(false), |_| None, |_| unreachable!()).unwrap();
+        let (epoch, hits) = crate::filter(read, &q, None, &AtomicBool::new(false), |_| None, |_, _| unreachable!()).unwrap();
         assert_eq!((epoch, hits.len()), (2, 300_001), "it started again with the new one");
     }
 }

@@ -51,6 +51,10 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
 - **Without a free thread**, a connection is refused, or a search answers that it is too busy. The daemon used to end (only tried by hand).
 - **A folder whose name ends in " (deleted)"** gets live updates.
 
+## Added to the daemon
+
+- **Progress of `content:` searches**: the request field `progress`, and the lines that it asks for ([docs/protocol.md](docs/protocol.md#progress)). To know how much there is to read, `filter` first goes through the whole index and then reads, instead of doing both for each block of entries.
+
 ## Removed from the daemon
 
 - **The HTTP interface** (`--http`, `http.rs`). It was a network service in a root process, and the systemd unit blocked it anyway.

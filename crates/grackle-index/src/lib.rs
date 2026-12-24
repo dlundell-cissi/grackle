@@ -166,14 +166,15 @@ pub fn start_threads() {
 /// `within` can name the only entries to look at. Setting `cancel` ends it with too few hits.
 /// `read` looks into files for `content:`: for each that `cred` can read, the entry and which of
 /// `q.texts()` are in it, one bit each. This crate doesn't do that itself, because it can't know
-/// whose rights it runs with.
+/// whose rights it runs with. It is also told how far the reading was before these files; that starts
+/// over if the index is replaced.
 pub fn filter<G: std::ops::Deref<Target = Index>>(
     index: impl Fn() -> G,
     q: &Query,
     cred: Option<&Cred>,
     cancel: &std::sync::atomic::AtomicBool,
     within: impl Fn(&Index) -> Option<Vec<u32>>,
-    mut read: impl FnMut(&[content::Unread]) -> std::io::Result<Vec<(u32, u64)>>,
+    mut read: impl FnMut(&[content::Unread], content::Reading) -> std::io::Result<Vec<(u32, u64)>>,
 ) -> std::io::Result<(u64, Vec<u32>)> {
     use std::sync::atomic::Ordering::Relaxed;
     'again: loop {
@@ -184,7 +185,9 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
             .or_else(|| q.under().map(|p| ix.below(p)))
             .unwrap_or_else(|| (0..ix.len() as u32).collect());
         drop(ix);
-        let mut hits = Vec::new();
+        // first all that can be told without reading, so that it is known how much there is to read
+        let (mut hits, mut unread) = (Vec::new(), Vec::new());
+        let mut reading = content::Reading { done: 0, total: 0 };
         for block in all.chunks(BLOCK) {
             if cancel.load(Relaxed) {
                 break;
@@ -193,16 +196,26 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
             if ix.epoch != epoch {
                 continue 'again; // replaced meanwhile: the entries are others now
             }
-            let (found, unread) = ix.sift(block, q, cred, cancel);
-            drop(ix);
+            let (found, open) = ix.sift(block, q, cred, cancel);
             hits.extend(found);
-            if unread.is_empty() {
-                continue;
+            reading.total += open.iter().map(|&i| content::work(ix.entries[i as usize].size)).sum::<u64>();
+            unread.extend(open);
+        }
+        for block in unread.chunks(BLOCK) {
+            if cancel.load(Relaxed) {
+                break;
             }
-            let found = match read(&unread) {
+            let ix = index();
+            if ix.epoch != epoch {
+                continue 'again;
+            }
+            let files: Vec<_> = block.iter().map(|&i| ix.unread(i)).collect();
+            drop(ix);
+            let found = match read(&files, reading) {
                 Err(_) if cancel.load(Relaxed) => break,
                 found => found?,
             };
+            reading.done += files.iter().map(|f| f.work).sum::<u64>();
             let ix = index();
             if ix.epoch != epoch {
                 continue 'again;
@@ -410,7 +423,7 @@ impl Index {
     }
 
     /// The entries of a block that match, and those that depend on what is in the file.
-    fn sift(&self, block: &[u32], q: &Query, cred: Option<&Cred>, cancel: &std::sync::atomic::AtomicBool) -> (Vec<u32>, Vec<content::Unread>) {
+    fn sift(&self, block: &[u32], q: &Query, cred: Option<&Cred>, cancel: &std::sync::atomic::AtomicBool) -> (Vec<u32>, Vec<u32>) {
         let viewer = cred.map(|c| self.viewer(c));
         let (found, unread): (Vec<_>, Vec<_>) = block
             .par_iter()
@@ -422,8 +435,8 @@ impl Index {
                 (sure != Some(false) && self.shows(i, viewer.as_ref())).then_some((i, sure.is_some()))
             })
             .partition(|&(_, sure)| sure);
-        let unread = unread.into_iter().map(|(i, _)| self.unread(i)).collect();
-        (found.into_iter().map(|(i, _)| i).collect(), unread)
+        let ids = |v: Vec<(u32, bool)>| v.into_iter().map(|(i, _)| i).collect();
+        (ids(found), ids(unread))
     }
 
     fn unread(&self, i: u32) -> content::Unread {
@@ -436,6 +449,7 @@ impl Index {
             id: i,
             root: path(self.name(root)),
             path: path(&self.path(i)),
+            work: content::work(self.entries[i as usize].size),
         }
     }
 
@@ -539,7 +553,7 @@ impl Index {
         top: Option<usize>,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> (Vec<u32>, usize) {
-        let (_, hits) = filter(|| self, q, cred, cancel, |_| None, |_| Ok(Vec::new())).unwrap();
+        let (_, hits) = filter(|| self, q, cred, cancel, |_| None, |_, _| Ok(Vec::new())).unwrap();
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return (Vec::new(), 0);
         }

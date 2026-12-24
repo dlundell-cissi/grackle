@@ -7,8 +7,8 @@ mod fan;
 mod helper;
 mod slots;
 
-use grackle_index::content::Unread;
-use grackle_index::proto::{Hit, Request, Response, socket_path};
+use grackle_index::content::{Reading, Unread};
+use grackle_index::proto::{Hit, Progress, Request, Response, socket_path};
 use grackle_index::scan::{load_excludes, local_mounts, network_mounted, network_shares, reconcile, scan_all};
 use grackle_index::{Cred, Index, Kind, Query, Sort};
 use helper::Helper;
@@ -35,6 +35,8 @@ pub const MAX_LINE: u64 = 64 * 1024;
 const PART: usize = 1000;
 /// A client that reads nothing is hung up on after this long, or twice this if part of a write fit.
 const SEND_TIMEOUT: Duration = Duration::from_secs(15);
+/// Between two lines about the progress of a search.
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
 /// One line, at most MAX_LINE bytes; Err(InvalidData) if longer (the connection is then dropped).
 pub fn read_line_limited(r: &mut impl BufRead, buf: &mut Vec<u8>) -> std::io::Result<usize> {
@@ -549,7 +551,6 @@ struct Found {
 fn handle(conn: UnixStream, ix: &RwLock<Index>, cred: &Cred, slots: &slots::Slots) -> std::io::Result<()> {
     let mut out = conn.try_clone()?;
     out.set_write_timeout(Some(SEND_TIMEOUT))?;
-    let fd = conn.as_raw_fd();
     let mut last: Option<Found> = None;
     let (mut r, mut line) = (BufReader::new(conn), Vec::new());
     while read_line_limited(&mut r, &mut line)? > 0 {
@@ -560,7 +561,7 @@ fn handle(conn: UnixStream, ix: &RwLock<Index>, cred: &Cred, slots: &slots::Slot
             },
             // the index can be replaced between searching and sending: then once more
             Ok(req) => loop {
-                match search(ix, &req, cred, fd, &mut last, slots) {
+                match search(ix, &req, cred, &mut out, &mut last, slots) {
                     Err(e) => break e,
                     Ok(bytes) => {
                         if send_hits(&mut out, ix, last.as_ref().unwrap(), &req, cred, bytes)? {
@@ -581,7 +582,8 @@ fn handle(conn: UnixStream, ix: &RwLock<Index>, cred: &Cred, slots: &slots::Slot
 
 /// Leave the answer to `req` in `last`, searching only if it isn't there yet. Returns the size of
 /// all its files, or what to reply instead.
-fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, fd: std::os::fd::RawFd, last: &mut Option<Found>, slots: &slots::Slots) -> Result<u64, Response> {
+fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, last: &mut Option<Found>, slots: &slots::Slots) -> Result<u64, Response> {
+    let fd = out.as_raw_fd();
     let say = |error: String| Response {
         error: Some(error),
         ..Default::default()
@@ -605,7 +607,7 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, fd: std::os::fd::RawFd
         } else {
             slot
         };
-        *last = Some(search_unless_hung_up(ix, q, req, cred, want, fd).map_err(|e| say(e.to_string()))?);
+        *last = Some(search_unless_hung_up(ix, q, req, cred, want, out).map_err(|e| say(e.to_string()))?);
     }
     let found = last.as_mut().unwrap();
     let ix = ix.read().unwrap();
@@ -737,8 +739,9 @@ fn search_unless_hung_up(
     req: &Request,
     cred: &Cred,
     top: Option<usize>,
-    fd: std::os::fd::RawFd,
+    out: &mut UnixStream,
 ) -> std::io::Result<Found> {
+    let fd = out.as_raw_fd();
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     let (cancel, done) = (AtomicBool::new(false), AtomicBool::new(false));
     std::thread::scope(|s| {
@@ -754,11 +757,21 @@ fn search_unless_hung_up(
         .map_err(|e| std::io::Error::other(format!("too busy to search: {e}")))?;
         // started when there is a file to look into, and stopped when this function ends
         let mut helper = None;
-        let mut read = |files: &[Unread]| {
+        let mut told = Instant::now();
+        let mut read = |files: &[Unread], mut reading: Reading| {
             if helper.is_none() {
                 helper = Some(Helper::start(cred, &q, &cancel)?);
             }
-            helper.as_mut().unwrap().look(files, &cancel)
+            helper.as_mut().unwrap().look(files, &cancel, |work| {
+                reading.done += work;
+                if req.progress && told.elapsed() >= PROGRESS_EVERY {
+                    told = Instant::now();
+                    let mut line = serde_json::to_vec(&Progress { progress: reading.part() })?;
+                    line.push(b'\n');
+                    out.write_all(&line)?; // short enough to be sent whole or not at all
+                }
+                Ok(())
+            })
         };
         let found = loop {
             let found = grackle_index::filter(|| ix.read().unwrap(), &q, Some(cred), &cancel, |ix| narrow_from(cred, &req.q, ix), &mut read);

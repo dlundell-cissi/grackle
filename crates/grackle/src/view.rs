@@ -1,7 +1,7 @@
 //! The window: search entry, result columns, status bar.
 
 use crate::activation::{Display, Presses};
-use crate::client::{Cancel, Conn, Error};
+use crate::client::{Cancel, Conn, Error, Progress};
 use crate::clipboard;
 use crate::columns::{Column, Columns, Dates};
 use crate::files;
@@ -17,7 +17,7 @@ use ashpd::WindowIdentifier;
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText, Subscription, Task, Window, WindowBounds,
-    WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, svg,
+    WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, relative, svg,
 };
 use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
@@ -229,6 +229,8 @@ pub struct SearchView {
     cancel: Cancel,
     slow: Option<Task<()>>,
     searching: bool,
+    /// Of the search under way.
+    progress: Progress,
     /// First visible row, with fraction. Pixels won't do: GPUI's are f32, which can't address
     /// single pixels in a list of a million rows.
     top: f64,
@@ -295,6 +297,7 @@ impl SearchView {
             cancel: Cancel::default(),
             slow: None,
             searching: false,
+            progress: Progress::default(),
             top: 0.,
             selected: None,
             marked: None,
@@ -345,6 +348,8 @@ impl SearchView {
         self.cancel.cancel();
         let cancel = Cancel::default();
         self.cancel = cancel.clone();
+        let progress = Progress::default();
+        self.progress = progress.clone();
 
         let page = if keep { self.top as usize / PAGE } else { 0 };
         let req = Request {
@@ -363,7 +368,7 @@ impl SearchView {
             }
             let answer = {
                 let req = req.clone();
-                cx.background_executor().spawn(async move { Conn::search(&req, &cancel) }).await
+                cx.background_executor().spawn(async move { Conn::search(&req, &cancel, &progress) }).await
             };
             this.update(cx, |this, cx| this.finish_search(req, answer, keep, cx)).ok();
         });
@@ -376,6 +381,20 @@ impl SearchView {
                 cx.notify();
             })
             .ok();
+            // until the answer drops this task
+            let mut shown = None;
+            loop {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                let redraw = this.update(cx, |this, cx| {
+                    let now = this.progress.get();
+                    if std::mem::replace(&mut shown, now) != now {
+                        cx.notify();
+                    }
+                });
+                if redraw.is_err() {
+                    return;
+                }
+            }
         }));
     }
 
@@ -441,7 +460,10 @@ impl SearchView {
         };
         let conn = r.conn.clone();
         r.fetch = Some(cx.spawn(async move |this, cx| {
-            let answer = cx.background_executor().spawn(async move { conn.lock().unwrap().ask(&req) }).await;
+            let answer = cx
+                .background_executor()
+                .spawn(async move { conn.lock().unwrap().ask(&req, &Progress::default()) })
+                .await;
             this.update(cx, |this, cx| this.finish_fetch(page, answer, cx)).ok();
         }));
     }
@@ -1032,7 +1054,7 @@ impl SearchView {
         self.queued = None;
         self.marking = Some(cx.spawn_in(window, async move |this, cx| {
             let found = cx.background_executor().spawn(async move {
-                let resp = match Conn::search(&req, &Cancel::default()) {
+                let resp = match Conn::search(&req, &Cancel::default(), &Progress::default()) {
                     Ok((_, resp)) => resp,
                     Err(Error::Query(e)) => return Err(e),
                     Err(_) => return Err("The search service didn't answer".to_string()),
@@ -1455,6 +1477,16 @@ impl SearchView {
             .when(self.cleared, |d| d.child(div().text_color(c.dim_text).child("Search history cleared")))
             .when(self.searching, |d| d.child(div().text_color(c.dim_text).child("Searching…")))
             .child(div().ml_auto().flex_none().children(bytes))
+            .children(self.progress.get().filter(|_| self.searching).map(|part| {
+                div()
+                    .flex_none()
+                    .w(px(120.))
+                    .h(px(14.))
+                    .border_1()
+                    .border_color(c.border)
+                    .bg(c.base)
+                    .child(div().h_full().w(relative(part)).bg(c.focused))
+            }))
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {

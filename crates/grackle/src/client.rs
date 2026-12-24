@@ -1,7 +1,7 @@
 //! Blocking grackle-indexd client (see docs/protocol.md). Call it from the background executor.
 
 use crate::{links, units};
-use grackle_index::proto::{Request, Response, socket_path};
+use grackle_index::proto::{self, Request, Response, socket_path};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -46,33 +46,54 @@ impl Cancel {
     }
 }
 
+/// How much of the files a running `content:` search has read, for the UI thread to look at.
+#[derive(Clone, Default)]
+pub struct Progress(Arc<Mutex<Option<f32>>>);
+
+impl Progress {
+    /// 0 to 1. None until the daemon has told.
+    pub fn get(&self) -> Option<f32> {
+        *self.0.lock().unwrap()
+    }
+
+    pub fn set(&self, part: f32) {
+        *self.0.lock().unwrap() = Some(part.clamp(0., 1.));
+    }
+}
+
 pub struct Conn(BufReader<UnixStream>);
 
 impl Conn {
     /// Run `req` on a connection of its own, so it never queues behind a slower search. The
     /// connection comes back with the answer: the daemon keeps the result on it for paging.
-    pub fn search(req: &Request, cancel: &Cancel) -> Result<(Conn, Response), Error> {
-        Self::search_at(socket_path().as_ref(), req, cancel)
+    pub fn search(req: &Request, cancel: &Cancel, progress: &Progress) -> Result<(Conn, Response), Error> {
+        Self::search_at(socket_path().as_ref(), req, cancel, progress)
     }
 
-    fn search_at(socket: &Path, req: &Request, cancel: &Cancel) -> Result<(Conn, Response), Error> {
+    fn search_at(socket: &Path, req: &Request, cancel: &Cancel, progress: &Progress) -> Result<(Conn, Response), Error> {
         let stream = UnixStream::connect(socket).map_err(|_| Error::Down)?;
         if !cancel.arm(stream.try_clone().map_err(|_| Error::Down)?) {
             return Err(Error::Down);
         }
         let mut conn = Conn(BufReader::new(stream));
-        let resp = conn.ask(req)?;
+        let resp = conn.ask(req, progress)?;
         Ok((conn, resp))
     }
 
     /// Sizes in `req` are decimal, and `req` stays as it was typed; only what is sent has them in
     /// bytes. After `Error::Down`, drop the connection.
-    pub fn ask(&mut self, req: &Request) -> Result<Response, Error> {
+    pub fn ask(&mut self, req: &Request, progress: &Progress) -> Result<Response, Error> {
         let req = Request {
             q: links::add_real_paths(&units::sizes_to_bytes(&req.q)),
+            progress: true,
             ..req.clone()
         };
-        let reply = self.round_trip(&req).map_err(|_| Error::Down)?;
+        let mut reply = self.round_trip(&req).map_err(|_| Error::Down)?;
+        // an older daemon sends none
+        while let Ok(p) = serde_json::from_slice::<proto::Progress>(&reply) {
+            progress.set(p.progress);
+            reply = self.read_line().map_err(|_| Error::Down)?;
+        }
         let resp: Response = serde_json::from_slice(&reply).map_err(|e| Error::Query(format!("Unexpected answer from the search service: {e}")))?;
         // `error` is set while indexing too, so this check comes first
         if resp.indexing {
@@ -88,6 +109,10 @@ impl Conn {
         let mut line = serde_json::to_vec(req)?;
         line.push(b'\n');
         self.0.get_mut().write_all(&line)?;
+        self.read_line()
+    }
+
+    fn read_line(&mut self) -> io::Result<Vec<u8>> {
         let mut reply = Vec::new();
         self.0.read_until(b'\n', &mut reply)?;
         // no newline: the daemon went away before or partway through the answer
@@ -119,8 +144,20 @@ pub mod tests {
             q: "size:>1mb".into(),
             ..Default::default()
         };
-        Conn(BufReader::new(ours)).ask(&req).unwrap();
+        Conn(BufReader::new(ours)).ask(&req, &Progress::default()).unwrap();
         assert_eq!(daemon.join().unwrap(), "size:>1000000");
+    }
+
+    #[test]
+    fn progress_comes_before_the_answer() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        (&theirs)
+            .write_all(b"{\"progress\":0.25}\n{\"progress\":0.5}\n{\"total\":7,\"hits\":[]}\n")
+            .unwrap();
+        let progress = Progress::default();
+        assert_eq!(progress.get(), None);
+        let resp = Conn(BufReader::new(ours)).ask(&query("content:x"), &progress).unwrap();
+        assert_eq!((resp.total, progress.get()), (7, Some(0.5)));
     }
 
     /// The real grackle-indexd, without root: it indexes one folder of made-up files and answers on a
@@ -169,7 +206,7 @@ pub mod tests {
         pub fn search(&self, req: &Request) -> Result<(Conn, Response), Error> {
             let start = Instant::now();
             loop {
-                match Conn::search_at(&self.dir.join("sock"), req, &Cancel::default()) {
+                match Conn::search_at(&self.dir.join("sock"), req, &Cancel::default(), &Progress::default()) {
                     Err(Error::Down | Error::Indexing) if start.elapsed() < Duration::from_secs(20) => std::thread::sleep(Duration::from_millis(20)),
                     answer => return answer,
                 }
@@ -239,7 +276,7 @@ pub mod tests {
                 more: true,
                 ..first.clone()
             };
-            got.extend(names(&conn.ask(&more).unwrap()));
+            got.extend(names(&conn.ask(&more, &Progress::default()).unwrap()));
         }
         assert_eq!(got, files);
     }
@@ -250,9 +287,9 @@ pub mod tests {
         let (mut conn, _) = d.search(&query("alpha")).unwrap();
         d.child.kill().unwrap();
         d.child.wait().unwrap();
-        assert!(matches!(conn.ask(&query("alpha")), Err(Error::Down)));
+        assert!(matches!(conn.ask(&query("alpha"), &Progress::default()), Err(Error::Down)));
         assert!(matches!(
-            Conn::search_at(&d.dir.join("sock"), &query("alpha"), &Cancel::default()),
+            Conn::search_at(&d.dir.join("sock"), &query("alpha"), &Cancel::default(), &Progress::default()),
             Err(Error::Down)
         ));
     }

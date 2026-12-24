@@ -15,6 +15,29 @@ pub struct Unread {
     /// The indexed root that it is in.
     pub root: PathBuf,
     pub path: PathBuf,
+    /// Its share of the reading, as `work` has it.
+    pub work: u64,
+}
+
+/// How far the reading has come, in `work`.
+#[derive(Clone, Copy)]
+pub struct Reading {
+    pub done: u64,
+    pub total: u64,
+}
+
+impl Reading {
+    /// 0 to 1. A file can have grown since the total was made.
+    pub fn part(&self) -> f32 {
+        (self.done as f64 / self.total.max(1) as f64).min(1.) as f32
+    }
+}
+
+/// How much a file of this size counts in the progress of a search: its bytes, and about as many as
+/// could be read in the time that it takes to open one. One that is too big is only opened.
+pub fn work(size: u64) -> u64 {
+    const OPENING: u64 = 64 << 10;
+    OPENING + if size > CONTENT_MAX { 0 } else { size }
 }
 
 /// At most 64 texts to look for, and whether case counts in each (if not, it is lowercased).
@@ -100,6 +123,15 @@ mod tests {
         assert_eq!(d.look("empty", &[("a", true)]), Some(0));
     }
 
+    #[test]
+    fn progress_goes_by_size() {
+        assert!(work(0) > 0, "empty files take time too");
+        assert!(work(CONTENT_MAX) > 100 * work(4096));
+        assert_eq!(work(CONTENT_MAX + 1), work(0), "skipped");
+        let part = |done, total| Reading { done, total }.part();
+        assert_eq!((part(0, 0), part(1, 4), part(5, 4)), (0., 0.25, 1.));
+    }
+
     /// Each of these hung the search or read without end.
     #[test]
     fn reads_only_regular_files() {
@@ -129,7 +161,7 @@ mod tests {
         let find = |q: &str| -> Vec<String> {
             let q = Query::parse(q).unwrap();
             let texts = Texts::new(q.texts());
-            let read = |files: &[Unread]| Ok(files.iter().filter_map(|f| Some((f.id, look_into(&f.root, &f.path, &texts)?))).collect());
+            let read = |files: &[Unread], _| Ok(files.iter().filter_map(|f| Some((f.id, look_into(&f.root, &f.path, &texts)?))).collect());
             let (_, hits) = crate::filter(|| &ix, &q, None, &Default::default(), |_| None, read).unwrap();
             let (hits, _) = ix.rank(hits, &q, Sort::Name, false, None);
             hits.iter().map(|&i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect()
