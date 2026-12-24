@@ -18,7 +18,7 @@ Everything on the system has a name of its own, so that both daemons can be inst
 | Option in fstab | `x-kestrel` | `x-grackle` |
 | Variables | `KESTREL_*` | `GRACKLE_*` |
 
-The systemd unit is otherwise the same, with all of its hardening. Only `TasksMax` is higher, 768 instead of 256: 256 connections can take two threads each, and helpers for `content:` need some too.
+The systemd unit is otherwise the same, with all of its hardening. Only `TasksMax` is higher, 768 instead of 256: 256 connections can take two threads each, and helpers for `content:` need some too. `CAP_KILL` is new, to end those helpers. It adds little to `CAP_SETUID`, which already lets the daemon act as any user.
 
 ## Kept on purpose
 
@@ -43,7 +43,7 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
   - It is a new process and not a copy, so it doesn't have the index in memory. Paths go to it through a pipe. For each it answers whether it could be read, and which of the texts are in it. The daemon doesn't trust these answers beyond that: a user can only mislead their own search.
   - Landlock lets it read files and nothing else, and seccomp only allows the system calls for that and for threads: no sockets, signals or other programs. If any of this fails, the search is an error.
   - It only opens regular files on the indexed file system, without following links (`open.rs`), and reads them in pieces (`content.rs`).
-  - It is killed when the search is cancelled. The search keeps its slot until the process is gone.
+  - It is killed when the search is done or cancelled. The search keeps its slot until the process is gone. If the daemon isn't allowed to kill it, the closed pipes make it end by itself.
   - When root itself asks, the helper stays root, with only the capability to read every file.
 - **The index is let go** between blocks of entries, and while files are read or a reply is sent. A slow search or client no longer keeps the others waiting. `search_with` became `filter` and `rank` for this.
 - **Limits** on the length and nesting of a query, on `regex:` and `content:` terms, on years, and on searches at once per user (`slots.rs`). They are listed in [docs/protocol.md](docs/protocol.md#connection-limits).
@@ -84,4 +84,4 @@ These are still there, and could be removed.
 | Feature | Code | Program | What else it would save |
 |---|---|---|---|
 | Indexing network shares | about 160 lines | 42 KB | A thread that lists the shares every 3 hours. Local disks don't need it. Without it, files on a NAS can't be found. |
-| Searching in files (`content:`) | about 380 lines, without tests | not measured | The right to become any user (`CAP_SETUID`, `CAP_SETGID`), and the helper process. |
+| Searching in files (`content:`) | about 380 lines, without tests | not measured | The right to become any user (`CAP_SETUID`, `CAP_SETGID`) and to end their processes (`CAP_KILL`), and the helper process. |

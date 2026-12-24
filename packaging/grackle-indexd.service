@@ -21,8 +21,9 @@ ProtectHome=read-only
 PrivateNetwork=yes
 NoNewPrivileges=yes
 # SYS_ADMIN: fanotify on whole file systems; DAC_READ_SEARCH: scan and open by handle;
-# SETUID/SETGID: `content:` reads files in a helper process, which becomes the asking user first
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID
+# SETUID/SETGID: `content:` reads files in a helper process, which becomes the asking user first;
+# KILL: ending that helper, which isn't root's any more
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL
 # any local user can query: bound what a flood of requests could cost
 MemoryHigh=1G
 MemoryMax=3G

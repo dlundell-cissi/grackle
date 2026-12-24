@@ -92,7 +92,10 @@ What has been done, oldest first. The newest step goes at the end.
    - The limits are written directly with the kernel's interfaces, without `bubblewrap` or new dependencies. They are required: without Landlock, `content:` is an error.
    - If the user ends the helper, the search is an error, so that half a result doesn't look complete.
    - The tests with several users run the daemon as root of a user namespace, and are skipped where that isn't possible. They fail, as they should, if the switch of user, the groups or the killing is taken out.
-   - Tried on a private copy with 300,000 files and several users, and with the same limits on capabilities as the service. Not tried as the installed service yet.
+   - Tried on a private copy with 300,000 files and several users.
+25. **`content:` searches finish in the installed service.** They never did: the service had no right to end a process of another user, so the daemon waited for its helper for good. Two of those took both of a user's places, and later searches waited for them.
+   - The unit now has `CAP_KILL`. The daemon also closes the pipes before it waits, so the helper ends by itself when the unit is an old one.
+   - The tests ran the daemon as a root without limits, which hid this. Those with several users now take the capabilities from the unit file itself.
 
 ## Later
 

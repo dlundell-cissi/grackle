@@ -38,8 +38,8 @@ const STOPPED_AT: [&str; 4] = ["", "taking on the user's rights", "Landlock", "s
 
 pub struct Helper {
     child: Child,
-    to: ChildStdin,
-    from: ChildStdout,
+    /// To it and from it. None only while it is dropped.
+    pipes: Option<(ChildStdin, ChildStdout)>,
 }
 
 impl Helper {
@@ -55,8 +55,9 @@ impl Helper {
             .stderr(Stdio::null())
             .spawn()?;
         let (to, from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-        let mut helper = Helper { child, to, from };
-        for fd in [helper.to.as_raw_fd(), helper.from.as_raw_fd()] {
+        let fds = [to.as_raw_fd(), from.as_raw_fd()];
+        let mut helper = Helper { child, pipes: Some((to, from)) };
+        for fd in fds {
             // SAFETY: a plain flag on descriptors that are ours
             if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
                 return Err(io::Error::last_os_error());
@@ -107,6 +108,7 @@ impl Helper {
     /// Send all of `out` and receive `want` bytes, both at once so that neither side waits for the
     /// other for good.
     fn exchange(&mut self, mut out: &[u8], want: usize, cancel: &AtomicBool) -> io::Result<Vec<u8>> {
+        let (to, from) = self.pipes.as_mut().unwrap();
         let mut got = vec![0; want];
         let mut n = 0;
         while !out.is_empty() || n < want {
@@ -115,13 +117,13 @@ impl Helper {
             }
             let mut fds = [
                 // a negative descriptor is skipped
-                libc::pollfd { fd: if out.is_empty() { -1 } else { self.to.as_raw_fd() }, events: libc::POLLOUT, revents: 0 },
-                libc::pollfd { fd: self.from.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: if out.is_empty() { -1 } else { to.as_raw_fd() }, events: libc::POLLOUT, revents: 0 },
+                libc::pollfd { fd: from.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             ];
             // SAFETY: two valid pollfds. The timeout is how late a cancelled search can notice
             unsafe { libc::poll(fds.as_mut_ptr(), 2, 10) };
             if fds[1].revents != 0 {
-                match self.from.read(&mut got[n..]) {
+                match from.read(&mut got[n..]) {
                     Ok(0) => return Err(io::Error::other("the helper has stopped")),
                     Ok(more) => n += more,
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
@@ -129,7 +131,7 @@ impl Helper {
                 }
             }
             if fds[0].revents != 0 {
-                match self.to.write(out) {
+                match to.write(out) {
                     Ok(sent) => out = &out[sent..],
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                     Err(e) => return Err(e),
@@ -144,7 +146,10 @@ impl Helper {
 /// that a disk that doesn't answer can't collect them.
 impl Drop for Helper {
     fn drop(&mut self) {
+        // this needs CAP_KILL, because the helper isn't root's. Without it, the closed pipes make the
+        // helper stop by itself, after the files that it is reading
         let _ = self.child.kill();
+        self.pipes = None;
         let _ = self.child.wait();
     }
 }

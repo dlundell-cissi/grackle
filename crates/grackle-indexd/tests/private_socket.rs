@@ -36,8 +36,35 @@ struct Daemon {
 
 impl Daemon {
     fn start(dir: &Path) -> Daemon {
+        Daemon::start_as(dir, Command::new(env!("CARGO_BIN_EXE_grackle-indexd")))
+    }
+
+    /// As root, with only the capabilities that the systemd unit leaves it, and without those in
+    /// `less`. What works for a root that may do everything can fail in the service.
+    fn start_as_service(dir: &Path, less: &[&str]) -> Daemon {
+        use std::os::unix::process::CommandExt;
+        const NUMBERS: [(&str, i32); 5] =
+            [("CAP_DAC_READ_SEARCH", 2), ("CAP_KILL", 5), ("CAP_SETGID", 6), ("CAP_SETUID", 7), ("CAP_SYS_ADMIN", 21)];
+        let unit = include_str!("../../../packaging/grackle-indexd.service");
+        let line = unit.lines().find_map(|l| l.strip_prefix("CapabilityBoundingSet=")).unwrap();
+        let number = |name: &str| NUMBERS.iter().find(|n| n.0 == name).unwrap_or_else(|| panic!("{name}")).1;
+        let keep: Vec<i32> = line.split_whitespace().filter(|c| !less.contains(c)).map(number).collect();
+        let mut c = Command::new(env!("CARGO_BIN_EXE_grackle-indexd"));
+        let limit = move || unsafe {
+            for cap in (0..64).filter(|cap| !keep.contains(cap)) {
+                libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0); // fails for numbers that don't exist
+            }
+            libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+            Ok(())
+        };
+        // SAFETY: only system calls, between fork and exec
+        unsafe { c.pre_exec(limit) };
+        Daemon::start_as(dir, c)
+    }
+
+    fn start_as(dir: &Path, mut command: Command) -> Daemon {
         let sock = dir.join("sock");
-        let child = Command::new(env!("CARGO_BIN_EXE_grackle-indexd"))
+        let child = command
             .arg("--no-watch")
             .env("GRACKLE_ROOT", dir.join("files"))
             .env("GRACKLE_SOCK", &sock)
@@ -253,7 +280,9 @@ fn connect_as_user(sock: &Path) -> UnixStream {
             assert_eq!(libc::syscall(libc::SYS_setgroups, GROUPS.len(), GROUPS.as_ptr()), 0);
             assert_eq!(libc::syscall(libc::SYS_setresgid, USER, USER, USER), 0);
             assert_eq!(libc::syscall(libc::SYS_setresuid, USER, USER, USER), 0);
-            UnixStream::connect(sock).unwrap()
+            let stream = UnixStream::connect(sock).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap(); // a failure, not a hang
+            stream
         };
         s.spawn(connect).join().unwrap()
     })
@@ -263,6 +292,45 @@ fn names(paths: &[String]) -> String {
     paths.iter().map(|p| p.rsplit('/').next().unwrap()).collect::<Vec<_>>().join(" ")
 }
 
+/// The helper isn't root's, so root alone doesn't give the daemon the right to end it. The service
+/// once waited for it for good, after every search.
+#[test]
+fn the_service_can_end_helpers_of_others() {
+    if !in_namespace("the_service_can_end_helpers_of_others") {
+        return;
+    }
+    let f = Folder::new("service", &["alpha.txt"]);
+    // more searches than a user can have at once, so none of them may leave anything behind
+    let search = |d: &Daemon| {
+        for _ in 0..3 {
+            let r = ask(&connect_as_user(&d.sock), r#"{"q":"content:alpha"}"#).expect("an answer in time");
+            assert_eq!((r.error, r.total), (None, 1));
+        }
+        d.wait_for_helpers(false);
+    };
+    // with the unit of an older version there is no CAP_KILL; the helper then ends by itself
+    let d = Daemon::start_as_service(&f.0, &["CAP_KILL"]);
+    d.search("alpha");
+    search(&d);
+    d.stop();
+
+    slow_files(&f);
+    let d = Daemon::start_as_service(&f.0, &[]);
+    while d.search("2999.img").is_empty() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for signal in [0, libc::SIGSTOP, 0] {
+        let mut s = connect_as_user(&d.sock);
+        s.write_all(b"{\"q\":\"content:nowhere\"}\n").unwrap();
+        let pid = d.wait_for_helpers(true)[0];
+        assert_eq!(unsafe { libc::kill(pid as i32, signal) }, 0);
+        drop(s);
+        d.wait_for_helpers(false);
+    }
+    let r = ask(&connect_as_user(&d.sock), r#"{"q":"ext:txt content:alpha"}"#).expect("an answer in time");
+    assert_eq!((r.error, r.total), (None, 1));
+}
+
 #[test]
 fn the_helper_is_the_caller() {
     if !in_namespace("the_helper_is_the_caller") {
@@ -270,7 +338,7 @@ fn the_helper_is_the_caller() {
     }
     let f = Folder::new("caller", &["alpha.txt"]);
     slow_files(&f);
-    let d = Daemon::start(&f.0);
+    let d = Daemon::start_as_service(&f.0, &[]);
     d.search("alpha");
     let mut s = connect_as_user(&d.sock);
     s.write_all(b"{\"q\":\"content:nowhere\"}\n").unwrap();
@@ -309,7 +377,7 @@ fn root_only_files_never_match() {
     // one that only a supplementary group gives access to
     mode(&file("group.txt"), 0o640);
     std::os::unix::fs::chown(file("group.txt"), Some(0), Some(GROUPS[1])).unwrap();
-    let d = Daemon::start(&f.0);
+    let d = Daemon::start_as_service(&f.0, &[]);
     d.search("open");
     let as_user = |q: &str| {
         let r = ask(&connect_as_user(&d.sock), &serde_json::to_string(&query(q)).unwrap()).unwrap();

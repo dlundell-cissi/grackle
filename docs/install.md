@@ -93,12 +93,13 @@ sudo systemctl daemon-reload
 
 ## What the service may do
 
-The unit keeps all the limits of Kestrel's. It sees the system read-only, has no network, can't gain new privileges, and has four capabilities:
+The unit keeps all the limits of Kestrel's. It sees the system read-only, has no network, can't gain new privileges, and has five capabilities:
 
 | Capability | For |
 |---|---|
 | `CAP_SYS_ADMIN` | following changes on whole file systems (fanotify) |
 | `CAP_DAC_READ_SEARCH` | listing every folder |
 | `CAP_SETUID`, `CAP_SETGID` | starting the helper that reads files for `content:`; it becomes the user who searches, and has no capabilities |
+| `CAP_KILL` | ending that helper when a search is done or cancelled. Being root isn't enough, because the helper isn't root's |
 
 Any local user can connect to `/run/grackle/sock`, and only gets files that they could have found themselves.
