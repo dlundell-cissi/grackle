@@ -13,6 +13,7 @@ mod place;
 mod question;
 mod settings;
 mod state;
+mod table;
 mod text;
 mod theme;
 mod units;

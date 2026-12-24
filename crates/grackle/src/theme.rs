@@ -208,6 +208,13 @@ fn apply_to_kit(theme: &Theme, dark: bool, cx: &mut App) {
         t.ring = c.progress.into();
         t.selection = c.text_selected.into();
         t.caret = c.strong_text.into();
+        // the rows and the sorted column have their own backgrounds
+        t.table = gpui::transparent_black();
+        t.table_hover = gpui::transparent_black();
+        t.table_head = c.window.into();
+        t.table_head_foreground = c.text.into();
+        // between the headers; the rows have none
+        t.table_row_border = c.border.into();
         // the button that Enter presses
         t.button_primary = c.row_focused.into();
         t.button_primary_hover = c.row_selected.into();

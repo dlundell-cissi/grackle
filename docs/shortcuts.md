@@ -126,6 +126,6 @@ New in the 1.5 list, or without a use in Grackle, and left out as well:
 - Ctrl+Shift+Z: the undo history
 - Ctrl+Shift+U: the index journal
 - Ctrl+Shift+E: reads extended information. Grackle's sizes and dates come from the index, or are read for the rows on screen
-- Left and Right in the results, also with Shift, Ctrl or both: scroll sideways and move between thumbnails. Grackle's columns always fit the window
+- Left and Right in the results, also with Shift, Ctrl or both: scroll sideways and move between thumbnails. Grackle's columns fit the window unless they are made wider, and then the mouse scrolls them
 
 A key that opens Grackle from anywhere is set in the desktop's own settings.

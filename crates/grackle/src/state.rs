@@ -1,7 +1,7 @@
 //! What Grackle remembers between runs: the window, the columns and the last searches. It isn't meant to be edited;
 //! what the user can choose is in settings.rs.
 
-use crate::columns::{Column, Columns};
+use crate::columns::{Column, Columns, MIN_WIDTH, Widths};
 use gpui::Global;
 use std::fmt::Display;
 use std::fs;
@@ -21,6 +21,7 @@ pub struct State {
     /// Only where the desktop tells a window its place, so not on Wayland.
     pub position: Option<(f32, f32)>,
     pub columns: Columns,
+    pub widths: Widths,
     /// The last searches, the newest first.
     history: Vec<String>,
 }
@@ -32,6 +33,7 @@ impl Default for State {
             height: 650.,
             position: None,
             columns: Columns::default(),
+            widths: Widths::default(),
             history: Vec::new(),
         }
     }
@@ -88,25 +90,29 @@ impl State {
         }
 
         let none = Table::new();
-        let window = match table.get("window") {
+        let [window, widths] = ["window", "widths"].map(|name| match table.get(name) {
             None => &none,
-            Some(Value::Table(window)) => window,
+            Some(Value::Table(table)) => table,
             Some(_) => {
-                warn("\"window\" is not a table");
+                warn(&format!("\"{name}\" is not a table"));
                 &none
             }
-        };
-        let mut number = |key: &str, min: f64| {
-            let value = window.get(key)?;
+        });
+        let mut number_in = |table: &Table, name: &str, key: &str, min: f64| {
+            let value = table.get(key)?;
             let found = value
                 .as_float()
                 .or(value.as_integer().map(|i| i as f64))
                 .filter(|n| (min..=32_767.).contains(n));
             if found.is_none() {
-                warn(&format!("\"window.{key}\" is not a usable number"));
+                warn(&format!("\"{name}.{key}\" is not a usable number"));
             }
             found.map(|n| n as f32)
         };
+        for column in Column::ALL {
+            state.widths.set(column, number_in(widths, "widths", column.key(), MIN_WIDTH.into()));
+        }
+        let mut number = |key: &str, min: f64| number_in(window, "window", key, min);
         if let Some(width) = number("width", 1.) {
             state.width = width;
         }
@@ -125,9 +131,11 @@ impl State {
             window.insert("y".into(), number(y));
         }
         let columns: Vec<_> = self.columns.iter().map(Column::key).collect();
+        let widths = Column::ALL.into_iter().filter_map(|c| Some((c.key().to_string(), number(self.widths.get(c)?))));
         let rest = Table::from_iter([
             ("columns".to_string(), Value::from(columns)),
             ("history".to_string(), Value::from(self.history.clone())),
+            ("widths".to_string(), Table::from_iter(widths).into()),
             ("window".to_string(), window.into()),
         ]);
         format!("version = {VERSION}\n{rest}")
@@ -290,6 +298,7 @@ pub mod tests {
         let mut store = file.store();
         store.change(|s| (s.width, s.height, s.position) = (1200., 700., Some((-30., 40.))));
         store.change(|s| s.columns = [Column::Type, Column::Created].into_iter().collect());
+        store.change(|s| s.widths.set(Column::Path, Some(321.)));
         store.record("ext:pdf \"annual report\"");
         store.record("C:\\år\t'x'");
         assert_eq!(file.store().state(), store.state());

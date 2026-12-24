@@ -1,7 +1,6 @@
 //! The columns of the results: which there are, which are shown, and what the daemon can't tell about
 //! a file.
 
-use gpui::{Div, prelude::*, px};
 use grackle_index::Sort;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -77,19 +76,52 @@ impl Column {
         matches!(self, Column::Size | Column::Modified)
     }
 
-    /// Gives `d` the width of this column, the same in the header, the rows and the background. Only
-    /// the columns that are shown decide the widths, never what is in them.
-    pub fn sized(self, d: Div) -> Div {
-        let d = d.px(px(8.)).overflow_hidden().whitespace_nowrap();
-        let width = match self {
-            // these two share what is left. When that gets too little, the others shrink
-            Column::Name | Column::Path => return d.flex_1().min_w(px(100.)),
-            Column::Extension => 100.,
-            Column::Type => 130.,
-            Column::Size => 120.,
-            Column::Modified | Column::Created | Column::Accessed => 150.,
+    /// None for the two that share what the others leave.
+    fn width(self) -> Option<f32> {
+        match self {
+            Column::Name | Column::Path => None,
+            Column::Extension => Some(100.),
+            Column::Type => Some(130.),
+            Column::Size => Some(120.),
+            Column::Modified | Column::Created | Column::Accessed => Some(150.),
+        }
+    }
+}
+
+/// No column gets narrower.
+pub const MIN_WIDTH: f32 = 40.;
+/// Name and Path only get narrower than this if the user makes them so.
+const MIN_SHARE: f32 = 100.;
+
+/// The widths that the user chose. A column without one gets what fits.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Widths([Option<f32>; Column::ALL.len()]);
+
+impl Widths {
+    pub fn get(&self, column: Column) -> Option<f32> {
+        self.0[column as usize]
+    }
+
+    pub fn set(&mut self, column: Column, width: Option<f32>) {
+        self.0[column as usize] = width;
+    }
+
+    /// The widths of `columns` in a window that has `room` for them. Only which columns are shown
+    /// decides them, never what is in them.
+    pub fn fit(&self, columns: &[Column], room: f32) -> Vec<f32> {
+        let free = columns.iter().filter(|c| self.get(**c).is_none());
+        let shares = free.clone().filter(|c| c.width().is_none()).count() as f32;
+        let others: f32 = free.filter_map(|c| c.width()).sum();
+        let left = room - columns.iter().filter_map(|c| self.get(*c)).sum::<f32>();
+        // when it gets too little for all, the others shrink
+        let scale = if others > 0. {
+            ((left - shares * MIN_SHARE) / others).clamp(0.4, 1.)
+        } else {
+            1.
         };
-        d.flex_grow_0().flex_shrink_1().flex_basis(px(width)).min_w_0()
+        let share = ((left - others * scale) / shares.max(1.)).max(MIN_SHARE);
+        let width = |c: &Column| self.get(*c).or(c.width().map(|w| w * scale)).unwrap_or(share);
+        columns.iter().map(width).collect()
     }
 }
 
@@ -168,6 +200,21 @@ mod tests {
         );
         assert_eq!(Columns::from_iter([]).iter().collect::<Vec<_>>(), [Column::Name]);
         assert!(Column::ALL.iter().enumerate().all(|(i, c)| *c as usize == i));
+    }
+
+    #[test]
+    fn widths() {
+        use Column::*;
+        let mut own = Widths::default();
+        let columns = [Name, Path, Size, Modified];
+        assert_eq!(own.fit(&columns, 870.), [300., 300., 120., 150.]);
+        assert_eq!(own.fit(&columns, 335.), [100., 100., 60., 75.]);
+        assert_eq!(own.fit(&columns, 10.), [100., 100., 48., 60.], "the window scrolls sideways");
+        own.set(Name, Some(500.));
+        assert_eq!(own.fit(&columns, 870.), [500., 100., 120., 150.]);
+        own.set(Path, Some(50.));
+        assert_eq!(own.fit(&columns, 1000.), [500., 50., 120., 150.], "nothing fills the window");
+        assert_eq!(own.fit(&[Name], 1000.), [500.]);
     }
 
     #[test]

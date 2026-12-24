@@ -3,7 +3,7 @@
 use crate::activation::{Display, Presses};
 use crate::client::{Cancel, Conn, Error, Progress};
 use crate::clipboard;
-use crate::columns::{Column, Columns, Dates};
+use crate::columns::{Column, Columns, Dates, Widths};
 use crate::files;
 use crate::frame;
 use crate::input::{Edit, SearchInput};
@@ -12,34 +12,43 @@ use crate::place;
 use crate::question::Question;
 use crate::settings::Settings;
 use crate::state::Store;
+use crate::table::{ListScroll, Rows};
 use crate::text;
 use crate::theme;
 use ashpd::WindowIdentifier;
 use gpui::{
-    Action, AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle,
-    KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText,
-    Subscription, Task, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, relative, svg,
+    Action, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle,
+    HitboxBehavior, Hsla, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    StyledText, Subscription, Task, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, relative,
+    svg,
 };
-use gpui_kit::component::WindowExt;
 use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::table::{DataTable, TableState};
+use gpui_kit::component::{FocusableExt, Sizable, Size, WindowExt};
 use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SEARCH_H: f32 = 38.;
 const HEADER_H: f32 = 30.;
 const STATUS_H: f32 = 28.;
+/// Of the results, before `row_h` rounds it.
 const ROW_H: f32 = 25.;
 const SCROLLBAR_W: f32 = 14.;
 /// Around the search entry.
 const SEARCH_PADDING: f32 = 4.;
 /// A row in the list of recent searches.
 const RECENT_H: f32 = 27.;
-const MIN_THUMB_H: f64 = 28.;
+const MIN_THUMB_H: f32 = 28.;
+/// Between the scroll bar's thumb and its edges.
+const THUMB_GAP: f32 = 4.;
 /// Between the mouse and the tooltip.
 const TOOLTIP_GAP: f32 = 16.;
 
@@ -76,8 +85,8 @@ actions!(
 
 pub fn bind_keys(cx: &mut App) {
     // what the focused one of the two does with a key, and what works in both. "Input" is the text
-    // field itself: named here, so that these keys win over its own
-    let (entry, list, c) = (Some("SearchInput > Input"), Some("Results"), Some("Grackle"));
+    // field itself and "DataTable" the table: named here, so that these keys win over their own
+    let (entry, list, c) = (Some("SearchInput > Input"), Some("Results > DataTable"), Some("Grackle"));
     // alone, and with Shift, Ctrl and both
     let ways = [How::Select, How::Extend, How::Move, How::Add];
     let moves = [
@@ -319,10 +328,13 @@ pub struct SearchView {
     input: Entity<SearchInput>,
     /// What is in it, as of the last edit.
     typed: SharedString,
-    /// Of the results. The search entry has its own.
+    /// Shows the results.
+    table: Entity<TableState<Rows>>,
+    /// The table's focus. The search entry has its own.
     list: FocusHandle,
     /// This window's own. The state can change when another window has saved.
     columns: Columns,
+    widths: Widths,
     dates: FileDates,
     /// One that the daemon can sort by.
     sort: Column,
@@ -340,8 +352,8 @@ pub struct SearchView {
     /// Of the search under way.
     progress: Progress,
     /// First visible row, with fraction. Pixels won't do: GPUI's are f32, which can't address
-    /// single pixels in a list of a million rows.
-    top: f64,
+    /// single pixels in a list of a million rows. The scroll bar changes it too.
+    top: Rc<Cell<f64>>,
     /// The row that the keys start from. Selected too, unless `marked` says otherwise.
     cursor: Option<usize>,
     /// Exactly the files that are selected. None = only the one at the cursor.
@@ -357,8 +369,6 @@ pub struct SearchView {
     marking: Option<Task<()>>,
     /// A key that was pressed meanwhile. It is meant for all of those files.
     queued: Option<Command>,
-    /// While the scrollbar is dragged: where on the thumb it was grabbed.
-    drag: Option<f64>,
     menu: Option<OpenedMenu>,
     /// Why the last command from the menu failed.
     notice: Option<String>,
@@ -404,11 +414,24 @@ impl SearchView {
                 this.record(cx);
             }
         });
+        let rows = Rows {
+            view: cx.weak_entity(),
+            columns: Vec::new(),
+            widths: Vec::new(),
+            first: 0,
+            count: 0,
+        };
+        let table = cx.new(|cx| {
+            let table = TableState::new(rows, window, cx);
+            table.row_selectable(false).col_selectable(false).col_movable(false)
+        });
         let mut this = SearchView {
             typed: input.read(cx).text(cx),
             input,
-            list: cx.focus_handle(),
+            list: table.focus_handle(cx),
+            table,
             columns: cx.global::<Store>().state().columns,
+            widths: cx.global::<Store>().state().widths,
             dates: FileDates::default(),
             sort: Column::Name,
             desc: false,
@@ -421,7 +444,7 @@ impl SearchView {
             slow: None,
             searching: false,
             progress: Progress::default(),
-            top: 0.,
+            top: Rc::default(),
             cursor: None,
             marked: None,
             anchor: None,
@@ -430,7 +453,6 @@ impl SearchView {
             window: Window::window_handle(window),
             marking: None,
             queued: None,
-            drag: None,
             menu: None,
             notice: None,
             renaming: None,
@@ -478,7 +500,7 @@ impl SearchView {
         let progress = Progress::default();
         self.progress = progress.clone();
 
-        let page = if keep { self.top as usize / PAGE } else { 0 };
+        let page = if keep { self.top.get() as usize / PAGE } else { 0 };
         let req = Request {
             q: self.input.read(cx).text(cx).to_string(),
             sort: self.sort.sort().unwrap_or_default(),
@@ -534,7 +556,7 @@ impl SearchView {
                 self.error = None;
                 self.failures = 0;
                 if !keep {
-                    self.top = 0.;
+                    self.top.set(0.);
                     self.set_selected(None);
                 }
                 self.cursor = self.cursor.filter(|s| *s < resp.total);
@@ -701,8 +723,17 @@ impl SearchView {
         self.results.as_ref().map_or(0, |r| r.total)
     }
 
+    fn scroll(&self, window: &Window) -> ListScroll {
+        ListScroll {
+            top: self.top.clone(),
+            total: self.total(),
+            height: self.list_height(window),
+            row: row_h(window).into(),
+        }
+    }
+
     fn scroll_to(&mut self, top: f64, window: &Window, cx: &mut Context<Self>) {
-        self.top = top.clamp(0., max_top(self.total(), list_height(window)));
+        self.top.set(top.clamp(0., self.scroll(window).max()));
         cx.notify();
     }
 
@@ -723,8 +754,8 @@ impl SearchView {
     }
 
     fn scroll_to_row(&mut self, ix: usize, window: &Window, cx: &mut Context<Self>) {
-        let visible = list_height(window) / ROW_H as f64;
-        let top = self.top.min(ix as f64).max((ix + 1) as f64 - visible);
+        let visible = self.list_height(window) / row_h(window) as f64;
+        let top = self.top.get().min(ix as f64).max((ix + 1) as f64 - visible);
         self.scroll_to(top, window, cx);
     }
 
@@ -753,7 +784,7 @@ impl SearchView {
             self.list.focus(window, cx);
         }
         let Some(last) = self.total().checked_sub(1) else { return };
-        let page = (list_height(window) / ROW_H as f64).max(1.) as isize;
+        let page = (self.list_height(window) / row_h(window) as f64).max(1.) as isize;
         let by = |n| self.cursor.map_or(0, |c| c.saturating_add_signed(n)).min(last);
         let ix = match to {
             To::Up => by(-1),
@@ -943,7 +974,7 @@ impl SearchView {
         } else {
             self.list.focus(window, cx);
             if self.cursor.is_none() {
-                self.select(self.top.ceil() as usize, window, cx);
+                self.select(self.top.get().ceil() as usize, window, cx);
             }
         }
     }
@@ -1058,6 +1089,7 @@ impl SearchView {
         cx.global_mut::<Store>().change(|s| {
             (s.width, s.height) = (b.size.width.into(), b.size.height.into());
             s.position = position;
+            s.widths = self.widths;
         });
     }
 
@@ -1197,7 +1229,8 @@ impl SearchView {
     fn open_menu_at_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.cursor else { return };
         self.scroll_to_row(ix, window, cx);
-        let y = frame::insets(window).0 + SEARCH_H + HEADER_H + ((ix as f64 - self.top) as f32 + 1.) * ROW_H;
+        let list = frame::insets(window).0 + SEARCH_H + HEADER_H;
+        let y = list + ((ix + 1) as f64 - self.top.get()) as f32 * row_h(window);
         self.open_menu(point(frame::area(window).left() + px(24.), px(y)), window, cx);
     }
 
@@ -1530,7 +1563,7 @@ impl SearchView {
         }
         // the keys and the menu need a row to start from
         if self.cursor.is_none() {
-            self.select(self.top.ceil() as usize, window, cx);
+            self.select(self.top.get().ceil() as usize, window, cx);
         }
         self.mark(q, |_| true, window, cx);
     }
@@ -1622,65 +1655,82 @@ impl SearchView {
         true
     }
 
-    fn on_wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_rename(window, cx);
-        let rows = f32::from(e.delta.pixel_delta(px(ROW_H)).y) / ROW_H;
-        self.scroll_to(self.top - rows as f64, window, cx);
-    }
-
-    fn on_scrollbar_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_rename(window, cx);
-        let thumb = Thumb::new(self.top, self.total(), list_height(window));
-        let y = list_y(e.position.y, window);
-        let on_thumb = (thumb.y..thumb.y + thumb.h).contains(&y);
-        self.drag = Some(if on_thumb { y - thumb.y } else { thumb.h / 2. });
-        self.drag_to(y, window, cx);
-    }
-
-    /// Follows the drag wherever the pointer goes. An element's own `on_mouse_move` is only called
-    /// while the pointer is over the element, so it would stop at the edge of the window.
-    fn drag_listener(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Gets the wheel before the table does, which would scroll by itself.
+    fn wheel_listener(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         canvas(
-            |_, _, _| (),
-            move |_, _, window, _| {
-                let moved = view.clone();
-                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture {
-                        moved.update(cx, |this, cx| this.on_drag_move(e, window, cx));
-                    }
-                });
-                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                        view.update(cx, |this, cx| this.end_drag(cx));
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                    let row = row_h(window);
+                    let delta = e.delta.pixel_delta(px(row));
+                    // sideways is for the table
+                    if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) && delta.y.abs() >= delta.x.abs() {
+                        cx.stop_propagation();
+                        view.update(cx, |this, cx| {
+                            this.cancel_rename(window, cx);
+                            this.scroll_to(this.top.get() - f32::from(delta.y / row) as f64, window, cx);
+                        });
                     }
                 });
             },
         )
         .absolute()
-        .size_0()
+        .inset_0()
     }
 
-    fn on_drag_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !e.dragging() {
-            self.end_drag(cx);
-        }
-        self.drag_to(list_y(e.position.y, window), window, cx);
+    /// The width that the columns can have together.
+    fn room(window: &Window) -> f32 {
+        frame::width(window) - SCROLLBAR_W
     }
 
-    fn end_drag(&mut self, cx: &mut Context<Self>) {
-        if self.drag.take().is_some() {
-            cx.notify(); // the thumb gets its normal colour back
-        }
+    /// Whether the columns are too wide for the window.
+    fn too_wide(&self, window: &Window) -> bool {
+        let columns: Vec<_> = self.columns.iter().collect();
+        // half a pixel is only rounding
+        self.widths.fit(&columns, Self::room(window)).iter().sum::<f32>() > Self::room(window) + 0.5
     }
 
-    fn drag_to(&mut self, y: f64, window: &Window, cx: &mut Context<Self>) {
-        let Some(grab) = self.drag else { return };
-        let height = list_height(window);
-        let thumb = Thumb::new(self.top, self.total(), height);
-        if height > thumb.h {
-            self.scroll_to((y - grab) / (height - thumb.h) * max_top(self.total(), height), window, cx);
-        }
+    /// The parts around the list have fixed heights, so its height follows from the window's.
+    fn list_height(&self, window: &Window) -> f64 {
+        let (above, below) = frame::insets(window);
+        let bar = if self.too_wide(window) { SCROLLBAR_W } else { 0. };
+        (f32::from(window.viewport_size().height) - above - below - SEARCH_H - HEADER_H - bar - STATUS_H).max(0.) as f64
+    }
+
+    /// Give a column the width that fits again.
+    pub fn reset_width(&mut self, column: Column, cx: &mut Context<Self>) {
+        self.widths.set(column, None);
+        cx.notify();
+    }
+
+    /// Give the table the rows in view and the widths of the columns.
+    fn update_table(&mut self, rows: Range<usize>, window: &Window, cx: &mut Context<Self>) {
+        let table = self.table.clone();
+        table.update(cx, |table, cx| {
+            let columns: Vec<_> = self.columns.iter().collect();
+            if table.delegate().columns == columns {
+                let given = &table.delegate().widths;
+                let resized = (0..columns.len()).find(|ix| table.col_width(*ix).is_some_and(|w| w != px(given[*ix])));
+                if let Some(ix) = resized {
+                    // Its edge follows the mouse, so what is to the left has to stay as it is.
+                    for (column, width) in columns.iter().zip(given).take(ix) {
+                        self.widths.set(*column, Some(*width));
+                    }
+                    self.widths.set(columns[ix], table.col_width(ix).map(f32::from));
+                }
+            }
+            let widths = self.widths.fit(&columns, Self::room(window));
+            let delegate = table.delegate_mut();
+            (delegate.first, delegate.count) = (rows.start, rows.len());
+            if (&delegate.columns, &delegate.widths) != (&columns, &widths) {
+                (delegate.columns, delegate.widths) = (columns, widths);
+                table.refresh(cx);
+            }
+            // the rows above are not in the table, so it only scrolls by a part of a row
+            let part = px(-(self.top.get().fract() * row_h(window) as f64) as f32);
+            table.vertical_scroll_handle.0.borrow().base_handle.set_offset(point(px(0.), part));
+        });
     }
 
     fn render_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1794,114 +1844,121 @@ impl SearchView {
         )
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = theme::colors(cx);
+    /// What is behind the titles of the columns.
+    pub fn render_header(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
-            .h(px(HEADER_H))
-            .flex_none()
-            .flex()
-            .border_b_1()
-            .border_color(c.border)
+            .id("header")
+            // the keyboard stays where it is
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, e: &MouseDownEvent, w, cx| this.open_column_menu(e.position, w, cx)),
+                cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    cx.stop_propagation();
+                    this.open_column_menu(e.position, w, cx);
+                }),
             )
-            .children(self.columns.iter().map(|column| {
-                let sorted = self.sort == column;
-                let arrow = if self.desc { "▾" } else { "▴" };
-                column
-                    .sized(div())
-                    .id(column.title())
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .when(column == Column::Size, |d| d.justify_end())
-                    .border_r_1()
-                    .border_color(c.border)
-                    .when(sorted, |d| d.bg(c.header_sorted))
-                    .hover(|s| s.bg(c.hover))
-                    .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
-                    .child(column.title())
-                    .when(sorted, |d| d.child(div().text_color(c.dim_text).child(arrow)))
-            }))
-            .child(div().flex_none().w(px(SCROLLBAR_W)))
     }
 
-    fn render_row(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let found = self.results.as_ref().and_then(|r| Some((r, r.hit(ix)?)));
+    pub fn render_title(&self, column: Column, cx: &mut Context<Self>) -> Stateful<Div> {
+        let c = theme::colors(cx);
+        let sorted = self.sort == column;
+        let arrow = if self.desc { "▾" } else { "▴" };
+        div()
+            .id(column.title())
+            .absolute()
+            .inset_0()
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .when(column == Column::Size, |d| d.justify_end())
+            .when(sorted, |d| d.bg(c.header_sorted))
+            .hover(|s| s.bg(c.hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
+            .child(column.title())
+            .when(sorted, |d| d.child(div().text_color(c.dim_text).child(arrow)))
+    }
+
+    fn is_selected(&self, ix: usize, hit: &Hit) -> bool {
+        match &self.marked {
+            Some(m) => m.has(&hit.path),
+            None => self.cursor == Some(ix),
+        }
+    }
+
+    /// A row without its cells.
+    pub fn render_row(&self, ix: usize, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let hit = self.results.as_ref().and_then(|r| r.hit(ix));
         // named after the file, so that a tooltip goes when another file takes the row
-        let id = found.map_or(ix.into(), |(_, hit)| ElementId::from(hit.path.clone()));
-        // GPUI rounds a height by itself, so at a scale such as 125% some rows would end a pixel
-        // before the next one. So each goes on until where the next begins.
-        let y = |ix: usize| window.pixel_snap(px(((ix as f64 - self.top) * ROW_H as f64) as f32));
-        let row = div().id(id).absolute().left_0().right_0().top(y(ix)).h(y(ix + 1) - y(ix)).flex().items_center();
-        let Some((r, hit)) = found else {
-            return row.into_any_element(); // its page is on the way
+        let id = hit.map_or(ix.into(), |hit| ElementId::from(hit.path.clone()));
+        let row = div().id(id).border_b_0();
+        let Some(hit) = hit else {
+            return row; // its page is on the way
         };
         let c = theme::colors(cx);
-        let (name, dir) = text::split_path(&hit.path);
-        let name = text::printable(name);
         let marked = self.marked.as_ref().is_some_and(|m| m.has(&hit.path));
         let at_cursor = self.cursor == Some(ix);
-        let selected = marked || at_cursor && self.marked.is_none();
-        let bold = HighlightStyle {
-            font_weight: Some(FontWeight::BOLD),
-            color: Some(if selected { c.match_selected } else { c.match_text }.into()),
-            ..Default::default()
-        };
-        let marks: Vec<_> = text::highlights(&name, &r.terms).into_iter().map(|m| (m, bold)).collect();
-        let (icon, tint) = if hit.dir { ("folder.svg", c.folder) } else { ("file.svg", c.file) };
-
         let path = SharedString::from(text::printable(&hit.path));
-        let dates = self.dates.known.get(&hit.path).map(|(_, dates)| *dates).unwrap_or_default();
-
-        row.when(selected, |d| {
+        let back = div().absolute().inset_0();
+        let back = if self.is_selected(ix, hit) {
             // a menu over the results leaves them as they are
-            d.bg(match (at_cursor, self.focus_handle(cx).is_focused(window)) {
+            back.bg(match (at_cursor, self.focus_handle(cx).is_focused(window)) {
                 (true, false) => c.row_focused,
                 (false, false) => c.row_selected,
                 (true, true) => c.row_focused_dim,
                 (false, true) => c.row_selected_dim,
             })
-        })
-        // the menu and a tooltip would lie over each other
-        .when(self.menu.is_none() && self.recent.is_none(), |d| {
-            d.tooltip(move |_, cx| cx.new(|_| PathTooltip(path.clone())).into())
-        })
-        .when(!selected, |d| d.hover(|s| s.bg(c.row_hover)))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| this.click_row(ix, e.modifiers, window, cx)),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                // a right click on one of several selected files is for all of them
-                if marked {
-                    this.cursor = Some(ix);
-                } else {
-                    this.set_selected(Some(ix));
+        } else {
+            back.group_hover("row", |s| s.bg(c.row_hover))
+        };
+
+        row.group("row")
+            // the focus is one thing and the selection another, so it shows on a selected row too
+            .child(back.when(at_cursor, |d| d.border_1().border_dashed().border_color(c.text)))
+            // the menu and a tooltip would lie over each other
+            .when(self.menu.is_none() && self.recent.is_none(), |d| {
+                d.tooltip(move |_, cx| cx.new(|_| PathTooltip(path.clone())).into())
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| this.click_row(ix, e.modifiers, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    // the table has a menu and a frame of its own for this
+                    cx.stop_propagation();
+                    this.table.update(cx, |table, cx| table.set_right_clicked_row(None, cx));
+                    // a right click on one of several selected files is for all of them
+                    if marked {
+                        this.cursor = Some(ix);
+                    } else {
+                        this.set_selected(Some(ix));
+                    }
+                    this.open_menu(e.position, window, cx);
+                }),
+            )
+            .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                if e.click_count() == 2 && !e.modifiers().modified() {
+                    this.run_on_selected(Command::Open, window, cx);
                 }
-                this.open_menu(e.position, window, cx);
-            }),
-        )
-        .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
-            if e.click_count() == 2 && !e.modifiers().modified() {
-                this.run_on_selected(Command::Open, window, cx);
-            }
-        }))
-        .child(
-            Column::Name
-                .sized(div())
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .child(svg().path(icon).size(px(16.)).flex_none().text_color(tint))
-                .child(match self.renaming.as_ref().filter(|r| r.path == hit.path) {
-                    Some(renaming) => div()
-                        .flex_1()
-                        .min_w_0()
+            }))
+    }
+
+    pub fn render_cell(&self, ix: usize, column: Column, cx: &App) -> Option<Div> {
+        let r = self.results.as_ref()?;
+        let hit = r.hit(ix)?;
+        let cell = div().size_full().px(px(8.)).flex().items_center();
+        let part = || div().flex_1().min_w_0();
+        let (name, dir) = text::split_path(&hit.path);
+        let dates = self.dates.known.get(&hit.path).map(|(_, dates)| *dates).unwrap_or_default();
+        let content = match column {
+            Column::Name => {
+                let c = theme::colors(cx);
+                let (icon, tint) = if hit.dir { ("folder.svg", c.folder) } else { ("file.svg", c.file) };
+                let icon = svg().path(icon).size(px(16.)).flex_none().text_color(tint);
+                let name = match self.renaming.as_ref().filter(|r| r.path == hit.path) {
+                    Some(renaming) => part()
                         .h(px(ROW_H - 4.))
                         .px(px(3.))
                         .bg(c.base)
@@ -1910,91 +1967,131 @@ impl SearchView {
                         // a click in it isn't one on the row
                         .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                         .child(renaming.input.clone()),
-                    None => div().flex_1().min_w_0().truncate().child(StyledText::new(name).with_highlights(marks)),
-                }),
-        )
-        .children(self.columns.iter().filter(|c| *c != Column::Name).map(|column| {
-            let cell = match column {
-                Column::Name => String::new(), // above
-                Column::Path => text::printable(dir),
-                Column::Extension => match text::kind(&hit.path, hit.dir) {
-                    text::Kind::File(ext) => text::printable(&ext),
-                    text::Kind::Folder => String::new(),
-                },
-                Column::Type => text::type_name(&text::kind(&hit.path, hit.dir)),
-                Column::Size => file_size(hit).map(text::size_kb).unwrap_or_default(),
-                Column::Modified => text::date(hit.mtime),
-                Column::Created => text::date(dates.created),
-                Column::Accessed => text::date(dates.accessed),
-            };
-            column.sized(div()).truncate().when(column == Column::Size, |d| d.text_right()).child(cell)
-        }))
-        // the focus is one thing and the selection another, so it shows on a selected row too
-        .when(at_cursor, |d| {
-            d.child(div().absolute().inset_0().border_1().border_dashed().border_color(c.text))
-        })
-        .into_any_element()
+                    None => {
+                        let color = if self.is_selected(ix, hit) { c.match_selected } else { c.match_text };
+                        let bold = HighlightStyle {
+                            font_weight: Some(FontWeight::BOLD),
+                            color: Some(color.into()),
+                            ..Default::default()
+                        };
+                        let name = text::printable(name);
+                        let marks: Vec<_> = text::highlights(&name, &r.terms).into_iter().map(|m| (m, bold)).collect();
+                        part().truncate().child(StyledText::new(name).with_highlights(marks))
+                    }
+                };
+                return Some(cell.gap(px(5.)).child(icon).child(name));
+            }
+            Column::Path => text::printable(dir),
+            Column::Extension => match text::kind(&hit.path, hit.dir) {
+                text::Kind::File(ext) => text::printable(&ext),
+                text::Kind::Folder => String::new(),
+            },
+            Column::Type => text::type_name(&text::kind(&hit.path, hit.dir)),
+            Column::Size => file_size(hit).map(text::size_kb).unwrap_or_default(),
+            Column::Modified => text::date(hit.mtime),
+            Column::Created => text::date(dates.created),
+            Column::Accessed => text::date(dates.accessed),
+        };
+        Some(cell.child(part().truncate().when(column == Column::Size, |d| d.text_right()).child(content)))
     }
 
     fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (total, height) = (self.total(), list_height(window));
         // the window or the result may have shrunk
-        self.top = self.top.clamp(0., max_top(total, height));
-        let first = self.top as usize;
-        let last = ((self.top + height / ROW_H as f64).ceil() as usize).min(total);
+        let scroll = self.scroll(window);
+        let top = self.top.get().clamp(0., scroll.max());
+        self.top.set(top);
+        let first = top as usize;
+        let last = ((top + scroll.height / scroll.row).ceil() as usize).min(scroll.total);
         self.fetch_visible(first, last, cx);
         self.fetch_dates(first, last, cx);
-        let rows: Vec<_> = (first..last).map(|ix| self.render_row(ix, window, cx)).collect();
-        let thumb = Thumb::new(self.top, total, height);
+        self.update_table(first..last, window, cx);
+
         let c = theme::colors(cx);
+        let table = self.table.read(cx);
+        let sideways = table.horizontal_scroll_handle.clone();
+        // the sorted column is tinted all the way down, also below the last row
+        let widths = &table.delegate().widths;
+        let sorted = self.columns.iter().position(|column| column == self.sort);
+        let tint = sorted.map(|ix| {
+            let left = sideways.offset().x + px(widths[..ix].iter().sum());
+            div().absolute().top_0().bottom_0().left(left).w(px(widths[ix])).bg(c.sorted_column)
+        });
+        let bar = |bar: Scrollbar| {
+            bar.viewport_from_layout().mode(ScrollbarMode::Always).styles(|styles| {
+                styles
+                    .track(|t| t.width(px(SCROLLBAR_W)).bg(c.sorted_column.into()))
+                    .track_hover(|t| t.bg(c.sorted_column.into()))
+                    .track_active(|t| t.bg(c.sorted_column.into()))
+                    .thumb(|t| {
+                        t.width(px(SCROLLBAR_W - 2. * THUMB_GAP))
+                            .inset(px(THUMB_GAP))
+                            .min_length(px(MIN_THUMB_H + 2. * THUMB_GAP))
+                            .radius(px(3.))
+                            .bg(Hsla::from(c.thumb))
+                    })
+                    .thumb_hover(|t| t.bg(Hsla::from(c.thumb)))
+                    .thumb_active(|t| t.bg(Hsla::from(c.thumb_dragged)))
+            })
+        };
 
         div()
             // the keys for the results would take letters from a name
             .key_context(if self.renaming.is_some() { "Renaming" } else { "Results" })
-            .track_focus(&self.list) // also focuses it on a click
-            .relative()
             .flex_1()
             .min_h_0()
             .flex()
-            .bg(c.base)
-            .on_scroll(cx.listener(Self::on_wheel))
             .child(
                 div()
-                    .relative()
                     .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
-                    // the sorted column is tinted all the way down, also below the last row
+                    .flex()
+                    .flex_col()
                     .child(
-                        div().absolute().size_full().flex().children(
-                            self.columns
-                                .iter()
-                                .map(|column| column.sized(div()).h_full().when(self.sort == column, |d| d.bg(c.sorted_column))),
-                        ),
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .bg(c.base)
+                            .children(tint)
+                            // before the table, so that it hears the wheel first
+                            .child(Self::wheel_listener(cx))
+                            .child(
+                                DataTable::new(&self.table)
+                                    .with_size(Size::Size(px(row_h(window))))
+                                    .header_row_height(px(HEADER_H))
+                                    .bordered(false)
+                                    .scrollbar_visible(false, false)
+                                    .scroll_bounce(false)
+                                    .focus_ring(false)
+                                    .accessibility_label("Results"),
+                            ),
                     )
-                    .children(rows),
+                    .when(self.too_wide(window), |d| {
+                        let bar = bar(Scrollbar::horizontal(&sideways).id("sideways"));
+                        d.child(div().relative().flex_none().h(px(SCROLLBAR_W)).bg(c.sorted_column).child(bar))
+                    }),
             )
             .child(
                 div()
-                    .relative()
                     .flex_none()
                     .w(px(SCROLLBAR_W))
-                    .h_full()
-                    .bg(c.sorted_column)
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_scrollbar_down))
-                    .child(Self::drag_listener(cx))
-                    .when(thumb.h < height, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(thumb.y as f32))
-                                .left(px(4.))
-                                .w(px(SCROLLBAR_W - 8.))
-                                .h(px(thumb.h as f32))
-                                .rounded(px(3.))
-                                .bg(if self.drag.is_some() { c.thumb_dragged } else { c.thumb }),
-                        )
-                    }),
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_none().h(px(HEADER_H)).border_b_1().border_color(c.border))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .bg(c.sorted_column)
+                            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                                this.cancel_rename(window, cx);
+                                this.list.focus(window, cx);
+                            }))
+                            .child(bar(Scrollbar::vertical(&scroll).id("scrollbar"))),
+                    )
+                    .when(self.too_wide(window), |d| d.child(div().flex_none().h(px(SCROLLBAR_W)).bg(c.sorted_column))),
             )
     }
 
@@ -2115,37 +2212,10 @@ fn title(query: &str) -> String {
     }
 }
 
-/// The parts around the list have fixed heights, so its height follows from the window's.
-fn list_height(window: &Window) -> f64 {
-    let (above, below) = frame::insets(window);
-    (f32::from(window.viewport_size().height) - above - below - SEARCH_H - HEADER_H - STATUS_H).max(0.) as f64
-}
-
-fn list_y(window_y: gpui::Pixels, window: &Window) -> f64 {
-    (f32::from(window_y) - frame::insets(window).0 - SEARCH_H - HEADER_H) as f64
-}
-
-fn max_top(total: usize, height: f64) -> f64 {
-    (total as f64 - height / ROW_H as f64).max(0.)
-}
-
-struct Thumb {
-    y: f64,
-    h: f64,
-}
-
-impl Thumb {
-    fn new(top: f64, total: usize, height: f64) -> Thumb {
-        let max = max_top(total, height);
-        if max == 0. {
-            return Thumb { y: 0., h: height };
-        }
-        let h = (height * height / (total as f64 * ROW_H as f64)).max(MIN_THUMB_H).min(height);
-        Thumb {
-            y: top / max * (height - h),
-            h,
-        }
-    }
+/// The height of a row, in whole pixels of the screen. Otherwise, at a scale such as 125%, there would be
+/// an unpainted line between some rows.
+fn row_h(window: &Window) -> f32 {
+    window.pixel_snap(px(ROW_H)).into()
 }
 
 impl Focusable for SearchView {
@@ -2194,7 +2264,6 @@ impl Render for SearchView {
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_action(cx.listener(|this, _: &ClearHistory, _, cx| this.clear_history(cx)))
             .child(self.render_search(cx))
-            .child(self.render_header(cx))
             .child(self.render_list(window, cx))
             .child(self.render_status(cx));
         // under a popup, this window still gets its own clicks: they only close the menu
@@ -2531,7 +2600,18 @@ mod tests {
         cx.simulate_keystrokes("ctrl-end");
         cx.run_until_parked();
         assert_eq!(selected(&view, cx).unwrap(), format!("/d/år-{}", TOTAL - 1));
-        view.read_with(cx, |v, _| assert!((v.top + (600. - 96.) / 25. - TOTAL as f64).abs() < 1e-6));
+        view.read_with(cx, |v, _| assert!((v.top.get() + (600. - 96.) / 25. - TOTAL as f64).abs() < 1e-6));
+
+        // the wheel scrolls by exactly what it says, also down here
+        let end = view.read_with(cx, |v, _| v.top.get());
+        for pixels in [25., 1.] {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(200.), px(300.)),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(pixels))),
+                ..Default::default()
+            });
+        }
+        view.read_with(cx, |v, _| assert!((end - v.top.get() - 26. / 25.).abs() < 1e-6));
 
         // dragging the scrollbar to the middle shows the middle
         cx.simulate_mouse_down(point(px(893.), px(560.)), MouseButton::Left, Default::default());
@@ -2539,12 +2619,12 @@ mod tests {
         cx.simulate_mouse_up(point(px(893.), px(320.)), MouseButton::Left, Default::default());
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
-            assert!((v.top / TOTAL as f64 - 0.5).abs() < 0.05, "{}", v.top);
-            assert!(v.results.as_ref().unwrap().hit(v.top as usize + 5).is_some());
+            assert!((v.top.get() / TOTAL as f64 - 0.5).abs() < 0.05, "{}", v.top.get());
+            assert!(v.results.as_ref().unwrap().hit(v.top.get() as usize + 5).is_some());
         });
 
         // the drag goes on outside the window, on every side, until the button is released there
-        let top = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.top / max_top(TOTAL, 600. - 96.));
+        let top = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.top.get() / (TOTAL as f64 - (600. - 96.) / 25.));
         cx.simulate_mouse_down(point(px(893.), px(320.)), MouseButton::Left, Default::default());
         cx.simulate_mouse_move(point(px(2000.), px(68. + 126.)), MouseButton::Left, Default::default());
         assert!((top(cx) - 0.25).abs() < 0.05, "{}", top(cx));
@@ -2555,7 +2635,6 @@ mod tests {
         cx.simulate_mouse_move(point(px(893.), px(900.)), MouseButton::Left, Default::default());
         assert_eq!(top(cx), 1.);
         cx.simulate_mouse_up(point(px(893.), px(900.)), MouseButton::Left, Default::default());
-        view.read_with(cx, |v, _| assert_eq!(v.drag, None));
         cx.simulate_mouse_move(point(px(893.), px(320.)), None, Default::default());
         assert_eq!(top(cx), 1.);
         cx.run_until_parked();
@@ -2563,7 +2642,7 @@ mod tests {
         // a new query starts from the top; a broken one keeps the old results
         cx.simulate_keystrokes("tab end backspace");
         cx.run_until_parked();
-        view.read_with(cx, |v, _| assert_eq!((v.top, v.results.as_ref().unwrap().req.q.as_str()), (0., "å")));
+        view.read_with(cx, |v, _| assert_eq!((v.top.get(), v.results.as_ref().unwrap().req.q.as_str()), (0., "å")));
         cx.simulate_keystrokes("ctrl-a");
         cx.simulate_input("size:>lot");
         cx.run_until_parked();
@@ -2788,7 +2867,7 @@ mod tests {
         cx.simulate_click(point(px(200.), px(21. + 46. + 68. + 30.)), Default::default());
         assert_eq!(selected(&view, cx).unwrap(), "/d/-1");
         cx.simulate_keystrokes("ctrl-end");
-        view.read_with(cx, |v, _| assert!((v.top + (600. - 96. - 46. - 42.) / 25. - TOTAL as f64).abs() < 1e-6));
+        view.read_with(cx, |v, _| assert!((v.top.get() + (600. - 96. - 46. - 42.) / 25. - TOTAL as f64).abs() < 1e-6));
 
         // Escape clears the entry or closes the window, as set
         cx.simulate_keystrokes("tab");
@@ -3177,12 +3256,48 @@ mod tests {
         pick(100., "up up up enter", cx);
         assert_eq!(shown(cx), [Column::Size, Column::Accessed]);
         assert_eq!(request(cx), (grackle_index::Sort::Name, false));
-    }
 
-    #[test]
-    fn thumb() {
-        assert_eq!(Thumb::new(0., 3, 500.).h, 500., "no scrollbar when everything fits");
-        let end = Thumb::new(max_top(2_400_256, 500.), 2_400_256, 500.);
-        assert!((end.y + end.h - 500.).abs() < 1e-6 && end.h == MIN_THUMB_H);
+        // Name has 616 of the 886 pixels. Dragging the edge of Size moves that edge, so Name stays
+        let widths = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.table.read(cx).delegate().widths.clone());
+        let drag = |from: f32, to: f32, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_down(point(px(from), px(50.)), MouseButton::Left, Default::default());
+            for x in [from + (to - from) / 2., to] {
+                cx.simulate_mouse_move(point(px(x), px(50.)), MouseButton::Left, Default::default());
+            }
+            cx.simulate_mouse_up(point(px(to), px(50.)), MouseButton::Left, Default::default());
+            cx.run_until_parked();
+        };
+        assert_eq!(widths(cx), [616., 120., 150.]);
+        drag(735., 755., cx);
+        assert_eq!(widths(cx), [616., 140., 130.], "the last one shrinks");
+        drag(755., 835., cx);
+        assert_eq!(widths(cx), [616., 220., 60.]);
+        assert_eq!(request(cx).0, grackle_index::Sort::Name, "a drag doesn't sort");
+        // too wide now, so there is a bar below the rows
+        view.update_in(cx, |v, window, _| assert_eq!(v.list_height(window), 600. - 96. - 14.));
+        drag(615., 415., cx);
+        assert_eq!(widths(cx), [416., 220., 150.]);
+        view.update_in(cx, |v, window, _| assert_eq!(v.list_height(window), 600. - 96.));
+        // a double click on the edge gives the width that fits
+        for count in [1, 2] {
+            let (position, button) = (point(px(415.), px(50.)), MouseButton::Left);
+            cx.simulate_event(MouseDownEvent {
+                position,
+                button,
+                click_count: count,
+                ..Default::default()
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                position,
+                button,
+                click_count: count,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(widths(cx), [516., 220., 150.]);
+        view.update(cx, |v, cx| v.save(cx));
+        let saved = file.store().state().widths;
+        assert_eq!((saved.get(Column::Name), saved.get(Column::Size)), (None, Some(220.)));
     }
 }

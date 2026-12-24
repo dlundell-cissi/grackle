@@ -132,11 +132,14 @@ What has been done, oldest first. The newest step goes at the end.
    - The field has keys of its own for Tab, Ctrl+F, Enter and the arrows. Grackle binds those for the field by name (`SearchInput > Input`), so that its own win.
    - It reports a change for Delete at the end of the text too, so the window compares the text before it searches again.
    - Nothing from GPUI's `input` example is left, so all of Grackle is MIT OR Apache-2.0 again.
-   - Next: the table. The selection and its keys stay Grackle's, because the table has no focus apart from the selection. The context menu stays too: gpui-kit's can't reach outside the window with this GPUI.
-   - Its table keeps the scroll position as a 32-bit number of pixels. With 10 million rows, the last ones are a few pixels off.
+   - Done: the results are in its table (`table.rs`). New with it: the columns can be made wider and narrower, a double click on the edge undoes that, and the widths are remembered. When a column is resized, those to its left keep their width, because otherwise Name and Path would give way and the edge wouldn't follow the mouse.
+   - The selection and its keys stay Grackle's, because the table has no focus apart from the selection. The context menu stays too: gpui-kit's can't reach outside the window with this GPUI.
+   - The table only gets the rows in view, and the scroll position stays Grackle's. The table's own is a 32-bit number of pixels, and with two million rows that has steps of 4 pixels: the slow movement of a touchpad would be lost. The scroll bars are gpui-kit's.
+   - The table spaces its rows by whole pixels of the screen, so Grackle rounds the row height too. At 125% a row is 31 pixels instead of 31 or 32, and there is no line between them to paint.
+   - Next: menus, buttons and the other small parts.
    - Four small crates that come with it have licences that weren't on the list; see `deny.toml`.
    - The program grew from 36 to 40 MB.
-   - Tried in nested sessions: KDE on X11 and GNOME on Wayland. In a debug build, GNOME closes the context menu at once if Shift+F10 is let go very quickly, because the menu isn't drawn yet. A release build is fast enough.
+   - Tried in nested sessions: KDE on X11, also at 125%, and GNOME on Wayland, with up to 2.4 million made-up results. In a debug build, GNOME closes the context menu at once if Shift+F10 is let go very quickly, because the menu isn't drawn yet. A release build is fast enough.
 
 ## Later
 

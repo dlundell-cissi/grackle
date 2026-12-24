@@ -39,6 +39,12 @@ pub fn insets(window: &Window) -> (f32, f32) {
     (f32::from(edges.top) + title, f32::from(edges.bottom))
 }
 
+/// The width of the content.
+pub fn width(window: &Window) -> f32 {
+    let edges = edges(window);
+    f32::from(window.viewport_size().width - edges.left - edges.right)
+}
+
 /// Where a menu can be: the window without its shadow, and a little away from the edges.
 pub fn area(window: &Window) -> Bounds<Pixels> {
     let (gap, edges, size) = (px(4.), edges(window), window.viewport_size());
