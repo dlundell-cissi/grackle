@@ -4,6 +4,7 @@ use crate::activation::{Display, Presses};
 use crate::client::{Cancel, Conn, Error};
 use crate::clipboard;
 use crate::columns::{Column, Columns, Dates};
+use crate::content::{self, Filter};
 use crate::files;
 use crate::frame;
 use crate::input::{Changed, Edit, SearchInput};
@@ -15,9 +16,9 @@ use crate::text;
 use crate::theme;
 use ashpd::WindowIdentifier;
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText, Subscription, Task, Window, WindowBounds,
-    WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, svg,
+    AnyElement, App, AsyncApp, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText, Subscription, Task,
+    WeakEntity, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, svg,
 };
 use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
@@ -146,8 +147,9 @@ struct Results {
     total: usize,
     bytes: u64,
     pages: HashMap<usize, Vec<Hit>>,
-    /// The daemon keeps this search's result on this connection, for paging.
-    conn: Arc<Mutex<Conn>>,
+    /// The daemon keeps this search's result on this connection, for paging. None for a search in
+    /// files, of which all pages are here.
+    conn: Option<Arc<Mutex<Conn>>>,
     fetch: Option<Task<()>>,
     at: Instant,
 }
@@ -155,6 +157,15 @@ struct Results {
 impl Results {
     fn hit(&self, ix: usize) -> Option<&Hit> {
         self.pages.get(&(ix / PAGE))?.get(ix % PAGE)
+    }
+
+    /// Files in which the text was found, to go below the others.
+    fn append(&mut self, hits: Vec<Hit>) {
+        for hit in hits {
+            self.bytes += hit.size;
+            self.pages.entry(self.total / PAGE).or_default().push(hit);
+            self.total += 1;
+        }
     }
 }
 
@@ -312,7 +323,10 @@ impl SearchView {
                 changed,
                 left,
                 // every way to close the window ends here
-                cx.on_release(|this, cx| this.save(cx)),
+                cx.on_release(|this, cx| {
+                    this.cancel.cancel();
+                    this.save(cx);
+                }),
                 window.observe_button_layout_changed(|window, _| window.refresh()),
                 cx.observe_window_activation(window, |this, window, cx| {
                     // by now the desktop has told on which screen it is, and the scale there
@@ -355,15 +369,20 @@ impl SearchView {
             limit: Some(PAGE),
             ..Default::default()
         };
+        let content = content::split(&req.q);
         self.phase = if delay.is_zero() { Phase::Running } else { Phase::Waiting { keep } };
         self.search = cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
                 this.update(cx, |this, _| this.phase = Phase::Running).ok();
             }
-            let answer = {
-                let req = req.clone();
-                cx.background_executor().spawn(async move { Conn::search(&req, &cancel) }).await
+            let answer = match content {
+                Ok(None) => {
+                    let req = req.clone();
+                    cx.background_executor().spawn(async move { Conn::search(&req, &cancel) }).await
+                }
+                Ok(Some((names, filter))) => return Self::search_files(this, req, names, filter, cancel, keep, cx).await,
+                Err(e) => Err(Error::Query(e)),
             };
             this.update(cx, |this, cx| this.finish_search(req, answer, keep, cx)).ok();
         });
@@ -379,32 +398,88 @@ impl SearchView {
         }));
     }
 
-    fn finish_search(&mut self, req: Request, answer: Result<(Conn, Response), Error>, keep: bool, cx: &mut Context<Self>) {
+    /// Read the files that the rest of the query finds, and show results as they come.
+    async fn search_files(this: WeakEntity<Self>, req: Request, names: String, filter: Filter, cancel: Cancel, keep: bool, cx: &mut AsyncApp) {
+        let names = Request { q: names, ..req.clone() };
+        let mut search = content::Search::new(names, filter, cancel);
+        let mut found = Vec::new();
+        let mut shown = false;
+        loop {
+            let next = cx.background_executor().spawn(async move { (search.next(), search) });
+            let step;
+            (step, search) = next.await;
+            let done = match step {
+                Ok(step) => {
+                    found.extend(step.hits);
+                    step.done
+                }
+                Err(e) => {
+                    this.update(cx, |this, cx| this.finish_search(req, Err(e), keep, cx)).ok();
+                    return;
+                }
+            };
+            // a rerun takes the place of the old results at once, so that the rows stay where they are
+            if done || !keep && !found.is_empty() {
+                let hits = std::mem::take(&mut found);
+                let first = !std::mem::replace(&mut shown, true);
+                let updated = this.update(cx, |this, cx| {
+                    if first {
+                        this.show(req.clone(), None, Response::default(), keep);
+                    }
+                    if let Some(r) = &mut this.results {
+                        r.append(hits);
+                    }
+                    if done {
+                        this.end_search();
+                    }
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+            if done {
+                return;
+            }
+        }
+    }
+
+    fn end_search(&mut self) {
         self.slow = None;
         self.searching = false;
         self.phase = Phase::Idle;
+        self.selected = self.selected.filter(|s| *s < self.total());
+    }
+
+    fn show(&mut self, req: Request, conn: Option<Conn>, resp: Response, keep: bool) {
+        self.error = None;
+        self.failures = 0;
+        if !keep {
+            self.top = 0.;
+            self.set_selected(None);
+        }
+        self.dates.search += 1;
+        self.results = Some(Results {
+            terms: text::highlight_terms(&req.q),
+            total: resp.total,
+            bytes: resp.bytes,
+            pages: HashMap::from([(req.offset / PAGE, resp.hits)]),
+            req,
+            conn: conn.map(|c| Arc::new(Mutex::new(c))),
+            fetch: None,
+            at: Instant::now(),
+        });
+    }
+
+    fn finish_search(&mut self, req: Request, answer: Result<(Conn, Response), Error>, keep: bool, cx: &mut Context<Self>) {
         match answer {
             Ok((conn, resp)) => {
-                self.error = None;
-                self.failures = 0;
-                if !keep {
-                    self.top = 0.;
-                    self.set_selected(None);
-                }
-                self.selected = self.selected.filter(|s| *s < resp.total);
-                self.dates.search += 1;
-                self.results = Some(Results {
-                    terms: text::highlight_terms(&req.q),
-                    total: resp.total,
-                    bytes: resp.bytes,
-                    pages: HashMap::from([(req.offset / PAGE, resp.hits)]),
-                    req,
-                    conn: Arc::new(Mutex::new(conn)),
-                    fetch: None,
-                    at: Instant::now(),
-                });
+                self.show(req, Some(conn), resp, keep);
+                self.end_search();
             }
+            Err(Error::Replaced) => return self.start_search(Duration::ZERO, keep, cx),
             Err(e) => {
+                self.end_search();
                 match e {
                     Error::Down => {
                         let wait = [1, 2, 5, 10][self.failures.min(3)];
@@ -416,7 +491,7 @@ impl SearchView {
                         self.start_search(Duration::from_millis(1500), keep, cx);
                         self.slow = None;
                     }
-                    Error::Query(_) => {}
+                    Error::Query(_) | Error::Replaced => {}
                 }
                 self.error = Some(e);
             }
@@ -439,7 +514,7 @@ impl SearchView {
             more: true,
             ..r.req.clone()
         };
-        let conn = r.conn.clone();
+        let Some(conn) = r.conn.clone() else { return };
         r.fetch = Some(cx.spawn(async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { conn.lock().unwrap().ask(&req) }).await;
             this.update(cx, |this, cx| this.finish_fetch(page, answer, cx)).ok();
@@ -1007,6 +1082,9 @@ impl SearchView {
         if self.selected.is_none() {
             self.select(self.top.ceil() as usize, window, cx);
         }
+        if self.results.as_ref().is_some_and(|r| r.conn.is_none()) {
+            return self.mark_here(|_| true, cx);
+        }
         self.mark(q, |_| true, window, cx);
     }
 
@@ -1014,9 +1092,28 @@ impl SearchView {
     fn select_type(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(r), Some(hit)) = (&self.results, self.selected_hit()) else { return };
         let kind = text::kind(path, hit.dir);
+        if r.conn.is_none() {
+            return self.mark_here(|h| text::kind(&h.path, h.dir) == kind, cx);
+        }
         let q = text::of_kind(&r.req.q, &kind);
         // the daemon's filter can be wider, see `of_kind`
         self.mark(q, move |h| text::kind(&h.path, h.dir) == kind, window, cx);
+    }
+
+    /// Select among the results of a search in files. If that is still under way, those it finds later
+    /// aren't selected.
+    fn mark_here(&mut self, wanted: impl Fn(&Hit) -> bool, cx: &mut Context<Self>) {
+        let Some(r) = &self.results else { return };
+        let paths: Vec<_> = (0..r.total).filter_map(|ix| r.hit(ix)).filter(|h| wanted(h)).map(|h| h.path.clone()).collect();
+        if paths.len() > MAX_MARKED {
+            self.notice = Some(too_many(paths.len()));
+        } else {
+            self.marking = None;
+            self.queued = None;
+            let set = paths.iter().cloned().collect();
+            self.marked = Some(Arc::new(Marked { paths, set }));
+        }
+        cx.notify();
     }
 
     /// Select the results of `q` that `wanted` accepts. The daemon looks them up, because only the
@@ -1437,6 +1534,7 @@ impl SearchView {
             Error::Indexing => "The search service is still building its index…".to_string(),
             // regex errors span lines; the last one says what is wrong
             Error::Query(e) => text::printable(e.lines().last().unwrap_or_default().trim()),
+            Error::Replaced => String::new(),
         });
         let error = error.or_else(|| self.notice.as_deref().map(text::printable));
         let bytes = self.results.as_ref().filter(|r| r.bytes > 0).map(|r| text::size_short(r.bytes));
@@ -1624,15 +1722,33 @@ mod tests {
             // no scripts of the user's in the menu
             std::env::set_var("XDG_DATA_HOME", "/nonexistent");
         }
+        let text = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("grackle-test-{}.txt", std::process::id()));
+        std::fs::write(&text, "abcd second").unwrap();
+        let text = text.to_str().unwrap().to_string();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut w = stream.unwrap();
+                let text = text.clone();
                 std::thread::spawn(move || {
                     for line in BufReader::new(w.try_clone().unwrap()).lines().map_while(Result::ok) {
                         let req: Request = serde_json::from_str(&line).unwrap();
                         let mut resp = Response::default();
                         if req.q == "size:>lots" {
                             resp.error = Some("bad size: >lots".into());
+                        } else if req.limit == Some(content::NAMES) {
+                            // for a search in files: every other one is there, and has the text
+                            resp.total = 1200;
+                            resp.hits = (0..1200)
+                                .map(|i| Hit {
+                                    path: if i % 2 == 0 { text.clone() } else { "/d/gone".into() },
+                                    size: 10,
+                                    mtime: 1,
+                                    dir: false,
+                                })
+                                .collect();
                         } else {
                             // a search for "few" has three
                             let (total, name) = if req.q.contains("few") { (3, "few") } else { (total, &*req.q) };
@@ -1964,6 +2080,21 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(400));
         cx.run_until_parked();
         assert_eq!(shown(&view, cx), "content:abcd");
+        view.read_with(cx, |v, _| {
+            let r = v.results.as_ref().unwrap();
+            assert_eq!((r.total, r.bytes, v.phase, v.searching), (600, 6000, Phase::Idle, false));
+            assert!((0..600).all(|ix| r.hit(ix).is_some()), "all pages are here");
+        });
+
+        // names can't be alternatives to texts, and that is said without losing the results
+        cx.simulate_input("|x");
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        assert_eq!(shown(&view, cx), "content:abcd");
+        view.read_with(cx, |v, _| assert!(matches!(&v.error, Some(Error::Query(e)) if e.contains("content:"))));
+        cx.simulate_keystrokes("backspace backspace");
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
 
         // Enter repeats the search in the entry, also with a row selected, and not in the results
         let ran_at = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.results.as_ref().unwrap().at);

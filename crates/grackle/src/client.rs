@@ -16,6 +16,8 @@ pub enum Error {
     Indexing,
     /// The query didn't parse. Normal while typing.
     Query(String),
+    /// The daemon has another index than when the search began: begin again.
+    Replaced,
 }
 
 /// Lets the UI thread abandon a search that a background thread is blocked on. Hanging up is the
@@ -38,6 +40,10 @@ impl Cancel {
         }
     }
 
+    pub fn is_cancelled(&self) -> bool {
+        self.0.lock().unwrap().cancelled
+    }
+
     /// Register the stream to hang up on; false if cancelled before the connection was made.
     fn arm(&self, stream: UnixStream) -> bool {
         let mut s = self.0.lock().unwrap();
@@ -55,7 +61,7 @@ impl Conn {
         Self::search_at(socket_path().as_ref(), req, cancel)
     }
 
-    fn search_at(socket: &Path, req: &Request, cancel: &Cancel) -> Result<(Conn, Response), Error> {
+    pub fn search_at(socket: &Path, req: &Request, cancel: &Cancel) -> Result<(Conn, Response), Error> {
         let stream = UnixStream::connect(socket).map_err(|_| Error::Down)?;
         if !cancel.arm(stream.try_clone().map_err(|_| Error::Down)?) {
             return Err(Error::Down);
@@ -99,7 +105,7 @@ impl Conn {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use grackle_index::Sort;
     use std::path::PathBuf;
@@ -125,13 +131,13 @@ mod tests {
 
     /// The real grackle-indexd, without root: it indexes one folder of made-up files and answers on a
     /// socket of its own, so the installed service isn't touched.
-    struct Daemon {
+    pub struct Daemon {
         child: Child,
         dir: PathBuf,
     }
 
     impl Daemon {
-        fn start(name: &str, files: &[(&str, usize)]) -> Daemon {
+        pub fn start(name: &str, files: &[(&str, usize)]) -> Daemon {
             // cargo only offers a binary's path to tests in its own package, so ask for it
             let mut build = Command::new(env!("CARGO"));
             build.args(["build", "--quiet", "--locked", "-p", "grackle-indexd", "--message-format=json"]);
@@ -147,7 +153,10 @@ mod tests {
                 .find_map(|m| m["executable"].as_str().map(PathBuf::from))
                 .expect("cargo names the daemon it built");
 
-            let dir = std::env::temp_dir().join(format!("grackle-client-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("grackle-client-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             for (path, size) in files {
                 let path = dir.join("files").join(path);
@@ -166,7 +175,7 @@ mod tests {
         }
 
         /// Waits until the daemon listens and has indexed the folder.
-        fn search(&self, req: &Request) -> Result<(Conn, Response), Error> {
+        pub fn search(&self, req: &Request) -> Result<(Conn, Response), Error> {
             let start = Instant::now();
             loop {
                 match Conn::search_at(&self.dir.join("sock"), req, &Cancel::default()) {
@@ -174,6 +183,15 @@ mod tests {
                     answer => return answer,
                 }
             }
+        }
+
+        pub fn socket(&self) -> PathBuf {
+            self.dir.join("sock")
+        }
+
+        /// The folder that is indexed.
+        pub fn files(&self) -> PathBuf {
+            self.dir.join("files")
         }
 
         fn names(&self, req: &Request) -> Vec<String> {
