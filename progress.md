@@ -117,7 +117,7 @@ What has been done, oldest first. The newest step goes at the end.
    - The accent frames around the search entry and the results are gone, as a try. The selection is brighter instead while the results have the focus, and dimmer than before while the search entry has it. How much of the accent it uses follows from the contrast with the text, so a light accent gets less.
    - A click that moves the focus to the search entry selects its text, as Tab and Ctrl+F did already. Dragging still selects a part.
    - Tried in nested sessions: KDE on X11 and GNOME on Wayland.
-29. **The keys that change files**, the second part of the keys of Everything 1.5. Undo and redo are left.
+29. **The keys that change files**, the second part of the keys of Everything 1.5.
    - Nothing is ever replaced. Renaming and moving use `renameat2` with `RENAME_NOREPLACE`, because a check beforehand could be too late. A copy is made under a hidden name in the folder and gets its own name when it is complete, so that a failed one leaves nothing behind.
    - F2 changes the name in the row, with the part before the extension selected. The row stays where it is until the next search. If another program's window comes to the front, the entry stays.
    - Shift+Delete always asks, and so does opening more than 10 files. The question is drawn in the window, and has the keyboard until it is answered.
@@ -144,6 +144,12 @@ What has been done, oldest first. The newest step goes at the end.
    - Four small crates that come with it have licences that weren't on the list; see `deny.toml`.
    - The program grew from 36 to 40 MB.
    - Tried in nested sessions: KDE on X11, also at 125%, and GNOME on Wayland, with up to 2.4 million made-up results. In a debug build, GNOME closes the context menu at once if Shift+F10 is let go very quickly, because the menu isn't drawn yet. A release build is fast enough.
+31. **Undo and redo for files** (`undo.rs`): Ctrl+Z and Ctrl+Y, for renaming, pasting and the trash. Everything's Alt+Backspace was taken out again: an odd key for undo.
+   - Every change leaves the steps that take it back, and taking those gives the steps that do it again. There are only three kinds: move, move to the trash, and restore. None of them replaces or deletes a file.
+   - `gio trash` doesn't tell where it puts a file, so Grackle compares the trash before and after. It restores by itself: `gio trash --restore` needs GVfs, which not every desktop runs. The entry in the trash has to be the same as then, because after emptying the trash another file can get the same name there.
+   - A step that failed stays the next one to undo as long as it could still work, so that pressing the key again doesn't undo an older change. If the file is gone, it is dropped.
+   - Undo waits for a change that is still under way, such as a large copy, and for one that waits itself until Ctrl+A has found all files. If nothing comes of that change, nothing older is undone instead. All windows share one history, of 100 changes, and it isn't saved.
+   - Tried in nested sessions with made-up files: KDE on X11 and GNOME on Wayland. Not tried with a second disk, which has a trash of its own; only reading such a trash has a test.
 
 ## Later
 

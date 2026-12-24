@@ -17,6 +17,7 @@ mod state;
 mod table;
 mod text;
 mod theme;
+mod undo;
 mod units;
 mod view;
 
@@ -61,6 +62,7 @@ fn main() {
         // first, because of keys for the same thing the last ones count
         gpui_kit::init(cx);
         cx.set_global(settings::Settings::default());
+        cx.set_global(undo::History::default());
         cx.set_global(state::Store::open(state::path()));
         input::bind_keys(cx);
         view::bind_keys(cx);

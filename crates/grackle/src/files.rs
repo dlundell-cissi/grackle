@@ -137,7 +137,7 @@ fn data_dirs() -> Vec<PathBuf> {
     data_home().into_iter().chain(std::env::split_paths(&dirs)).collect()
 }
 
-fn data_home() -> Option<PathBuf> {
+pub fn data_home() -> Option<PathBuf> {
     let set = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|d| d.is_absolute());
     set.or_else(|| Some(std::env::home_dir()?.join(".local/share")))
 }
@@ -384,67 +384,91 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 /// Copy or move files into a folder. Nothing is ever replaced: a copy gets a number if its name is
-/// taken, and a file that would be moved stays where it is. Blocks.
-pub fn paste(paths: &[PathBuf], cut: bool, dir: &Path) -> Result<(), String> {
-    let real_dir = dir.canonicalize().map_err(|e| format!("Can't reach the folder: {e}"))?;
-    let mut errors = Vec::new();
+/// taken, and a file that would be moved stays where it is. Returns from where and to where files
+/// went, also after an error. Blocks.
+pub fn paste(paths: &[PathBuf], cut: bool, dir: &Path) -> (Vec<(PathBuf, PathBuf)>, Result<(), String>) {
+    let real_dir = match dir.canonicalize() {
+        Ok(dir) => dir,
+        Err(e) => return (Vec::new(), Err(format!("Can't reach the folder: {e}"))),
+    };
+    let (mut pasted, mut errors) = (Vec::new(), Vec::new());
     for path in paths {
-        if let Err(e) = paste_one(path, cut, &real_dir) {
-            errors.push(format!("{}: {e}", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()));
+        match paste_one(path, cut, &real_dir) {
+            Ok(files) => pasted.extend(files),
+            Err(e) => errors.push(format!("{}: {e}", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy())),
         }
     }
-    match errors.as_slice() {
+    let done = match errors.as_slice() {
         [] => Ok(()),
         [e] => Err(format!("Not pasted: {e}")),
         [e, ..] => Err(format!("{} files were not pasted. {e}", errors.len())),
-    }
+    };
+    (pasted, done)
 }
 
-fn paste_one(path: &Path, cut: bool, dir: &Path) -> Result<(), String> {
+/// The path without links to folders in it. If the file is a link itself, it is that link's.
+pub fn real(path: &Path) -> Option<PathBuf> {
+    Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
+}
+
+/// None if the file is there already.
+fn paste_one(path: &Path, cut: bool, dir: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
     check(path)?;
     let name = path.file_name().ok_or("it has no name")?;
-    let error = |e: Errno| match e {
-        Errno::EXIST => "there is already one with this name".to_string(),
-        e => std::io::Error::from(e).to_string(),
-    };
     // the link itself is pasted, not what it leads to
-    let parent = path.parent().and_then(|p| p.canonicalize().ok()).ok_or("its folder can't be reached")?;
-    let real = parent.join(name);
+    let real = real(path).ok_or("its folder can't be reached")?;
     if dir.starts_with(&real) {
         return Err("a folder can't go into itself".into());
     }
     if cut {
-        if parent == dir {
-            return Ok(()); // it is there
+        let to = dir.join(name);
+        if real == to {
+            return Ok(None);
         }
-        match move_to(&real, &dir.join(name)) {
-            Err(Errno::XDEV) => {} // to another disk
-            done => return done.map_err(error),
-        }
+        relocate(&real, &to)?;
+        return Ok(Some((real, to)));
     }
+    let is_dir = real.is_dir();
+    let to = copy_to(&real, dir, (1..).map(|n| dir.join(numbered(name, n, is_dir))))?;
+    Ok(Some((real, to)))
+}
 
+/// Move a file, also to another disk, but never over something that is there already. Blocks.
+pub fn relocate(from: &Path, to: &Path) -> Result<(), String> {
+    match move_to(from, to) {
+        Err(Errno::XDEV) => {}
+        done => return done.map_err(move_error),
+    }
+    let dir = to.parent().ok_or("it has no folder")?;
+    copy_to(from, dir, [to.to_path_buf()].into_iter())?;
+    delete(&[from.to_path_buf()])
+}
+
+fn move_error(e: Errno) -> String {
+    match e {
+        Errno::EXIST => "there is already one with this name".to_string(),
+        e => std::io::Error::from(e).to_string(),
+    }
+}
+
+/// Copy a file into `dir`, to the first of `names` that is free.
+fn copy_to(from: &Path, dir: &Path, names: impl Iterator<Item = PathBuf>) -> Result<PathBuf, String> {
     // under another name first, so that nobody takes a part for the whole
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let part = dir.join(format!(".grackle-{}-{}.part", std::process::id(), NEXT.fetch_add(1, Relaxed)));
-    let copied = tool(Command::new("cp").args(["-a", "-T", "--"]).arg(&real).arg(&part)).and_then(|()| {
-        if cut {
-            return move_to(&part, &dir.join(name)).map_err(error);
-        }
-        for n in 1.. {
-            match move_to(&part, &dir.join(numbered(name, n, real.is_dir()))) {
+    let copied = tool(Command::new("cp").args(["-a", "-T", "--"]).arg(from).arg(&part)).and_then(|()| {
+        for to in names {
+            match move_to(&part, &to) {
                 Err(Errno::EXIST) => {}
-                done => return done.map_err(error),
+                done => return done.map(|()| to).map_err(move_error),
             }
         }
-        unreachable!()
+        Err(move_error(Errno::EXIST))
     });
-    if copied.is_err() {
-        if part.symlink_metadata().is_ok() {
-            let _ = delete(&[part]);
-        }
-        return copied;
+    if copied.is_err() && part.symlink_metadata().is_ok() {
+        let _ = delete(&[part]);
     }
-    if cut { delete(&[real]) } else { Ok(()) }
+    copied
 }
 
 /// "report.pdf", "report (2).pdf", "report (3).pdf"…
@@ -467,30 +491,30 @@ fn numbered(name: &OsStr, n: usize, dir: bool) -> OsString {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    struct TempDir(PathBuf);
+    pub struct TempDir(pub PathBuf);
 
     impl TempDir {
-        fn new(name: &str) -> TempDir {
+        pub fn new(name: &str) -> TempDir {
             let dir = std::env::temp_dir().join(format!("grackle-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             TempDir(dir.canonicalize().unwrap())
         }
 
-        fn write(&self, name: &str) -> PathBuf {
+        pub fn write(&self, name: &str) -> PathBuf {
             let path = self.0.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, name).unwrap();
             path
         }
 
-        fn read(&self, name: &str) -> String {
+        pub fn read(&self, name: &str) -> String {
             std::fs::read_to_string(self.0.join(name)).unwrap_or_default()
         }
 
-        fn names(&self, dir: &str) -> Vec<String> {
+        pub fn names(&self, dir: &str) -> Vec<String> {
             let names = std::fs::read_dir(self.0.join(dir)).unwrap();
             let mut names: Vec<_> = names.map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
             names.sort();
@@ -528,25 +552,25 @@ mod tests {
         let link = d.0.join("from/link");
 
         for _ in 0..2 {
-            paste(&[a.clone(), folder.clone(), link.clone()], false, &to).unwrap();
+            paste(&[a.clone(), folder.clone(), link.clone()], false, &to).1.unwrap();
         }
         assert_eq!(d.names("to"), ["a (2).tar", "a.tar", "link", "link (2)", "sub", "sub (2)"]);
         assert_eq!((d.read("to/a (2).tar"), d.read("to/sub (2)/x")), ("from/a.tar".into(), "from/sub/x".into()));
         assert_eq!(d.names("from"), ["a.tar", "link", "sub"]);
 
         // moving: what is in the way stays, and so does the file
-        assert!(paste(std::slice::from_ref(&a), true, &to).unwrap_err().contains("already"));
+        assert!(paste(std::slice::from_ref(&a), true, &to).1.unwrap_err().contains("already"));
         assert!(a.exists());
         let b = d.write("from/b");
-        paste(&[b.clone(), b.clone()], true, &to).unwrap_err();
+        paste(&[b.clone(), b.clone()], true, &to).1.unwrap_err();
         assert!(!b.exists());
         assert_eq!(d.read("to/b"), "from/b");
-        paste(&[to.join("b")], true, &to).unwrap();
+        assert_eq!(paste(&[to.join("b")], true, &to), (Vec::new(), Ok(())));
         assert_eq!(d.read("to/b"), "from/b");
 
         // a folder into itself
         for cut in [false, true] {
-            assert!(paste(std::slice::from_ref(&folder), cut, &folder).unwrap_err().contains("itself"));
+            assert!(paste(std::slice::from_ref(&folder), cut, &folder).1.unwrap_err().contains("itself"));
         }
         assert_eq!(d.names("from/sub"), ["x"]);
     }

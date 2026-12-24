@@ -16,6 +16,7 @@ use crate::state::Store;
 use crate::table::{ListScroll, Rows};
 use crate::text;
 use crate::theme;
+use crate::undo::{self, Change, Direction, History, Steps};
 use ashpd::WindowIdentifier;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
@@ -83,7 +84,9 @@ actions!(
         Quit,
         ClearHistory,
         FinishRename,
-        CancelRename
+        CancelRename,
+        Undo,
+        Redo
     ]
 );
 
@@ -122,6 +125,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Open, list),
         KeyBinding::new("enter", FinishRename, Some("Renaming > Input")),
         KeyBinding::new("escape", CancelRename, Some("Renaming > Input")),
+        KeyBinding::new("ctrl-z", Undo, list),
+        KeyBinding::new("ctrl-y", Redo, list),
         KeyBinding::new("menu", OpenMenu, list),
         KeyBinding::new("shift-f10", OpenMenu, list),
         KeyBinding::new("f4", NextSelected, c),
@@ -373,9 +378,13 @@ pub struct SearchView {
     marking: Option<Task<()>>,
     /// A key that was pressed meanwhile. It is meant for all of those files.
     queued: Option<Command>,
+    /// Undo or redo, if that was pressed after the queued one.
+    queued_undo: Option<Direction>,
     menu: Option<OpenedMenu>,
     /// Why the last command from the menu failed.
     notice: Option<String>,
+    /// What Ctrl+Z or Ctrl+Y just did.
+    undone: Option<String>,
     renaming: Option<Renaming>,
     recent: Option<Recent>,
     /// The history was cleared with the search that is still in the entry, which must not bring that back.
@@ -402,6 +411,7 @@ impl SearchView {
             this.set_title(&query, window);
             this.failures = 0;
             this.notice = None;
+            this.undone = None;
             this.cleared = false;
             this.recent = None;
             this.go_on = false;
@@ -458,8 +468,10 @@ impl SearchView {
             window: Window::window_handle(window),
             marking: None,
             queued: None,
+            queued_undo: None,
             menu: None,
             notice: None,
+            undone: None,
             renaming: None,
             recent: None,
             cleared: false,
@@ -1265,6 +1277,7 @@ impl SearchView {
         }
         if self.marking.is_some() {
             self.queued = Some(command);
+            self.queued_undo = None;
             return;
         }
         let path = match command {
@@ -1372,12 +1385,18 @@ impl SearchView {
         }
         renaming.busy = true;
         let path = renaming.path.clone();
+        cx.global_mut::<History>().start();
         let done = cx.background_executor().spawn({
             let path = PathBuf::from(&path);
             async move { files::rename(&path, &name) }
         });
         cx.spawn_in(window, async move |this, cx| {
             let done = done.await;
+            let back = done.as_ref().ok().map(|new| Change {
+                what: format!("renaming \"{}\"", text::split_path(&path).0),
+                steps: Steps::Move(vec![(new.clone(), PathBuf::from(&path))]),
+            });
+            cx.update(|_, cx| cx.global_mut::<History>().finish(back)).ok();
             this.update_in(cx, |this, window, cx| {
                 match done {
                     Ok(new) => {
@@ -1453,8 +1472,15 @@ impl SearchView {
             Command::OpenFolder => cx.reveal_path(&path),
             _ => {}
         }
+        let changes = matches!(command, Command::Trash | Command::Paste | Command::Delete);
+        if changes {
+            cx.global_mut::<History>().start();
+        }
+        self.undone = None;
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
+            // takes back what the command did
+            let mut back = None;
             let all = || marked.as_ref().map_or_else(|| vec![target.clone()], |m| m.paths.clone());
             let checked = background.spawn({
                 let path = path.clone();
@@ -1493,18 +1519,30 @@ impl SearchView {
                 }
                 (_, Err(e)) => Err(e),
                 (Command::Paste, _) => {
-                    let (done, changed) = background
+                    let (done, pasted) = background
                         .spawn(async move {
                             if !path.is_dir() {
-                                return (Err(NO_FOLDER.to_string()), false);
+                                return (Err(NO_FOLDER.to_string()), None);
                             }
                             match clipboard::copied_files() {
-                                Ok((paths, cut)) => (files::paste(&paths, cut, &path), true),
-                                Err(e) => (Err(e), false),
+                                Ok((paths, cut)) => {
+                                    let (pasted, done) = files::paste(&paths, cut, &path);
+                                    (done, Some((pasted, cut)))
+                                }
+                                Err(e) => (Err(e), None),
                             }
                         })
                         .await;
-                    if changed {
+                    if let Some((pasted, cut)) = pasted {
+                        let names: Vec<_> = pasted.iter().map(|(_, to)| to.clone()).collect();
+                        back = Some(Change {
+                            what: format!("pasting {}", some_files(&names)),
+                            steps: if cut {
+                                Steps::Move(pasted.into_iter().map(|(from, to)| (to, from)).collect())
+                            } else {
+                                Steps::Trash(names)
+                            },
+                        });
                         this.update(cx, |this, cx| this.after_change(cx)).ok();
                     }
                     done
@@ -1536,14 +1574,73 @@ impl SearchView {
                 }
                 (Command::Trash, _) => {
                     let paths = all_paths();
-                    let done = background.spawn(async move { files::trash(&paths) }).await;
+                    let (trashed, done) = background.spawn(async move { undo::trash(&paths) }).await;
+                    back = Some(Change {
+                        what: format!("moving {} to the trash", some_files(&all_paths())),
+                        steps: Steps::Restore(trashed),
+                    });
                     this.update(cx, |this, cx| this.after_change(cx)).ok();
                     done
                 }
                 (Command::OpenFolder | Command::SelectAll | Command::SelectType | Command::Rename | Command::Edit(_) | Command::ShowColumn(..), _) => Ok(()),
             };
+            if changes {
+                cx.update(|cx| cx.global_mut::<History>().finish(back));
+            }
             this.update(cx, |this, cx| {
                 this.notice = done.err();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Undo or redo the last change to files, from whichever window it was.
+    fn undo(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        match self.queued {
+            // it is meant for that change, which hasn't started
+            Some(Command::Trash | Command::Paste) => {
+                self.queued_undo = Some(direction);
+                return;
+            }
+            // they will ask something first
+            Some(Command::Rename | Command::Delete) => return,
+            _ => {}
+        }
+        let Some(ready) = cx.global_mut::<History>().begin() else { return };
+        cx.spawn(async move |this, cx| {
+            if ready.await.is_err() {
+                return cx.update(|cx| cx.global_mut::<History>().cancel());
+            }
+            let Some(change) = cx.update(|cx| cx.global_mut::<History>().take(direction)) else {
+                this.update(cx, |this, cx| {
+                    this.notice = None;
+                    this.undone = Some(if direction == Direction::Undo { "Nothing to undo" } else { "Nothing to redo" }.into());
+                    cx.notify();
+                })
+                .ok();
+                return;
+            };
+            let Change { what, steps } = change;
+            let taken = cx.background_executor().spawn(async move { undo::take(&steps) }).await;
+            cx.update(|cx| cx.global_mut::<History>().done(direction, &what, &taken));
+            this.update(cx, |this, cx| {
+                this.undone = Some(match direction {
+                    Direction::Undo => format!("Undone: {what}"),
+                    Direction::Redo => format!("Redone: {what}"),
+                });
+                let failed = if direction == Direction::Undo { "Can't undo" } else { "Can't redo" };
+                this.notice = taken.error.map(|e| format!("{failed} {what}. {e}"));
+                match &taken.back {
+                    // another name in the same folder: the row stays, as when it was renamed
+                    Steps::Move(files) if files.iter().all(|(new, old)| new.parent() == old.parent()) => {
+                        for (new, old) in files {
+                            this.renamed(&old.to_string_lossy(), &new.to_string_lossy());
+                        }
+                    }
+                    _ => this.after_change(cx),
+                }
                 cx.notify();
             })
             .ok();
@@ -1623,6 +1720,9 @@ impl SearchView {
                 self.marked = Some(Arc::new(marked));
                 if let Some(command) = queued {
                     self.run_on_selected(command, window, cx);
+                    if let Some(direction) = self.queued_undo.take() {
+                        self.undo(direction, cx);
+                    }
                 }
             }
             Err(e) => self.notice = Some(e),
@@ -2139,6 +2239,12 @@ impl SearchView {
             .children(count)
             .children(self.selected_label())
             .children(error.map(|e| div().flex_1().min_w_0().truncate().text_color(c.error_text).child(e)))
+            .children(
+                self.undone
+                    .as_deref()
+                    .filter(|_| self.notice.is_none())
+                    .map(|u| div().flex_1().min_w_0().truncate().text_color(c.dim_text).child(text::printable(u))),
+            )
             .when(self.cleared, |d| d.child(div().text_color(c.dim_text).child("Search history cleared")))
             .when(self.searching, |d| d.child(div().text_color(c.dim_text).child("Searching…")))
             .child(div().ml_auto().flex_none().children(self.bytes().map(text::size_short)))
@@ -2157,6 +2263,14 @@ impl SearchView {
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.clear(window, cx));
         self.focus_handle(cx).focus(window, cx);
+    }
+}
+
+/// The name of a file, or how many they are.
+fn some_files(paths: &[PathBuf]) -> String {
+    match paths {
+        [path] => format!("\"{}\"", path.file_name().unwrap_or_default().to_string_lossy()),
+        _ => format!("{} items", text::thousands(paths.len() as u64)),
     }
 }
 
@@ -2254,6 +2368,8 @@ impl Render for SearchView {
                     this.clear(w, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(Direction::Undo, cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.undo(Direction::Redo, cx)))
             .on_action(cx.listener(|this, _: &FinishRename, w, cx| this.finish_rename(w, cx)))
             .on_action(cx.listener(|this, _: &CancelRename, w, cx| this.cancel_rename(w, cx)))
             .on_action(|_: &Quit, _, cx| cx.quit())
@@ -2344,6 +2460,7 @@ mod tests {
             gpui_kit::init(cx);
             theme::apply(&theme::System::default(), cx);
             cx.set_global(Settings::default());
+            cx.set_global(History::default());
             cx.set_global(store);
             crate::input::bind_keys(cx);
             crate::menu::bind_keys(cx);
@@ -3109,6 +3226,71 @@ mod tests {
             assert_eq!([0, 1, 2].map(|ix| r.hit(ix).unwrap().path.as_str()), ["/d/new", "/d/new/in", "/d/a.b-2"]);
             assert_eq!(v.target().unwrap(), "/d/new");
         });
+    }
+
+    #[gpui_kit::test]
+    fn undoing(cx: &mut TestAppContext) {
+        set_up(Store::open(None), cx);
+        let (view, cx) = open_view("few".into(), cx);
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let status = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.notice.clone().or(v.undone.clone()).unwrap_or_default());
+        let keys = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+        keys("tab ctrl-z", cx);
+        assert_eq!(status(cx), "Nothing to undo");
+        keys("ctrl-y", cx);
+        assert_eq!(status(cx), "Nothing to redo");
+
+        // the rows of the fake daemon get real files
+        let d = crate::files::tests::TempDir::new("undo-view");
+        let file = d.write("old.txt").to_string_lossy().into_owned();
+        view.update(cx, |v, _| v.results.as_mut().unwrap().pages.get_mut(&0).unwrap()[0].path = file);
+        let row = |cx: &mut VisualTestContext| {
+            let path = view.read_with(cx, |v, _| v.results.as_ref().unwrap().hit(0).unwrap().path.clone());
+            text::split_path(&path).0.to_string()
+        };
+        keys("home f2 ctrl-a", cx);
+        cx.simulate_input("new");
+        // here they are for the text
+        keys("ctrl-z ctrl-y enter", cx);
+        assert_eq!((d.names(""), row(cx)), (vec!["new".to_string()], "new".into()));
+        for _ in 0..2 {
+            keys("ctrl-z", cx);
+            assert_eq!((d.names(""), row(cx)), (vec!["old.txt".to_string()], "old.txt".into()));
+            assert_eq!(status(cx), "Undone: renaming \"old.txt\"");
+            keys("ctrl-y", cx);
+            assert_eq!((d.names(""), row(cx)), (vec!["new".to_string()], "new".into()));
+            assert_eq!(status(cx), "Redone: renaming \"old.txt\"");
+        }
+        // it waits for a change that waits itself, and undoes no older one if that fails
+        view.update_in(cx, |v, window, cx| {
+            v.select_all(window, cx);
+            v.run_on_selected(Command::Trash, window, cx);
+            v.undo(Direction::Undo, cx);
+            assert_eq!((&v.queued, v.queued_undo), (&Some(Command::Trash), Some(Direction::Undo)));
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert_eq!((&v.queued, v.queued_undo), (&None, None)));
+        assert_eq!(status(cx), "The file is no longer there");
+        assert_eq!(d.names(""), ["new"]);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        view.update(cx, |v, _| {
+            v.results.as_mut().unwrap().pages.get_mut(&0).unwrap()[0].path = d.0.join("new").to_string_lossy().into_owned()
+        });
+        // something else has the name now; when it is gone, the same key works
+        d.write("old.txt");
+        keys("ctrl-z", cx);
+        assert_eq!(status(cx), "Can't undo renaming \"old.txt\". new: there is already one with this name");
+        assert_eq!((d.names("").len(), d.read("old.txt").as_str()), (2, "old.txt"));
+        std::fs::rename(d.0.join("old.txt"), d.0.join("other")).unwrap();
+        keys("ctrl-z", cx);
+        assert_eq!((d.names(""), row(cx)), (vec!["old.txt".to_string(), "other".into()], "old.txt".into()));
     }
 
     #[gpui_kit::test]

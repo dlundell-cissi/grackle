@@ -78,8 +78,8 @@ The mouse does the same: Shift+click extends the selection, Ctrl+click selects o
 | Ctrl+X | cuts the selected files | Done |
 | Ctrl+V, Shift+Insert | pastes files into the selected folder | Done |
 | Ctrl+Shift+C | copies the full paths | Done |
-| Ctrl+Z, Alt+Backspace | undoes the last change to files | To do: [decision 7](#decisions) |
-| Ctrl+Y | does it again | To do: [decision 7](#decisions) |
+| Ctrl+Z | undoes the last change to files | Done: [decision 7](#decisions) |
+| Ctrl+Y | does it again | Done: [decision 7](#decisions) |
 | Shift+F10 | opens the context menu, like the Menu key | Done, also in the search entry |
 
 ## Decisions
@@ -90,7 +90,7 @@ The mouse does the same: Shift+click extends the selection, Ctrl+click selects o
 4. **Quit** is both Ctrl+Shift+Q, as in 1.5, and Ctrl+Q, as in most programs on Linux.
 5. **Jumping to a name by typing** comes later, if at all. The daemon would have to find the row, which it can't do today.
 6. **Shift+Delete** always asks first, and says how many files.
-7. **Undo and redo** come after renaming and pasting work, for the trash, renaming and pasting only.
+7. **Undo and redo** are for the trash, renaming and pasting only. Everything's Alt+Backspace for undo is left out, because it is an odd key for it. What Shift+Delete deleted can't come back. Undoing a pasted copy moves the copy to the trash, so that nothing is lost if it was changed in the meantime.
 
 ## Changed since 1.4
 

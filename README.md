@@ -65,9 +65,12 @@ In the results:
 | F2 | renames the file with the focus: Enter gives it the new name, Escape or a click elsewhere leaves the old one |
 | Delete | moves the selected files to the trash |
 | Shift+Delete | deletes the selected files for good, after a question that says how many |
+| Ctrl+Z, Ctrl+Y | undoes the last renaming, pasting or moving to the trash, or does it again. The status bar says what it was |
 | Alt+Enter | shows the properties of the selected files |
 | Click, double click | selects one file, or opens it |
 | Shift+click, Ctrl+click, Ctrl+Shift+click | selects up to there, selects one more or one less, or selects up to there and keeps what is selected |
+
+Undo works until Grackle is closed, for the last 100 changes in all of its windows. It never replaces or deletes a file: a copy that is undone goes to the trash, and if another file has taken the old name, the status bar says so and nothing happens. In the search entry the same keys are for the text.
 
 The selection and the focus are two things. The selected files are coloured, and a dotted frame shows the one with the focus, where the keys start from. The status bar tells how many are selected if there are several. At the right it shows the size of the selected files, or of all results if nothing is selected. Folders don't count, because their size isn't known.
 
