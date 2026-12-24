@@ -56,19 +56,24 @@ In the results:
 | Ctrl + these | moves the focus only, and leaves the selection alone |
 | Ctrl+Shift + these | selects more, and keeps what is selected |
 | Space, Ctrl+Space | selects the file with the focus, or takes it out of the selection |
-| Enter | opens the selected file |
+| Enter | opens the selected files; asks first if they are more than 10 |
 | Menu, Shift+F10 | opens the context menu of the selected file |
 | Ctrl+Enter | shows the selected file in the file manager |
 | Ctrl+A | selects all results |
-| Ctrl+C, Ctrl+X, Ctrl+Shift+C | copies or cuts the selected files, or copies their full paths |
+| Ctrl+C or Ctrl+Insert, Ctrl+X, Ctrl+Shift+C | copies or cuts the selected files, or copies their full paths |
+| Ctrl+V, Shift+Insert | pastes files into the selected folder |
+| F2 | renames the file with the focus: Enter gives it the new name, Escape or a click elsewhere leaves the old one |
 | Delete | moves the selected files to the trash |
-| Alt+Enter | shows the properties of the selected file |
+| Shift+Delete | deletes the selected files for good, after a question that says how many |
+| Alt+Enter | shows the properties of the selected files |
 | Click, double click | selects one file, or opens it |
 | Shift+click, Ctrl+click, Ctrl+Shift+click | selects up to there, selects one more or one less, or selects up to there and keeps what is selected |
 
 The selection and the focus are two things. The selected files are coloured, and a dotted frame shows the one with the focus, where the keys start from. The status bar tells how many are selected if there are several. At the right it shows the size of the selected files, or of all results if nothing is selected. Folders don't count, because their size isn't known.
 
-No more than 50,000 files can be selected at once. Enter, Ctrl+Enter and Alt+Enter work on one file, also when several are selected: the one with the focus, or else the first one that was selected.
+No more than 50,000 files can be selected at once. Ctrl+Enter and pasting are for one of them, also when several are selected: the one with the focus, or else the first one that was selected.
+
+Renaming and pasting never replace a file that is there already. A copy gets a number then, such as "report (2).pdf", and a file that was cut stays where it is. The status bar says so.
 
 Tab selects the first visible result if none is selected, and the whole search on the way back, so that typing replaces it.
 
@@ -110,14 +115,14 @@ A right click in the search entry opens a menu for its text: Cut, Copy, Paste, D
 
 A right click on a result opens the menu for files. "Copy" and "Cut" put the file itself on the clipboard, to paste in a file manager.
 
-"Select All" selects every result, also those that are not on screen. "Select All of This Type" selects those with the same extension, or every folder. Neither selects more than 50,000 files: with more, nothing is selected and the status bar says so. Copy, Cut and Move to Trash then work on all of them; the menu shows how many. The other commands are for the file that was clicked.
+"Select All" selects every result, also those that are not on screen. "Select All of This Type" selects those with the same extension, or every folder. Neither selects more than 50,000 files: with more, nothing is selected and the status bar says so. Open, Copy, Cut, Move to Trash and Properties then work on all of them; the menu shows how many. The other commands are for the file that was clicked.
 
 - "Open With" lists the programs that `gio mime` knows for the file's type, the default one first. "Other Application…" opens the desktop's own dialog, through xdg-desktop-portal.
 - "Scripts" has the user's Nautilus scripts, from `~/.local/share/nautilus/scripts`. It is only there if that folder has any that can be run. They get the same arguments and `NAUTILUS_SCRIPT_…` variables as in Nautilus, except `NAUTILUS_SCRIPT_WINDOW_GEOMETRY`.
 - On Wayland the menu is a popup of its own (`WindowKind::AnchoredPopup`). GPUI has none on X11, so there it is drawn inside the window.
 - "Open Folder" goes through the desktop portal to `ShowItems` of `org.freedesktop.FileManager1`, because GPUI then gets the activation token that brings the file manager to the front. For programs and scripts, `crates/grackle/src/activation.rs` gets one. "Properties" asks the file manager directly.
 - "Open in Terminal" uses `xdg-terminal-exec` if it is installed, or else a common terminal.
-- "Move to Trash" runs `gio`, which is part of GLib.
+- "Move to Trash" runs `gio`, which is part of GLib. Pasting and deleting for good run `cp` and `rm`. Deleting doesn't go into other disks that are mounted in a folder.
 - The clipboard is served by a small `grackle --serve-clipboard` process, so that it still works after Grackle quits. It ends when something else is copied. On GNOME it needs XWayland.
 
 ## Installing

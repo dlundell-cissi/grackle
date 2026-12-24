@@ -10,6 +10,7 @@ mod input;
 mod links;
 mod menu;
 mod place;
+mod question;
 mod settings;
 mod state;
 mod text;
@@ -58,6 +59,7 @@ fn main() {
         input::bind_keys(cx);
         view::bind_keys(cx);
         menu::bind_keys(cx);
+        question::bind_keys(cx);
         let theme = theme::follow_system(cx);
         cx.spawn(async move |cx| {
             theme.await;

@@ -9,6 +9,7 @@ use crate::frame;
 use crate::input::{Changed, Edit, SearchInput};
 use crate::menu::{self, Command, Done, Menu, Run, close_popup};
 use crate::place;
+use crate::question::{Answer, Question};
 use crate::settings::Settings;
 use crate::state::Store;
 use crate::text;
@@ -65,7 +66,9 @@ actions!(
         Escape,
         CloseWindow,
         Quit,
-        ClearHistory
+        ClearHistory,
+        FinishRename,
+        CancelRename
     ]
 );
 
@@ -101,6 +104,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("space", ToggleRow, list),
         KeyBinding::new("ctrl-space", ToggleRow, list),
         KeyBinding::new("enter", Open, list),
+        KeyBinding::new("enter", FinishRename, Some("Renaming")),
+        KeyBinding::new("escape", CancelRename, Some("Renaming")),
         KeyBinding::new("menu", OpenMenu, list),
         KeyBinding::new("shift-f10", OpenMenu, list),
         KeyBinding::new("f4", NextSelected, c),
@@ -173,6 +178,24 @@ impl Results {
     fn hit(&self, ix: usize) -> Option<&Hit> {
         self.pages.get(&(ix / PAGE))?.get(ix % PAGE)
     }
+}
+
+/// The name of a file is being changed, in its row.
+struct Renaming {
+    path: String,
+    input: Entity<SearchInput>,
+    before: SharedString,
+    /// The new name is on its way to the disk.
+    busy: bool,
+    _blur: Subscription,
+}
+
+/// A command that waits for an answer, and the files it is for.
+struct Asked {
+    question: Entity<Question>,
+    command: Command,
+    paths: Vec<String>,
+    _answered: Subscription,
 }
 
 struct OpenedMenu {
@@ -286,6 +309,9 @@ struct FileDates {
 /// The most files to select at once.
 const MAX_MARKED: usize = 50_000;
 
+/// Opening more than this at once asks first.
+const MANY_TO_OPEN: usize = 10;
+
 fn too_many(total: usize) -> String {
     format!("{} files are too many to select. Narrow the search first", text::thousands(total as u64))
 }
@@ -335,6 +361,8 @@ pub struct SearchView {
     menu: Option<OpenedMenu>,
     /// Why the last command from the menu failed.
     notice: Option<String>,
+    renaming: Option<Renaming>,
+    asked: Option<Asked>,
     recent: Option<Recent>,
     /// The history was cleared with the search that is still in the entry, which must not bring that back.
     cleared: bool,
@@ -397,6 +425,8 @@ impl SearchView {
             drag: None,
             menu: None,
             notice: None,
+            renaming: None,
+            asked: None,
             recent: None,
             cleared: false,
             bounds: None,
@@ -502,6 +532,14 @@ impl SearchView {
                 }
                 self.cursor = self.cursor.filter(|s| *s < resp.total);
                 self.dates.search += 1;
+                if self.renaming.is_some() {
+                    // its row may have gone
+                    let (this, window) = (cx.weak_entity(), self.window);
+                    cx.defer(move |cx| {
+                        let cancel = |window: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.cancel_rename(window, cx));
+                        window.update(cx, |_, window, cx| cancel(window, cx).ok()).ok();
+                    });
+                }
                 self.results = Some(Results {
                     terms: text::highlight_terms(&req.q),
                     total: resp.total,
@@ -890,13 +928,6 @@ impl SearchView {
         .cloned()
     }
 
-    fn open(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = self.target() {
-            cx.open_with_system(Path::new(&path));
-            self.record(cx);
-        }
-    }
-
     /// Tab goes from the search entry to the results or back. There is nothing else to go to, so
     /// Shift+Tab does the same.
     fn switch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1172,6 +1203,8 @@ impl SearchView {
         }
         match opened.target {
             Target::Entry | Target::Columns { from_results: false } => self.focus_handle(cx).focus(window, cx),
+            // its command may have opened something that has the keyboard now
+            Target::File { .. } if self.asked.is_some() || self.renaming.is_some() => {}
             Target::File { .. } | Target::Columns { from_results: true } => self.list.focus(window, cx),
         }
         cx.notify();
@@ -1186,7 +1219,17 @@ impl SearchView {
             self.queued = Some(command);
             return;
         }
-        let Some(path) = self.target() else { return };
+        let path = match command {
+            Command::Rename => self.cursor_hit().map(|h| h.path.clone()),
+            _ => self.target(),
+        };
+        let Some(path) = path else {
+            if command == Command::Paste {
+                self.notice = Some(NO_FOLDER.into());
+                cx.notify();
+            }
+            return;
+        };
         self.notice = None;
         let trash = command == Command::Trash;
         self.run(command, path, self.marked.clone(), Task::ready(None), window, cx);
@@ -1207,6 +1250,156 @@ impl SearchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let count = marked.as_ref().map_or(1, |m| m.paths.len());
+        if command == Command::Delete || command == Command::Open && count > MANY_TO_OPEN {
+            return self.ask(command, target, marked, window, cx);
+        }
+        self.run_now(command, target, marked, presses, window, cx);
+    }
+
+    /// Run the command only if the user says yes.
+    fn ask(&mut self, command: Command, target: String, marked: Option<Arc<Marked>>, window: &mut Window, cx: &mut Context<Self>) {
+        let is_folder = |path: &str| match &marked {
+            Some(m) => m.sizes.get(path) == Some(&None),
+            None => self.cursor_hit().is_some_and(|h| h.path == path && h.dir),
+        };
+        let paths = marked.as_ref().map_or_else(|| vec![target], |m| m.paths.clone());
+        let folders = paths.iter().any(|p| is_folder(p));
+        let question = cx.new(|cx| match command {
+            Command::Delete => Question::delete(&paths, folders, cx),
+            _ => Question::open(paths.len(), cx),
+        });
+        question.focus_handle(cx).focus(window, cx);
+        let answered = cx.subscribe_in(&question, window, |this, _, Answer(yes), window, cx| {
+            let Some(asked) = this.asked.take() else { return };
+            this.list.focus(window, cx);
+            if *yes {
+                // only the paths matter to a command
+                let marked = Marked {
+                    paths: asked.paths,
+                    ..Default::default()
+                };
+                let target = marked.paths[0].clone();
+                this.run_now(asked.command, target, Some(Arc::new(marked)), Task::ready(None), window, cx);
+            }
+            cx.notify();
+        });
+        self.asked = Some(Asked {
+            question,
+            command,
+            paths,
+            _answered: answered,
+        });
+        cx.notify();
+    }
+
+    fn start_rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((ix, hit)) = self.cursor.zip(self.cursor_hit()).filter(|(_, h)| h.path == path) else {
+            return;
+        };
+        let (name, dir) = (text::split_path(&path).0.to_string(), hit.dir);
+        self.scroll_to_row(ix, window, cx);
+        let input = cx.new(|cx| SearchInput::for_name(&name, dir, cx));
+        let focus = input.focus_handle(cx);
+        focus.focus(window, cx);
+        let blur = cx.on_blur(&focus, window, |_, window, cx| {
+            // another window may come to the front, to look something up
+            if window.is_window_active() {
+                cx.defer_in(window, |this, _, cx| {
+                    this.renaming = None;
+                    cx.notify();
+                });
+            }
+        });
+        self.renaming = Some(Renaming {
+            path,
+            before: input.read(cx).text(),
+            busy: false,
+            input,
+            _blur: blur,
+        });
+        cx.notify();
+    }
+
+    fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.renaming.take().is_some() {
+            self.list.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(renaming) = self.renaming.as_mut().filter(|r| !r.busy) else { return };
+        let name = renaming.input.read(cx).text();
+        if name == renaming.before {
+            return self.cancel_rename(window, cx);
+        }
+        renaming.busy = true;
+        let path = renaming.path.clone();
+        let done = cx.background_executor().spawn({
+            let path = PathBuf::from(&path);
+            async move { files::rename(&path, &name) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = done.await;
+            this.update_in(cx, |this, window, cx| {
+                match done {
+                    Ok(new) => {
+                        this.notice = None;
+                        if this.renaming.as_ref().is_some_and(|r| r.path == path) {
+                            this.cancel_rename(window, cx);
+                        }
+                        this.renamed(&path, &new.to_string_lossy());
+                    }
+                    // the entry stays, to try another name
+                    Err(e) => {
+                        this.notice = Some(e);
+                        if let Some(renaming) = &mut this.renaming {
+                            renaming.busy = false;
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Show the new name in the rows that are here, also of what is in a renamed folder. They stay
+    /// where they are until the next search, so that the file doesn't go out of sight.
+    fn renamed(&mut self, old: &str, new: &str) {
+        let change = |path: &mut String| {
+            if let Some(rest) = path.strip_prefix(old).filter(|r| r.is_empty() || r.starts_with('/')) {
+                *path = format!("{new}{rest}");
+            }
+        };
+        if let Some(r) = &mut self.results {
+            r.pages.values_mut().flatten().for_each(|h| change(&mut h.path));
+        }
+        if let Some(marked) = &mut self.marked {
+            let marked = Arc::make_mut(marked);
+            marked.paths.iter_mut().for_each(change);
+            let sizes = std::mem::take(&mut marked.sizes);
+            marked.sizes = sizes
+                .into_iter()
+                .map(|(mut path, size)| {
+                    change(&mut path);
+                    (path, size)
+                })
+                .collect();
+        }
+    }
+
+    fn run_now(
+        &mut self,
+        command: Command,
+        target: String,
+        marked: Option<Arc<Marked>>,
+        presses: Task<Option<Presses>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = PathBuf::from(&target);
         if command.opens() {
             self.record(cx);
@@ -1216,6 +1409,8 @@ impl SearchView {
         match command {
             Command::SelectAll => return self.select_all(window, cx),
             Command::SelectType => return self.select_type(&target, window, cx),
+            Command::Rename => return self.start_rename(target, window, cx),
+            Command::Paste => self.notice = Some("Pasting…".into()),
             // This ends in ShowItems of org.freedesktop.FileManager1, by way of the desktop portal. A
             // direct call can't bring a file manager that is already open to the front: that takes an
             // activation token, which only GPUI can get.
@@ -1224,11 +1419,12 @@ impl SearchView {
         }
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let all = move || marked.map_or(vec![target], |m| m.paths.clone());
+            let all = || marked.as_ref().map_or_else(|| vec![target.clone()], |m| m.paths.clone());
             let checked = background.spawn({
                 let path = path.clone();
                 async move { files::check(&path) }
             });
+            let all_paths = || all().into_iter().map(PathBuf::from).collect::<Vec<_>>();
             let token = async {
                 let presses = presses.await?;
                 background.spawn(async move { presses.token() }).await
@@ -1241,10 +1437,41 @@ impl SearchView {
                         .collect::<Vec<_>>();
                     background.spawn(async move { clipboard::set(&clipboard::text(&lines.join("\n"))) }).await
                 }
-                (_, Err(e)) => Err(e),
+                (Command::Delete, _) => {
+                    let paths = all_paths();
+                    let done = background.spawn(async move { files::delete(&paths) }).await;
+                    this.update(cx, |this, cx| this.after_change(cx)).ok();
+                    done
+                }
                 (Command::Open, _) => {
-                    cx.update(|cx| cx.open_with_system(&path));
-                    Ok(())
+                    let paths = all_paths();
+                    let checked = background.spawn(async move { paths.into_iter().map(|p| files::check(&p).map(|()| p)).collect::<Vec<_>>() });
+                    let mut done = Ok(());
+                    for path in checked.await {
+                        match path {
+                            Ok(path) => cx.update(|cx| cx.open_with_system(&path)),
+                            Err(e) => done = Err(e),
+                        }
+                    }
+                    done
+                }
+                (_, Err(e)) => Err(e),
+                (Command::Paste, _) => {
+                    let (done, changed) = background
+                        .spawn(async move {
+                            if !path.is_dir() {
+                                return (Err(NO_FOLDER.to_string()), false);
+                            }
+                            match clipboard::copied_files() {
+                                Ok((paths, cut)) => (files::paste(&paths, cut, &path), true),
+                                Err(e) => (Err(e), false),
+                            }
+                        })
+                        .await;
+                    if changed {
+                        this.update(cx, |this, cx| this.after_change(cx)).ok();
+                    }
+                    done
                 }
                 (Command::OpenWith, _) => {
                     let parent = match &handles {
@@ -1259,25 +1486,25 @@ impl SearchView {
                 }
                 (Command::Script(script), _) => {
                     let (script, token) = (script.clone(), token.await);
-                    let paths: Vec<_> = all().into_iter().map(PathBuf::from).collect();
+                    let paths = all_paths();
                     background
                         .spawn(async move { files::run_script(&script, &path, &paths, token.as_deref()) })
                         .await
                 }
                 (Command::OpenTerminal, _) => background.spawn(async move { files::open_terminal(&path) }).await,
-                (Command::Properties, _) => files::show_properties(&path).await,
+                (Command::Properties, _) => files::show_properties(&all_paths()).await,
                 (Command::Copy | Command::Cut, _) => {
-                    let paths: Vec<_> = all().into_iter().map(PathBuf::from).collect();
+                    let paths = all_paths();
                     let cut = command == Command::Cut;
                     background.spawn(async move { clipboard::set(&clipboard::files(&paths, cut)?) }).await
                 }
                 (Command::Trash, _) => {
-                    let paths: Vec<_> = all().into_iter().map(PathBuf::from).collect();
+                    let paths = all_paths();
                     let done = background.spawn(async move { files::trash(&paths) }).await;
-                    this.update(cx, |this, cx| this.after_trash(cx)).ok();
+                    this.update(cx, |this, cx| this.after_change(cx)).ok();
                     done
                 }
-                (Command::OpenFolder | Command::SelectAll | Command::SelectType | Command::Edit(_) | Command::ShowColumn(..), _) => Ok(()),
+                (Command::OpenFolder | Command::SelectAll | Command::SelectType | Command::Rename | Command::Edit(_) | Command::ShowColumn(..), _) => Ok(()),
             };
             this.update(cx, |this, cx| {
                 this.notice = done.err();
@@ -1288,8 +1515,8 @@ impl SearchView {
         .detach();
     }
 
-    /// Files are in the trash: search again, so that their rows go.
-    fn after_trash(&mut self, cx: &mut Context<Self>) {
+    /// Files went or came: search again, so that their rows do too.
+    fn after_change(&mut self, cx: &mut Context<Self>) {
         self.set_selected(None);
         // the daemon hears about it from the kernel, which takes a moment
         self.start_search(Duration::from_millis(300), true, cx);
@@ -1398,11 +1625,13 @@ impl SearchView {
     }
 
     fn on_wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_rename(window, cx);
         let rows = f32::from(e.delta.pixel_delta(px(ROW_H)).y) / ROW_H;
         self.scroll_to(self.top - rows as f64, window, cx);
     }
 
     fn on_scrollbar_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_rename(window, cx);
         let thumb = Thumb::new(self.top, self.total(), list_height(window));
         let y = list_y(e.position.y, window);
         let on_thumb = (thumb.y..thumb.y + thumb.h).contains(&y);
@@ -1659,9 +1888,9 @@ impl SearchView {
                 this.open_menu(e.position, window, cx);
             }),
         )
-        .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
+        .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
             if e.click_count() == 2 && !e.modifiers().modified() {
-                this.open(cx);
+                this.run_on_selected(Command::Open, window, cx);
             }
         }))
         .child(
@@ -1671,7 +1900,20 @@ impl SearchView {
                 .items_center()
                 .gap(px(5.))
                 .child(svg().path(icon).size(px(16.)).flex_none().text_color(tint))
-                .child(div().flex_1().min_w_0().truncate().child(StyledText::new(name).with_highlights(marks))),
+                .child(match self.renaming.as_ref().filter(|r| r.path == hit.path) {
+                    Some(renaming) => div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(ROW_H - 4.))
+                        .px(px(3.))
+                        .bg(c.base)
+                        .border_1()
+                        .border_color(c.text)
+                        // a click in it isn't one on the row
+                        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                        .child(renaming.input.clone()),
+                    None => div().flex_1().min_w_0().truncate().child(StyledText::new(name).with_highlights(marks)),
+                }),
         )
         .children(self.columns.iter().filter(|c| *c != Column::Name).map(|column| {
             let cell = match column {
@@ -1709,7 +1951,8 @@ impl SearchView {
         let c = theme::colors(cx);
 
         div()
-            .key_context("Results")
+            // the keys for the results would take letters from a name
+            .key_context(if self.renaming.is_some() { "Renaming" } else { "Results" })
             .track_focus(&self.list) // also focuses it on a click
             .relative()
             .flex_1()
@@ -1818,6 +2061,8 @@ impl SearchView {
     }
 }
 
+const NO_FOLDER: &str = "Select a folder to paste into";
+
 const CHANGED: &str = "The results have changed. Search again with F5";
 
 /// The files in these rows of the results on screen. The daemon keeps those on this connection, so
@@ -1918,7 +2163,9 @@ impl Render for SearchView {
         }
         let title = title(&self.input.read(cx).text()).into();
         let content = div()
-            .key_context("Grackle")
+            // the other keys have to wait for the answer
+            .when(self.asked.is_none(), |d| d.key_context("Grackle"))
+            .relative()
             .flex()
             .flex_col()
             .on_action(cx.listener(|this, _: &SwitchFocus, w, cx| this.switch_focus(w, cx)))
@@ -1934,7 +2181,7 @@ impl Render for SearchView {
             .on_action(|_: &Fullscreen, w, _| w.toggle_fullscreen())
             .on_action(|_: &NewWindow, _, cx| crate::open_another_window(cx))
             .on_action(|_: &CloseWindow, w, _| w.remove_window())
-            .on_action(cx.listener(|this, _: &Open, _, cx| this.open(cx)))
+            .on_action(cx.listener(|this, _: &Open, w, cx| this.run_on_selected(Command::Open, w, cx)))
             .on_action(cx.listener(|this, Run(command), w, cx| this.run_on_selected(command.clone(), w, cx)))
             .on_action(cx.listener(|this, _: &OpenMenu, w, cx| this.open_menu_with_key(w, cx)))
             .on_action(cx.listener(|this, _: &Escape, w, cx| {
@@ -1946,12 +2193,15 @@ impl Render for SearchView {
                     this.clear(w, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &FinishRename, w, cx| this.finish_rename(w, cx)))
+            .on_action(cx.listener(|this, _: &CancelRename, w, cx| this.cancel_rename(w, cx)))
             .on_action(|_: &Quit, _, cx| cx.quit())
             .on_action(cx.listener(|this, _: &ClearHistory, _, cx| this.clear_history(cx)))
             .child(self.render_search(cx))
             .child(self.render_header(cx))
             .child(self.render_list(window, cx))
-            .child(self.render_status(cx));
+            .child(self.render_status(cx))
+            .children(self.asked.as_ref().map(|a| a.question.clone()));
         // under a popup, this window still gets its own clicks: they only close the menu
         let menu = self.menu.as_ref().map(|opened| match opened.place {
             MenuPlace::InWindow => opened.menu.clone().into_any_element(),
@@ -2036,6 +2286,7 @@ mod tests {
             cx.set_global(store);
             crate::input::bind_keys(cx);
             crate::menu::bind_keys(cx);
+            crate::question::bind_keys(cx);
             bind_keys(cx);
         });
     }
@@ -2684,6 +2935,81 @@ mod tests {
         // too many: nothing changes
         assert_eq!(keys("down shift-down shift-end", cx), (vec![4, 5], 5));
         view.read_with(cx, |v, _| assert!(v.notice.as_ref().unwrap().contains("too many")));
+    }
+
+    /// The files of the fake daemon don't exist, so nothing happens to any file here.
+    #[gpui::test]
+    fn changing_files(cx: &mut TestAppContext) {
+        set_up(Store::open(None), cx);
+        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("a.b".into(), window, cx));
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.run_until_parked();
+        let asked = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.asked.as_ref().map(|a| a.question.read(cx).text().to_string()));
+        let notice = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.notice.clone().unwrap_or_default());
+        let in_list = |cx: &mut VisualTestContext| view.update_in(cx, |v, window, _| v.list.is_focused(window));
+        let keys = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+
+        // Shift+Delete always asks, and says how many
+        keys("down shift-delete", cx);
+        assert_eq!(asked(cx).unwrap(), "Delete \"a.b-0\" permanently?");
+        keys("escape", cx);
+        assert_eq!((asked(cx), in_list(cx), notice(cx).as_str()), (None, true, ""));
+        keys("shift-down shift-down shift-delete", cx);
+        assert_eq!(asked(cx).unwrap(), "Delete 3 items permanently?");
+        keys("tab enter", cx);
+        assert_eq!((asked(cx), notice(cx).as_str()), (None, ""), "that was Cancel");
+        keys("shift-delete enter", cx);
+        assert_eq!(asked(cx), None);
+        assert!(notice(cx).starts_with("Not everything was deleted"));
+
+        // opening many asks too
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        keys("home", cx);
+        for _ in 0..MANY_TO_OPEN {
+            keys("shift-down", cx);
+        }
+        keys("enter", cx);
+        assert_eq!(asked(cx).unwrap(), "Open 11 items?");
+        keys("escape", cx);
+
+        // F2 is for the row with the focus, and selects the name without the extension
+        let name = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.renaming.as_ref().map(|r| r.input.read(cx).text().to_string()));
+        keys("home ctrl-down f2", cx);
+        assert_eq!(name(cx).unwrap(), "a.b-1");
+        // the keys of the results are for the text now
+        cx.simulate_input("x y");
+        keys("delete space", cx);
+        assert_eq!(asked(cx), None);
+        cx.simulate_input("z");
+        assert!(name(cx).unwrap().starts_with("x y"));
+        keys("enter", cx);
+        assert_eq!((name(cx).is_some(), notice(cx).as_str()), (true, "The file is no longer there"));
+        keys("escape", cx);
+        assert_eq!((name(cx), in_list(cx)), (None, true));
+        // going elsewhere ends it
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        keys("f2 tab", cx);
+        assert_eq!((name(cx), in_list(cx)), (None, true));
+        keys("f2 ctrl-f", cx);
+        assert_eq!((name(cx), in_list(cx)), (None, false));
+
+        // the rows get the new name, and so does what is in a folder
+        keys("tab home shift-down", cx);
+        view.update(cx, |v, _| {
+            v.results.as_mut().unwrap().pages.get_mut(&0).unwrap()[1].path = "/d/a.b-0/in".into();
+            v.set_selected(Some(0));
+            v.marked = Some(Arc::new(v.marks().unwrap()));
+            v.renamed("/d/a.b-0", "/d/new");
+            let r = v.results.as_ref().unwrap();
+            assert_eq!([0, 1, 2].map(|ix| r.hit(ix).unwrap().path.as_str()), ["/d/new", "/d/new/in", "/d/a.b-2"]);
+            assert_eq!(v.target().unwrap(), "/d/new");
+        });
     }
 
     #[gpui::test]

@@ -7,11 +7,15 @@ use std::error::Error;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use url::Url;
 use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
+use wl_clipboard_rs::paste;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, WindowClass};
+use x11rb::protocol::xproto::{
+    AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, Property, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, WindowClass,
+};
 use x11rb::wrapper::ConnectionExt as _;
 
 /// The argument that starts Grackle as the process described above.
@@ -158,9 +162,109 @@ fn serve_x11(offer: &Offer) -> Result<(), Box<dyn Error>> {
     }
 }
 
+/// The files on the clipboard, and whether they were cut. Blocks.
+pub fn copied_files() -> Result<(Vec<PathBuf>, bool), String> {
+    let read = |mime: &str| read(mime).map_err(|e| format!("Can't read the clipboard: {e}"));
+    let found = match read("x-special/gnome-copied-files")? {
+        Some(list) => parse_gnome(&list),
+        None => {
+            let list = read("text/uri-list")?.unwrap_or_default();
+            let cut = read("application/x-kde-cutselection")?.is_some_and(|c| c.starts_with('1'));
+            (parse_uris(&list), cut)
+        }
+    };
+    if found.0.is_empty() {
+        return Err("There are no files to paste".into());
+    }
+    Ok(found)
+}
+
+fn parse_gnome(list: &str) -> (Vec<PathBuf>, bool) {
+    let (what, uris) = list.split_once('\n').unwrap_or_default();
+    (parse_uris(uris), what.trim() == "cut")
+}
+
+fn parse_uris(list: &str) -> Vec<PathBuf> {
+    let uris = list.lines().filter(|l| !l.starts_with('#'));
+    uris.filter_map(|l| Url::parse(l.trim()).ok()?.to_file_path().ok()).collect()
+}
+
+/// None if the clipboard has nothing in this format.
+fn read(mime: &str) -> Result<Option<String>, Box<dyn Error>> {
+    use paste::Error::{ClipboardEmpty, NoMimeType, NoSeats};
+    match paste::get_contents(paste::ClipboardType::Regular, paste::Seat::Unspecified, paste::MimeType::Specific(mime)) {
+        Ok((mut pipe, _)) => {
+            let mut data = Vec::new();
+            pipe.read_to_end(&mut data)?;
+            Ok(Some(String::from_utf8_lossy(&data).into_owned()))
+        }
+        Err(NoSeats | ClipboardEmpty | NoMimeType) => Ok(None),
+        // as in `try_serve`
+        Err(_) => read_x11(mime),
+    }
+}
+
+fn read_x11(mime: &str) -> Result<Option<String>, Box<dyn Error>> {
+    let (conn, screen) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen].root;
+    let window = conn.generate_id()?;
+    let events = CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+    conn.create_window(0, window, root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &events)?;
+    let atom = |name: &str| -> Result<u32, Box<dyn Error>> { Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom) };
+    let (property, in_parts) = (atom("GRACKLE_PASTE")?, atom("INCR")?);
+    conn.convert_selection(window, atom("CLIPBOARD")?, atom(mime)?, property, x11rb::CURRENT_TIME)?;
+    conn.flush()?;
+
+    let mut until = Instant::now() + X11_WAIT;
+    let mut parts: Option<Vec<u8>> = None;
+    loop {
+        let Some(event) = conn.poll_for_event()? else {
+            if Instant::now() > until {
+                return Err("the program that has the files doesn't answer".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        };
+        let take = || conn.get_property(true, window, property, AtomEnum::ANY, 0, u32::MAX / 4);
+        match event {
+            Event::SelectionNotify(e) if e.property == x11rb::NONE => return Ok(None),
+            Event::SelectionNotify(_) => {
+                let got = take()?.reply()?;
+                if got.type_ != in_parts {
+                    return Ok(Some(String::from_utf8_lossy(&got.value).into_owned()));
+                }
+                parts = Some(Vec::new()); // reading it asked for the first one
+            }
+            Event::PropertyNotify(e) if e.atom == property && e.state == Property::NEW_VALUE => {
+                let Some(all) = &mut parts else { continue };
+                let got = take()?.reply()?;
+                if got.value.is_empty() {
+                    return Ok(Some(String::from_utf8_lossy(all).into_owned()));
+                }
+                all.extend(got.value);
+                until = Instant::now() + X11_WAIT;
+            }
+            _ => {}
+        }
+    }
+}
+
+const X11_WAIT: Duration = Duration::from_secs(3);
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_from_other_programs() {
+        let paths = ["/d/år 1%.txt", "/d/b"].map(PathBuf::from);
+        for cut in [false, true] {
+            let offer = files(&paths, cut).unwrap();
+            assert_eq!(parse_gnome(&offer[1].1), (paths.to_vec(), cut));
+        }
+        assert_eq!(parse_uris("# a comment\r\nfile:///d/b\r\nhttps://example.org/x\r\n"), paths[1..]);
+        assert_eq!(parse_gnome("copy"), (vec![], false));
+    }
 
     #[test]
     fn file_formats() {

@@ -68,15 +68,15 @@ The mouse does the same: Shift+click extends the selection, Ctrl+click selects o
 
 | Key | What it does | State |
 |---|---|---|
-| Enter | opens the selected files | Partly: only one |
+| Enter | opens the selected files | Done: asks first if they are more than 10 |
 | Ctrl+Enter | shows the selected file in the file manager | Done |
-| Alt+Enter | shows the properties of the selected files | Partly: only one |
-| F2 | renames the focused file | To do |
+| Alt+Enter | shows the properties of the selected files | Done |
+| F2 | renames the focused file | Done |
 | Delete | moves the selected files to the trash | Done |
-| Shift+Delete | deletes the selected files for good | To do: [decision 6](#decisions) |
-| Ctrl+C, Ctrl+Insert | copies the selected files | Partly: Ctrl+Insert is missing |
+| Shift+Delete | deletes the selected files for good | Done: [decision 6](#decisions) |
+| Ctrl+C, Ctrl+Insert | copies the selected files | Done |
 | Ctrl+X | cuts the selected files | Done |
-| Ctrl+V, Shift+Insert | pastes files into the selected folder | To do |
+| Ctrl+V, Shift+Insert | pastes files into the selected folder | Done |
 | Ctrl+Shift+C | copies the full paths | Done |
 | Ctrl+Z, Alt+Backspace | undoes the last change to files | To do: [decision 7](#decisions) |
 | Ctrl+Y | does it again | To do: [decision 7](#decisions) |

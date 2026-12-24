@@ -5,12 +5,15 @@ use ashpd::desktop::ResponseError;
 use ashpd::desktop::open_uri::OpenFileRequest;
 use ashpd::{WindowIdentifier, zbus};
 use futures::TryFutureExt;
-use rustix::fs::{Access, Mode, OFlags, access, open};
-use std::collections::HashMap;
+use rustix::fs::{Access, CWD, Mode, OFlags, RenameFlags, access, open, renameat_with};
+use rustix::io::Errno;
+use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Fails if `path` is gone; a search result can be older than the disk. A broken link still exists.
 pub fn check(path: &Path) -> Result<(), String> {
@@ -21,8 +24,8 @@ pub fn check(path: &Path) -> Result<(), String> {
 }
 
 /// See https://www.freedesktop.org/wiki/Specifications/file-manager-interface/
-pub async fn show_properties(path: &Path) -> Result<(), String> {
-    let uri = file_uri(path)?;
+pub async fn show_properties(paths: &[PathBuf]) -> Result<(), String> {
+    let uris = paths.iter().map(|p| file_uri(p)).collect::<Result<Vec<_>, _>>()?;
     let call = async {
         let bus = zbus::Connection::session().await?;
         let startup_id = "";
@@ -31,7 +34,7 @@ pub async fn show_properties(path: &Path) -> Result<(), String> {
             "/org/freedesktop/FileManager1",
             Some("org.freedesktop.FileManager1"),
             "ShowItemProperties",
-            &([uri.as_str()].as_slice(), startup_id),
+            &(uris, startup_id),
         )
         .await
     };
@@ -327,9 +330,239 @@ pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
     result
 }
 
+/// Delete for good, folders with all that is in them. Blocks.
+pub fn delete(paths: &[PathBuf]) -> Result<(), String> {
+    // what is in a folder that goes as well would be missing by the time it is its turn
+    let all: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let paths: Vec<_> = paths.iter().filter(|p| !p.ancestors().skip(1).any(|a| all.contains(a))).collect();
+    let mut result = Ok(());
+    for paths in paths.chunks(200) {
+        // not into other disks that are mounted in a folder
+        let args = ["-r", "--interactive=never", "--one-file-system", "--"];
+        if let Err(e) = tool(Command::new("rm").args(args).args(paths)) {
+            result = Err(format!("Not everything was deleted. {e}"));
+        }
+    }
+    result
+}
+
+/// Run a command of the coreutils. The error is the first line that it wrote.
+fn tool(command: &mut Command) -> Result<(), String> {
+    let out = command.stdin(Stdio::null()).output().map_err(|e| format!("Can't run {command:?}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or_default().to_string())
+}
+
+/// Like `rename`, but never over something that is there already.
+fn move_to(from: &Path, to: &Path) -> Result<(), Errno> {
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // some file systems can't check it themselves
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {
+            if to.symlink_metadata().is_ok() {
+                return Err(Errno::EXIST);
+            }
+            rustix::fs::rename(from, to)
+        }
+        done => done,
+    }
+}
+
+/// Give a file another name in the same folder. Returns its new path.
+pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+        return Err("A name can't be empty, \".\" or \"..\", or have a \"/\" in it".into());
+    }
+    let to = path.with_file_name(name);
+    move_to(path, &to).map_err(|e| match e {
+        Errno::EXIST => format!("\"{name}\" is already there"),
+        Errno::NOENT => "The file is no longer there".into(),
+        e => format!("Can't rename the file: {}", std::io::Error::from(e)),
+    })?;
+    Ok(to)
+}
+
+/// Copy or move files into a folder. Nothing is ever replaced: a copy gets a number if its name is
+/// taken, and a file that would be moved stays where it is. Blocks.
+pub fn paste(paths: &[PathBuf], cut: bool, dir: &Path) -> Result<(), String> {
+    let real_dir = dir.canonicalize().map_err(|e| format!("Can't reach the folder: {e}"))?;
+    let mut errors = Vec::new();
+    for path in paths {
+        if let Err(e) = paste_one(path, cut, &real_dir) {
+            errors.push(format!("{}: {e}", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()));
+        }
+    }
+    match errors.as_slice() {
+        [] => Ok(()),
+        [e] => Err(format!("Not pasted: {e}")),
+        [e, ..] => Err(format!("{} files were not pasted. {e}", errors.len())),
+    }
+}
+
+fn paste_one(path: &Path, cut: bool, dir: &Path) -> Result<(), String> {
+    check(path)?;
+    let name = path.file_name().ok_or("it has no name")?;
+    let error = |e: Errno| match e {
+        Errno::EXIST => "there is already one with this name".to_string(),
+        e => std::io::Error::from(e).to_string(),
+    };
+    // the link itself is pasted, not what it leads to
+    let parent = path.parent().and_then(|p| p.canonicalize().ok()).ok_or("its folder can't be reached")?;
+    let real = parent.join(name);
+    if dir.starts_with(&real) {
+        return Err("a folder can't go into itself".into());
+    }
+    if cut {
+        if parent == dir {
+            return Ok(()); // it is there
+        }
+        match move_to(&real, &dir.join(name)) {
+            Err(Errno::XDEV) => {} // to another disk
+            done => return done.map_err(error),
+        }
+    }
+
+    // under another name first, so that nobody takes a part for the whole
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let part = dir.join(format!(".grackle-{}-{}.part", std::process::id(), NEXT.fetch_add(1, Relaxed)));
+    let copied = tool(Command::new("cp").args(["-a", "-T", "--"]).arg(&real).arg(&part)).and_then(|()| {
+        if cut {
+            return move_to(&part, &dir.join(name)).map_err(error);
+        }
+        for n in 1.. {
+            match move_to(&part, &dir.join(numbered(name, n, real.is_dir()))) {
+                Err(Errno::EXIST) => {}
+                done => return done.map_err(error),
+            }
+        }
+        unreachable!()
+    });
+    if copied.is_err() {
+        if part.symlink_metadata().is_ok() {
+            let _ = delete(&[part]);
+        }
+        return copied;
+    }
+    if cut { delete(&[real]) } else { Ok(()) }
+}
+
+/// "report.pdf", "report (2).pdf", "report (3).pdf"…
+fn numbered(name: &OsStr, n: usize, dir: bool) -> OsString {
+    if n == 1 {
+        return name.into();
+    }
+    let path = Path::new(name);
+    let (stem, extension) = match (path.file_stem(), path.extension()) {
+        (Some(stem), Some(extension)) if !dir => (stem, Some(extension)),
+        _ => (name, None),
+    };
+    let mut new = stem.to_os_string();
+    new.push(format!(" ({n})"));
+    if let Some(extension) = extension {
+        new.push(".");
+        new.push(extension);
+    }
+    new
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir = std::env::temp_dir().join(format!("grackle-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir.canonicalize().unwrap())
+        }
+
+        fn write(&self, name: &str) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, name).unwrap();
+            path
+        }
+
+        fn read(&self, name: &str) -> String {
+            std::fs::read_to_string(self.0.join(name)).unwrap_or_default()
+        }
+
+        fn names(&self, dir: &str) -> Vec<String> {
+            let names = std::fs::read_dir(self.0.join(dir)).unwrap();
+            let mut names: Vec<_> = names.map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn renames_but_never_over_another_file() {
+        let d = TempDir::new("rename");
+        let (a, _) = (d.write("a.txt"), d.write("b.txt"));
+        assert!(rename(&a, "b.txt").unwrap_err().contains("already there"));
+        assert_eq!((d.read("a.txt"), d.read("b.txt")), ("a.txt".into(), "b.txt".into()));
+        for name in ["", ".", "..", "x/y"] {
+            assert!(rename(&a, name).is_err(), "{name}");
+        }
+        assert_eq!(rename(&a, "år 1.txt").unwrap(), d.0.join("år 1.txt"));
+        assert_eq!(d.names(""), ["b.txt", "år 1.txt"]);
+        assert!(rename(&a, "c").unwrap_err().contains("no longer there"));
+    }
+
+    #[test]
+    fn pastes_but_never_over_another_file() {
+        let d = TempDir::new("paste");
+        let (a, folder) = (d.write("from/a.tar"), d.write("from/sub/x").parent().unwrap().to_path_buf());
+        std::fs::create_dir(d.0.join("to")).unwrap();
+        let to = d.0.join("to");
+        std::os::unix::fs::symlink("nowhere", d.0.join("from/link")).unwrap();
+        let link = d.0.join("from/link");
+
+        for _ in 0..2 {
+            paste(&[a.clone(), folder.clone(), link.clone()], false, &to).unwrap();
+        }
+        assert_eq!(d.names("to"), ["a (2).tar", "a.tar", "link", "link (2)", "sub", "sub (2)"]);
+        assert_eq!((d.read("to/a (2).tar"), d.read("to/sub (2)/x")), ("from/a.tar".into(), "from/sub/x".into()));
+        assert_eq!(d.names("from"), ["a.tar", "link", "sub"]);
+
+        // moving: what is in the way stays, and so does the file
+        assert!(paste(std::slice::from_ref(&a), true, &to).unwrap_err().contains("already"));
+        assert!(a.exists());
+        let b = d.write("from/b");
+        paste(&[b.clone(), b.clone()], true, &to).unwrap_err();
+        assert!(!b.exists());
+        assert_eq!(d.read("to/b"), "from/b");
+        paste(&[to.join("b")], true, &to).unwrap();
+        assert_eq!(d.read("to/b"), "from/b");
+
+        // a folder into itself
+        for cut in [false, true] {
+            assert!(paste(std::slice::from_ref(&folder), cut, &folder).unwrap_err().contains("itself"));
+        }
+        assert_eq!(d.names("from/sub"), ["x"]);
+    }
+
+    #[test]
+    fn deletes_links_but_not_what_they_lead_to() {
+        let d = TempDir::new("delete");
+        d.write("kept/x");
+        let (sub, inside, dash) = (d.0.join("sub"), d.write("sub/y"), d.write("-r"));
+        let link = d.0.join("link");
+        std::os::unix::fs::symlink(d.0.join("kept"), &link).unwrap();
+        std::os::unix::fs::symlink(d.0.join("kept"), sub.join("link")).unwrap();
+        delete(&[inside, sub, link, dash]).unwrap();
+        assert_eq!((d.names(""), d.names("kept")), (vec!["kept".to_string()], vec!["x".to_string()]));
+        assert!(delete(&[d.0.join("gone")]).unwrap_err().contains("Not everything"));
+    }
 
     #[test]
     fn default_program_first() {

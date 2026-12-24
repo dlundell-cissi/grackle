@@ -117,6 +117,13 @@ What has been done, oldest first. The newest step goes at the end.
    - The accent frames around the search entry and the results are gone, as a try. The selection is brighter instead while the results have the focus, and dimmer than before while the search entry has it. How much of the accent it uses follows from the contrast with the text, so a light accent gets less.
    - A click that moves the focus to the search entry selects its text, as Tab and Ctrl+F did already. Dragging still selects a part.
    - Tried in nested sessions: KDE on X11 and GNOME on Wayland.
+29. **The keys that change files**, the second part of the keys of Everything 1.5. Undo and redo are left.
+   - Nothing is ever replaced. Renaming and moving use `renameat2` with `RENAME_NOREPLACE`, because a check beforehand could be too late. A copy is made under a hidden name in the folder and gets its own name when it is complete, so that a failed one leaves nothing behind.
+   - F2 changes the name in the row, with the part before the extension selected. The row stays where it is until the next search. If another program's window comes to the front, the entry stays.
+   - Shift+Delete always asks, and so does opening more than 10 files. The question is drawn in the window, and has the keyboard until it is answered.
+   - Pasting reads what file managers write: `x-special/gnome-copied-files`, or else `text/uri-list` with KDE's mark for a cut. GPUI only gives text. As with copying, GNOME needs XWayland for it.
+   - Enter, Alt+Enter, and Open and Properties in the menu are for all selected files now. The menu also has Rename.
+   - Tried in nested sessions with made-up files: KDE on X11 and GNOME on Wayland. Reading the clipboard was tried in KDE on Wayland too.
 
 ## Later
 

@@ -51,7 +51,12 @@ pub enum Command {
     Cut,
     SelectAll,
     SelectType,
+    Rename,
+    /// Files from the clipboard, into the selected folder. Not in the menu.
+    Paste,
     Trash,
+    /// For good, after a question. Not in the menu.
+    Delete,
     Properties,
     /// On the text in the search entry.
     Edit(Edit),
@@ -69,7 +74,10 @@ impl Command {
             Command::Copy => "ctrl-c",
             Command::CopyPath => "ctrl-shift-c",
             Command::SelectAll => "ctrl-a",
+            Command::Rename => "f2",
+            Command::Paste => "ctrl-v",
             Command::Trash => "delete",
+            Command::Delete => "shift-delete",
             Command::Properties => "alt-enter",
             Command::Edit(edit) => return edit.keys(),
             _ => return None,
@@ -127,6 +135,7 @@ fn main_entries(scripts: Vec<Script>) -> Vec<Entry> {
         Item(Command::SelectAll),
         Item(Command::SelectType),
         Separator,
+        Item(Command::Rename),
         Item(Command::Trash),
         Separator,
         Item(Command::Properties),
@@ -191,6 +200,7 @@ fn file_name(path: &std::path::Path) -> SharedString {
 fn label(command: &Command, count: usize) -> SharedString {
     let many = count > 1;
     match command {
+        Command::Open if many => format!("Open {count} Items").into(),
         Command::Open => "Open".into(),
         Command::OpenIn(program) => program.name.clone().into(),
         Command::OpenWith => "Other Application…".into(),
@@ -207,8 +217,12 @@ fn label(command: &Command, count: usize) -> SharedString {
         Command::Cut => "Cut".into(),
         Command::SelectAll => "Select All".into(),
         Command::SelectType => "Select All of This Type".into(),
+        Command::Rename => "Rename".into(),
+        Command::Paste => "Paste Into Folder".into(),
+        Command::Delete => "Delete Permanently".into(),
         Command::Trash if many => format!("Move {count} Items to Trash").into(),
         Command::Trash => "Move to Trash".into(),
+        Command::Properties if many => format!("Properties of {count} Items").into(),
         Command::Properties => "Properties".into(),
         Command::Edit(Edit::Cut) => "Cut".into(),
         Command::Edit(Edit::Copy) => "Copy".into(),
@@ -242,6 +256,9 @@ pub fn bind_keys(cx: &mut App) {
         Item(command) if command != Command::Open => Some(command),
         _ => None,
     });
+    let commands = commands.chain([Command::Paste, Command::Delete]);
+    let more = [("ctrl-insert", Command::Copy), ("shift-insert", Command::Paste)];
+    cx.bind_keys(more.map(|(keys, command)| KeyBinding::new(keys, Run(command), Some("Results"))));
     cx.bind_keys(commands.filter_map(|command| Some(KeyBinding::new(command.keys()?, Run(command), Some("Results")))));
 }
 

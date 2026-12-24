@@ -44,7 +44,8 @@ actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
-    let c = Some("SearchInput");
+    // of the search entry and of the one for a name
+    let c = Some("TextInput");
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, c),
         KeyBinding::new("shift-backspace", Backspace, c),
@@ -65,8 +66,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-end", SelectEnd, c),
         KeyBinding::new("ctrl-a", SelectAll, c),
         KeyBinding::new("ctrl-v", Paste, c),
-        KeyBinding::new("ctrl-shift-v", PasteWords, c),
-        KeyBinding::new("ctrl-alt-space", LiteralSpace, c),
+        KeyBinding::new("ctrl-shift-v", PasteWords, Some("SearchInput")),
+        KeyBinding::new("ctrl-alt-space", LiteralSpace, Some("SearchInput")),
         KeyBinding::new("ctrl-x", Cut, c),
         KeyBinding::new("ctrl-c", Copy, c),
     ]);
@@ -100,6 +101,8 @@ impl Edit {
 }
 
 pub struct SearchInput {
+    /// For the name of a file: without the magnifier and what is only for searching.
+    for_name: bool,
     focus: FocusHandle,
     content: SharedString,
     selected: Range<usize>,
@@ -121,6 +124,7 @@ impl SearchInput {
     pub fn new(text: String, cx: &mut Context<Self>) -> Self {
         let text = one_line(&text);
         SearchInput {
+            for_name: false,
             focus: cx.focus_handle(),
             selected: text.len()..text.len(),
             content: text.into(),
@@ -131,6 +135,15 @@ impl SearchInput {
             refocused: false,
             had_focus: false,
         }
+    }
+
+    /// With the name selected, but not the extension.
+    pub fn for_name(name: &str, dir: bool, cx: &mut Context<Self>) -> Self {
+        let mut input = SearchInput::new(name.into(), cx);
+        input.for_name = true;
+        let end = input.content.rfind('.').filter(|dot| *dot > 0 && !dir);
+        input.selected = 0..end.unwrap_or(input.content.len());
+        input
     }
 
     pub fn text(&self) -> SharedString {
@@ -632,9 +645,9 @@ impl Element for TextElement {
 impl Render for SearchInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme::colors(cx);
-        let hint = self.content.is_empty() && !self.focus.is_focused(window);
+        let hint = !self.for_name && self.content.is_empty() && !self.focus.is_focused(window);
         div()
-            .key_context("SearchInput")
+            .key_context(if self.for_name { "TextInput" } else { "TextInput SearchInput" })
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
             .size_full()
@@ -668,7 +681,9 @@ impl Render for SearchInput {
             .capture_any_mouse_down(cx.listener(|this, _, window, _| this.had_focus = this.focus.is_focused(window)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down))
-            .child(svg().path("search.svg").flex_none().size(px(16.)).text_color(c.text))
+            .when(!self.for_name, |d| {
+                d.child(svg().path("search.svg").flex_none().size(px(16.)).text_color(c.text))
+            })
             .child(
                 // clips a long query, so that it doesn't scroll over the magnifier
                 div()
