@@ -93,6 +93,8 @@ A right click on the column headers opens a menu to show or hide columns: Path, 
 - Name and Path share the width that the others leave. In a narrow window the others shrink before those two get too small.
 - A column that was made wider or narrower keeps that width, and so do the ones to its left. If the columns get too wide for the window, there is a scroll bar below them. A double click on the edge gives the column the width that fits again.
 
+Folders come before files when the order is ascending, like in Everything, and numbers in names count as numbers: `3.mp3`, `20.mp3`, `100.mp3`. The search service has to be as new as the window for this. `folders_first` and `natural_sort` in `crates/grackle/src/settings.rs` change it, until there are options.
+
 ## Sizes
 
 Sizes are decimal: 1 KB is 1000 bytes, 1 MB is 1000 KB, and so on. This goes for the sizes that Grackle shows and for filters such as `size:>1mb` or `size:1.5gb..2gb`.

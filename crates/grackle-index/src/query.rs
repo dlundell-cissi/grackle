@@ -704,7 +704,7 @@ fn glob(p: &[u8], s: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NO_PARENT, Sort};
+    use crate::{NO_PARENT, Order, Sort};
 
     fn fixture() -> Index {
         let now = Local::now().timestamp();
@@ -930,7 +930,7 @@ mod tests {
                     for top in 0..full.len() {
                         let (mut hits, sorted) = ix.search_top(&q, sort, desc, None, Some(top), &none);
                         assert_eq!(hits[..sorted], full[..sorted], "{qs:?} {sort:?} {desc} top {top}");
-                        ix.sort_rest(&mut hits[sorted..], &q, sort, desc);
+                        ix.sort_rest(&mut hits[sorted..], &q, &Order { sort, desc, ..Default::default() });
                         assert_eq!(hits, full, "{qs:?} {sort:?} {desc} top {top} rest");
                     }
                 }
@@ -938,6 +938,44 @@ mod tests {
         }
         let (hits, _) = ix.search_top(&Query::parse("").unwrap(), Sort::Name, false, None, None, &std::sync::atomic::AtomicBool::new(true));
         assert!(hits.is_empty(), "cancelled");
+    }
+
+    #[test]
+    fn folders_first_and_natural() {
+        let mut ix = Index::default();
+        let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
+        for name in ["100.mp3", "20.mp3", "3.mp3", "03.mp3", "x.mp3", "3a.mp3", "v1.10", "v1.9", "99999999999999999999999.mp3"] {
+            ix.push(root, name.as_bytes(), Kind::File, 1, 0, 0o644, 0, 0);
+        }
+        for name in ["d20", "d3", "~z"] {
+            ix.push(root, name.as_bytes(), Kind::Dir, 4096, 0, 0o755, 0, 0);
+        }
+        let q = Query::parse("").unwrap();
+        let all: Vec<u32> = (1..ix.len() as u32).collect();
+        let sorted = |order: Order| {
+            let (hits, _) = ix.rank(all.clone(), &q, &order, None);
+            // a partial sort must agree
+            for top in [1, 4, 8] {
+                let (mut part, n) = ix.rank(all.clone(), &q, &order, Some(top));
+                ix.sort_rest(&mut part[n..], &q, &order);
+                assert_eq!(part, hits, "{order:?} top {top}");
+            }
+            hits.into_iter().map(|i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect::<Vec<_>>()
+        };
+        let (folders, files) = (
+            ["d3", "d20", "~z"].map(String::from),
+            ["03.mp3", "3.mp3", "3a.mp3", "20.mp3", "100.mp3", "99999999999999999999999.mp3", "v1.9", "v1.10", "x.mp3"].map(String::from),
+        );
+        let back = |names: &[String]| names.iter().rev().cloned().collect::<Vec<_>>();
+        for sort in [Sort::Name, Sort::Path] {
+            let both = Order { sort, folders_first: true, natural: true, ..Default::default() };
+            assert_eq!(sorted(both), [&folders[..], &files[..]].concat());
+            // backwards, the folders stay in front
+            assert_eq!(sorted(Order { desc: true, ..both }), [back(&folders), back(&files)].concat());
+            // without the flags, it is the plain order
+            assert_eq!(sorted(Order { sort, ..Default::default() })[..4], ["03.mp3", "100.mp3", "20.mp3", "3.mp3"]);
+            assert_eq!(sorted(Order { sort, natural: true, ..Default::default() }).last().unwrap(), "~z");
+        }
     }
 
     #[test]

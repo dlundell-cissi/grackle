@@ -10,7 +10,7 @@ mod slots;
 use grackle_index::content::{Reading, Unread};
 use grackle_index::proto::{Hit, Progress, Request, Response, socket_path};
 use grackle_index::scan::{load_excludes, local_mounts, network_mounted, network_shares, reconcile, scan_all};
-use grackle_index::{Cred, Index, Kind, Query, Sort};
+use grackle_index::{Cred, Index, Kind, Query, Order};
 use helper::Helper;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -537,8 +537,8 @@ fn peer_groups(s: &UnixStream) -> Option<Vec<u32>> {
     }
 }
 
-/// (query, sort, descending, index epoch): a later page may reuse the hits only if all match.
-type PageKey = (String, Sort, bool, u64);
+/// (query, order, index epoch): a later page may reuse the hits only if all match.
+type PageKey = (String, Order, u64);
 
 /// A connection's last result, for paging, and how many of its hits are sorted.
 struct Found {
@@ -599,7 +599,7 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, 
         });
     }
     let want = req.limit.map(|l| req.offset.saturating_add(l));
-    if !(req.more && last.as_ref().is_some_and(|l| l.key == (req.q.clone(), req.sort, req.desc, epoch))) {
+    if !(req.more && last.as_ref().is_some_and(|l| l.key == (req.q.clone(), req.order(), epoch))) {
         *last = None; // two results at once are twice the memory
         let _slot = if q.reads() {
             drop(slot);
@@ -612,12 +612,12 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, 
     let found = last.as_mut().unwrap();
     let ix = ix.read().unwrap();
     // replaced just now: send_hits sees that too, and asks for another search
-    if ix.epoch != found.key.3 {
+    if ix.epoch != found.key.2 {
         return Ok(0);
     }
     // scrolled past the sorted head: finish the sort once
     if want.is_none_or(|w| w > found.sorted) && found.sorted < found.hits.len() {
-        ix.sort_rest(&mut found.hits[found.sorted..], &found.q, req.sort, req.desc);
+        ix.sort_rest(&mut found.hits[found.sorted..], &found.q, &req.order());
         found.sorted = found.hits.len();
     }
     // only the first request of a query shows the total size; page fetches skip the pass
@@ -639,7 +639,7 @@ fn send_hits(out: &mut impl Write, ix: &RwLock<Index>, found: &Found, req: &Requ
         let part = &page[start..page.len().min(start + PART)];
         {
             let ix = ix.read().unwrap();
-            if ix.epoch != found.key.3 {
+            if ix.epoch != found.key.2 {
                 return if start == 0 { Ok(false) } else { Err(std::io::Error::other("the index was replaced")) };
             }
             let viewer = ix.viewer(cred);
@@ -782,7 +782,7 @@ fn search_unless_hung_up(
                     return Err(std::io::Error::other(format!("can't look into files: {e}")));
                 }
             };
-            let key = (req.q.clone(), req.sort, req.desc, epoch);
+            let key = (req.q.clone(), req.order(), epoch);
             if cancel.load(Relaxed) {
                 break (key, Vec::new(), 0);
             }
@@ -790,7 +790,7 @@ fn search_unless_hung_up(
             if ix.epoch != epoch {
                 continue;
             }
-            let (hits, sorted) = ix.rank(hits, &q, req.sort, req.desc, top);
+            let (hits, sorted) = ix.rank(hits, &q, &req.order(), top);
             remember_hits(cred, &req.q, &ix, &hits);
             break (key, hits, sorted);
         };

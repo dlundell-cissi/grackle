@@ -1,7 +1,7 @@
 // Modified for Grackle, 2026
 //! Daemon wire format: one JSON object per line each way over the Unix socket.
 
-use crate::Sort;
+use crate::{Order, Sort};
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_SOCKET: &str = "/run/grackle/sock";
@@ -17,6 +17,12 @@ pub struct Request {
     pub sort: Sort,
     #[serde(default)]
     pub desc: bool,
+    /// Folders before files, whatever `desc` says.
+    #[serde(default)]
+    pub folders_first: bool,
+    /// Sort numbers in names as numbers: 3, 20, 100.
+    #[serde(default)]
+    pub natural: bool,
     #[serde(default)]
     pub offset: usize,
     /// `None` = all hits.
@@ -28,6 +34,17 @@ pub struct Request {
     /// Send `Progress` lines before the answer, while files are read for `content:`.
     #[serde(default)]
     pub progress: bool,
+}
+
+impl Request {
+    pub fn order(&self) -> Order {
+        Order {
+            sort: self.sort,
+            desc: self.desc,
+            folders_first: self.folders_first,
+            natural: self.natural,
+        }
+    }
 }
 
 /// How much of the reading is done, 0 to 1. Only for who asked for it.

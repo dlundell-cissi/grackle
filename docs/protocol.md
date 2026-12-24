@@ -80,6 +80,8 @@ At a connection limit, `connect()` still succeeds and the daemon closes the sock
 | `q` | string | **required** | The query, see [Query language](#query-language). An empty string matches everything. |
 | `sort` | string | `"name"` | `name`, `path`, `size`, `mtime` or `ext`. Lowercase only. |
 | `desc` | bool | `false` | Reverse the order. |
+| `folders_first` | bool | `false` | Folders before everything else, also with `desc`. |
+| `natural` | bool | `false` | Numbers in names and paths count as numbers: 3, 20, 100. |
 | `offset` | integer ≥ 0 | `0` | Hits to skip. |
 | `limit` | integer ≥ 0 or `null` | `null` | Most hits to return. `null` returns all of them; `0` returns only the totals. |
 | `more` | bool | `false` | Reuse this connection's previous result, see [Paging](#paging). |
@@ -161,7 +163,7 @@ The daemon remembers the last search result **on each connection**. To fetch the
 {"q":"invoice","sort":"name","limit":500,"offset":1000,"more":true}
 ```
 
-The stored result is reused only if `q`, `sort` and `desc` are identical and the index hasn't been replaced since. `limit` may change. Otherwise the daemon silently runs the search again and answers from the new result. That makes `more: true` safe to send, but it has consequences:
+The stored result is reused only if `q`, `sort`, `desc`, `folders_first` and `natural` are identical and the index hasn't been replaced since. `limit` may change. Otherwise the daemon silently runs the search again and answers from the new result. That makes `more: true` safe to send, but it has consequences:
 
 - **Keep the first reply's `bytes`.** Every `more` reply says `0`, even when the search was run again.
 - **A different `total` means the search was run again.** Drop your cached pages and restart from offset 0. The index is replaced after a full rescan, for example the one that follows every daemon start. A rerun with an unchanged `total` can't be detected.

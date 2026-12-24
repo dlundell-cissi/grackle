@@ -517,11 +517,14 @@ impl SearchView {
         let progress = Progress::default();
         self.progress = progress.clone();
 
+        let settings = cx.global::<Settings>();
         let page = if keep { self.top.get() as usize / PAGE } else { 0 };
         let req = Request {
             q: self.input.read(cx).text(cx).to_string(),
             sort: self.sort.sort().unwrap_or_default(),
             desc: self.desc,
+            folders_first: settings.folders_first(self.desc),
+            natural: settings.natural_sort,
             offset: page * PAGE,
             limit: Some(PAGE),
             ..Default::default()
@@ -3226,6 +3229,23 @@ mod tests {
             assert_eq!([0, 1, 2].map(|ix| r.hit(ix).unwrap().path.as_str()), ["/d/new", "/d/new/in", "/d/a.b-2"]);
             assert_eq!(v.target().unwrap(), "/d/new");
         });
+    }
+
+    #[gpui_kit::test]
+    fn asks_for_folders_first_and_natural_sort(cx: &mut TestAppContext) {
+        set_up(Store::open(None), cx);
+        let (view, cx) = open_view("few".into(), cx);
+        let asked = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            view.read_with(cx, |v, _| {
+                let req = &v.results.as_ref().unwrap().req;
+                (req.folders_first, req.natural, req.desc)
+            })
+        };
+        assert_eq!(asked(cx), (true, true, false));
+        // the largest first: the folders have no size and don't go in front
+        view.update(cx, |v, cx| v.sort_by(Column::Size, cx));
+        assert_eq!(asked(cx), (false, true, true));
     }
 
     #[gpui_kit::test]

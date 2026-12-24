@@ -55,6 +55,8 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
 
 - **Progress of `content:` searches**: the request field `progress`, and the lines that it asks for ([docs/protocol.md](docs/protocol.md#progress)). To know how much there is to read, `filter` first goes through the whole index and then reads, instead of doing both for each block of entries.
 
+- **Folders first and natural sort**: the request fields `folders_first` and `natural`. The sort order and direction became one `Order`, which `rank`, `sort_rest` and the key of a page take. Without the two fields the order is Kestrel's. With them, sorting 2.4 million files by name took 134 ms instead of 118.
+
 ## Removed from the daemon
 
 - **The HTTP interface** (`--http`, `http.rs`). It was a network service in a root process, and the systemd unit blocked it anyway.

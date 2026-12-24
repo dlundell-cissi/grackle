@@ -86,7 +86,7 @@ fn find(file: impl Read, texts: &[(Finder, bool)]) -> io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Index, Query, Sort, scan};
+    use crate::{Index, Query, scan};
     use std::fs::File;
 
     struct Dir(PathBuf);
@@ -163,7 +163,7 @@ mod tests {
             let texts = Texts::new(q.texts());
             let read = |files: &[Unread], _| Ok(files.iter().filter_map(|f| Some((f.id, look_into(&f.root, &f.path, &texts)?))).collect());
             let (_, hits) = crate::filter(|| &ix, &q, None, &Default::default(), |_| None, read).unwrap();
-            let (hits, _) = ix.rank(hits, &q, Sort::Name, false, None);
+            let (hits, _) = ix.rank(hits, &q, &crate::Order::default(), None);
             hits.iter().map(|&i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect()
         };
         assert_eq!(find("content:red content:blue"), ["b.txt"]);

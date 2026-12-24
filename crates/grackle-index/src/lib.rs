@@ -83,6 +83,55 @@ pub enum Sort {
     Ext,
 }
 
+/// How to put hits in order. The two flags are Grackle's; without them it is Kestrel's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Order {
+    pub sort: Sort,
+    pub desc: bool,
+    /// Folders come before everything else, also when descending.
+    pub folders_first: bool,
+    /// Numbers in names count as numbers: 3, 20, 100.
+    pub natural: bool,
+}
+
+impl Order {
+    fn text(&self, a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+        if self.natural { natural(a, b) } else { a.cmp(b) }
+    }
+}
+
+/// Like `cmp`, but digits that follow each other are one number, however long it is.
+fn natural(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    let (mut i, mut j) = (0, 0);
+    loop {
+        let (x, y) = (a.get(i), b.get(j));
+        if let (Some(x), Some(y)) = (x, y)
+            && x.is_ascii_digit()
+            && y.is_ascii_digit()
+        {
+            let number = |s: &[u8], from: usize| {
+                let end = s[from..].iter().position(|c| !c.is_ascii_digit()).map_or(s.len(), |n| from + n);
+                (s[from..end].iter().position(|&c| c != b'0').map_or(end, |n| from + n), end)
+            };
+            let ((from_a, end_a), (from_b, end_b)) = (number(a, i), number(b, j));
+            // without zeros in front, the longer number is the larger one
+            let order = (end_a - from_a).cmp(&(end_b - from_b)).then_with(|| a[from_a..end_a].cmp(&b[from_b..end_b]));
+            if order.is_ne() {
+                return order;
+            }
+            (i, j) = (end_a, end_b);
+            continue;
+        }
+        if x != y {
+            return x.cmp(&y);
+        }
+        if x.is_none() {
+            return a.cmp(b); // "1" and "01"
+        }
+        (i, j) = (i + 1, j + 1);
+    }
+}
+
 /// Who is asking. uid 0 sees everything.
 #[derive(Clone)]
 pub struct Cred {
@@ -557,12 +606,13 @@ impl Index {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return (Vec::new(), 0);
         }
-        self.rank(hits, q, sort, desc, top)
+        self.rank(hits, q, &Order { sort, desc, ..Default::default() }, top)
     }
 
     /// Put the hits of `filter` in order, as `search_top` promises.
-    pub fn rank(&self, mut hits: Vec<u32>, q: &Query, sort: Sort, desc: bool, top: Option<usize>) -> (Vec<u32>, usize) {
-        let cmp = self.order(q, sort, desc);
+    pub fn rank(&self, mut hits: Vec<u32>, q: &Query, order: &Order, top: Option<usize>) -> (Vec<u32>, usize) {
+        let Order { sort, desc, .. } = *order;
+        let cmp = self.order(q, order);
         match top {
             // ponytail: Path keys allocate per comparison, and dupes regroup everything; both keep the full sort
             Some(k) if k < hits.len() && sort != Sort::Path && q.dupe.is_none() => {
@@ -573,11 +623,11 @@ impl Index {
             _ => {}
         }
         if sort == Sort::Path {
-            let boosted = |i: u32| self.boosted(q, i);
-            let mut keyed: Vec<_> = hits.par_iter().map(|&i| (!boosted(i), self.lpath(i), i)).collect();
+            let group = |i: u32| (!self.boosted(q, i), order.folders_first && self.entries[i as usize].kind != Kind::Dir);
+            let mut keyed: Vec<_> = hits.par_iter().map(|&i| (group(i), self.lpath(i), i)).collect();
             keyed.par_sort_unstable_by(|a, b| {
-                a.0.cmp(&b.0)
-                    .then(if desc { (&b.1, b.2).cmp(&(&a.1, a.2)) } else { (&a.1, a.2).cmp(&(&b.1, b.2)) })
+                let base = order.text(&a.1, &b.1).then(a.2.cmp(&b.2));
+                a.0.cmp(&b.0).then(if desc { base.reverse() } else { base })
             });
             hits = keyed.into_iter().map(|(_, _, i)| i).collect();
         } else {
@@ -591,8 +641,8 @@ impl Index {
     }
 
     /// Finish the order `search_top` left partial: pass the unsorted tail.
-    pub fn sort_rest(&self, tail: &mut [u32], q: &Query, sort: Sort, desc: bool) {
-        tail.par_sort_unstable_by(self.order(q, sort, desc));
+    pub fn sort_rest(&self, tail: &mut [u32], q: &Query, order: &Order) {
+        tail.par_sort_unstable_by(self.order(q, order));
     }
 
     /// Typed a type (`.deb`, `excel`): those rank first, each part keeping the chosen order.
@@ -601,17 +651,19 @@ impl Index {
     }
 
     /// Result order as one total comparator, so a partial sort and a full one agree.
-    fn order<'a>(&'a self, q: &'a Query, sort: Sort, desc: bool) -> impl Fn(&u32, &u32) -> std::cmp::Ordering + Sync + 'a {
+    fn order<'a>(&'a self, q: &'a Query, order: &'a Order) -> impl Fn(&u32, &u32) -> std::cmp::Ordering + Sync + 'a {
+        let file = |i: u32| self.entries[i as usize].kind != Kind::Dir;
         move |&a, &b| {
-            let base = match sort {
-                Sort::Name => self.lname(a).cmp(self.lname(b)),
+            let base = match order.sort {
+                Sort::Name => order.text(self.lname(a), self.lname(b)),
                 Sort::Size => self.entries[a as usize].size.cmp(&self.entries[b as usize].size),
                 Sort::Mtime => self.entries[a as usize].mtime.cmp(&self.entries[b as usize].mtime),
-                Sort::Ext => self.ext(a).cmp(&self.ext(b)).then(self.lname(a).cmp(self.lname(b))),
-                Sort::Path => self.lpath(a).cmp(&self.lpath(b)),
+                Sort::Ext => self.ext(a).cmp(&self.ext(b)).then_with(|| order.text(self.lname(a), self.lname(b))),
+                Sort::Path => order.text(&self.lpath(a), &self.lpath(b)),
             }
             .then(a.cmp(&b));
-            self.boosted(q, b).cmp(&self.boosted(q, a)).then(if desc { base.reverse() } else { base })
+            let folders = if order.folders_first { file(a).cmp(&file(b)) } else { std::cmp::Ordering::Equal };
+            self.boosted(q, b).cmp(&self.boosted(q, a)).then(folders).then(if order.desc { base.reverse() } else { base })
         }
     }
 

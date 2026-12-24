@@ -150,6 +150,10 @@ What has been done, oldest first. The newest step goes at the end.
    - A step that failed stays the next one to undo as long as it could still work, so that pressing the key again doesn't undo an older change. If the file is gone, it is dropped.
    - Undo waits for a change that is still under way, such as a large copy, and for one that waits itself until Ctrl+A has found all files. If nothing comes of that change, nothing older is undone instead. All windows share one history, of 100 changes, and it isn't saved.
    - Tried in nested sessions with made-up files: KDE on X11 and GNOME on Wayland. Not tried with a second disk, which has a trash of its own; only reading such a trash has a test.
+32. **Folders before files and natural sort**, as in Everything.
+   - The daemon does both, because only it has all results: the request fields `folders_first` and `natural`. The installed service has to be updated for them; an older one ignores the fields.
+   - `folders_first` in `settings.rs` has Everything's four values, and its default: only when ascending. `natural_sort` is a name of Grackle's own, because Everything's documentation has none.
+   - A whole system of options with a window was made too, and taken out again before it was committed: too much at once. It will be made anew, a few options at a time.
 
 ## Later
 

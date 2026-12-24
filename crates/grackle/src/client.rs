@@ -244,6 +244,27 @@ pub mod tests {
     }
 
     #[test]
+    fn folders_first_and_natural_order() {
+        let d = Daemon::start("order", &[("100.mp3", 1), ("20.mp3", 1), ("3.mp3", 1), ("z.mp3.d/x", 1)]);
+        let req = Request {
+            folders_first: true,
+            natural: true,
+            ..query("mp3")
+        };
+        assert_eq!(d.names(&req), ["z.mp3.d", "3.mp3", "20.mp3", "100.mp3"]);
+        assert_eq!(d.names(&query("mp3")), ["100.mp3", "20.mp3", "3.mp3", "z.mp3.d"]);
+        // a page that comes later has to be of the same order
+        let (mut conn, _) = d.search(&req).unwrap();
+        let more = Request {
+            more: true,
+            offset: 1,
+            natural: false,
+            ..req
+        };
+        assert_eq!(names(&conn.ask(&more, &Progress::default()).unwrap()), ["100.mp3", "20.mp3", "3.mp3"]);
+    }
+
+    #[test]
     fn searches_our_daemon() {
         let d = Daemon::start("search", &[("alpha.txt", 10), ("sub/beta.txt", 1_000_000), ("sub/gamma.pdf", 1_048_576)]);
         assert_eq!(d.names(&query("alpha")), ["alpha.txt"]);
