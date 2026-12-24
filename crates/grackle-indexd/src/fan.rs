@@ -349,7 +349,6 @@ impl Fan {
 
 /// Turn an event's folder handle into a path through one mount of its filesystem.
 fn try_mount(w: &Watched, handle: &[u32]) -> Tried {
-    use std::os::unix::fs::MetadataExt;
     // a real (non-O_PATH) fd: open_by_handle_at rejects O_PATH mount fds with EBADF.
     // Opened per event and closed right after, so a USB drive can still be unmounted.
     let mfd = match check(unsafe { libc::open(cpath(&w.path).as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) }) {
@@ -371,21 +370,44 @@ fn try_mount(w: &Watched, handle: &[u32]) -> Tried {
         return Tried::Lost;
     }
     let dfd = unsafe { OwnedFd::from_raw_fd(dfd as i32) };
+    match folder_path(&dfd, w.shared) {
+        Ok(Some(dir)) => Tried::Dir(dir),
+        Ok(None) if w.shared => Tried::NotHere,
+        Ok(None) => Tried::Gone,
+        Err(_) => Tried::Lost,
+    }
+}
+
+/// Where an open folder is. None: it has been deleted, or its path leads to another one, which is
+/// only looked at if `check` says so or if the path looks like that of a deleted folder.
+fn folder_path(dfd: &OwnedFd, check: bool) -> io::Result<Option<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
     let link = format!("/proc/self/fd/{}", dfd.as_raw_fd());
-    let Ok(dir) = std::fs::read_link(&link) else {
-        return Tried::Lost;
-    };
-    if dir.as_os_str().as_bytes().ends_with(b" (deleted)") {
-        return Tried::Gone;
+    let dir = std::fs::read_link(&link)?;
+    // the kernel adds this to the path of a deleted folder, but a folder can also be called that
+    if !check && !dir.as_os_str().as_bytes().ends_with(b" (deleted)") {
+        return Ok(Some(dir));
     }
-    if w.shared {
-        // a folder in another subvolume opens through this mount too, but its path then reads
-        // from the filesystem's top level ("/home/alex" for the folder mounted at "/home/alex",
-        // or just as well "/@home/alex"): only a path that leads back to the same folder is real
-        match (std::fs::metadata(&dir), std::fs::metadata(&link)) {
-            (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino() => {}
-            _ => return Tried::NotHere,
-        }
+    // a folder in another subvolume opens through this mount too, but its path then reads
+    // from the filesystem's top level ("/home/alex" for the folder mounted at "/home/alex",
+    // or just as well "/@home/alex"): only a path that leads back to the same folder is real
+    Ok(match (std::fs::metadata(&dir), std::fs::metadata(&link)) {
+        (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino() => Some(dir),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_can_be_called_deleted() {
+        let d = std::env::temp_dir().join(format!("grackle-fan-{} (deleted)", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let fd = OwnedFd::from(std::fs::File::open(&d).unwrap());
+        assert_eq!(folder_path(&fd, false).unwrap(), Some(d.clone()));
+        std::fs::remove_dir(&d).unwrap();
+        assert_eq!(folder_path(&fd, false).unwrap(), None);
     }
-    Tried::Dir(dir)
 }

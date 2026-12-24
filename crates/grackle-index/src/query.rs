@@ -16,20 +16,24 @@
 use crate::{Index, Kind};
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use memchr::memmem::Finder;
-use regex::bytes::Regex;
-use std::os::unix::ffi::OsStrExt;
+use regex::bytes::{Regex, RegexBuilder};
 
 pub struct Query {
     root: Node,
     /// Keep only hits sharing this key with another hit, grouped together.
     pub dupe: Option<Dupe>,
-    /// Some leaf opens files: permissions must be checked before matching, not after.
-    pub reads: bool,
+    /// The texts to look for in files. Not empty: this search opens files (`content.rs`).
+    pub(crate) contents: Vec<Text>,
     /// Extensions the user typed as a type (`.deb`, `excel`): those hits rank first.
     pub boost: Vec<Vec<u8>>,
 }
 
 impl Query {
+    /// Does it look inside files?
+    pub fn reads(&self) -> bool {
+        !self.contents.is_empty()
+    }
+
     /// The `under:` folder every hit must be below (lowercased, ending in `/`), when the query is
     /// that or an AND containing it: the search then only visits that folder's entries.
     pub fn under(&self) -> Option<&[u8]> {
@@ -54,8 +58,28 @@ pub enum Dupe {
 }
 
 /// Files bigger than this are skipped by `content:`.
-// ponytail: whole-file read per candidate; stream + mmap if people grep multi-GB logs.
 pub const CONTENT_MAX: u64 = 64 << 20;
+
+/// What one query may cost. Any local user can send one, and the daemon answers everybody.
+pub const MAX_QUERY: usize = 8 * 1024;
+const MAX_DEPTH: usize = 50;
+const MAX_REGEXES: usize = 4;
+/// One bit each in the answer of `content.rs`.
+const MAX_CONTENTS: usize = 64;
+/// Bytes one compiled `regex:` may take, and its cache in every thread that uses it.
+const REGEX_SIZE: usize = 2 << 20;
+const REGEX_CACHE: usize = 512 << 10;
+
+/// A text to look for in files, and whether case counts (if not, it is lowercased).
+pub(crate) type Text = (Finder<'static>, bool);
+
+/// What the terms of a query add to, besides the tree.
+#[derive(Default)]
+struct Found {
+    dupe: Option<Dupe>,
+    contents: Vec<Text>,
+    regexes: usize,
+}
 
 // built once per query, a handful of nodes: boxing the big variants would only add indirection
 #[allow(clippy::large_enum_variant)]
@@ -79,7 +103,8 @@ enum Leaf {
     Under(Vec<u8>),
     Depth(i64, i64),
     EmptyDir,
-    Content(Finder<'static>, bool),
+    /// The text at this place in `Query::contents`.
+    Content(usize),
     Created(i64, i64),
     Accessed(i64, i64),
     /// Name length in characters.
@@ -109,7 +134,10 @@ impl Pat {
 
 impl Query {
     pub fn parse(s: &str) -> Result<Query, String> {
-        let mut dupe = None;
+        if s.len() > MAX_QUERY {
+            return Err(format!("the search is too long (at most {MAX_QUERY} bytes)"));
+        }
+        let mut found = Found::default();
         let toks = tokens(s);
         let mut boost = Vec::new();
         for t in &toks {
@@ -119,17 +147,19 @@ impl Query {
                 _ => boost.extend(type_word(&t).map(ext_list).unwrap_or_default()),
             }
         }
-        let root = Node::All(seq(&mut toks.into_iter(), &mut dupe, false)?);
+        let root = Node::All(seq(&mut toks.into_iter(), &mut found, 0)?);
         Ok(Query {
-            reads: cost(&root) >= 3,
+            contents: found.contents,
             root,
-            dupe,
+            dupe: found.dupe,
             boost,
         })
     }
 
-    pub fn matches(&self, ix: &Index, i: u32) -> bool {
-        eval(&self.root, ix, i)
+    /// `read`: which of `contents` are in the file, one bit each. None = not read yet; the answer is
+    /// then None too if it depends on that.
+    pub(crate) fn matches(&self, ix: &Index, i: u32, read: Option<u64>) -> Option<bool> {
+        eval(&self.root, ix, i, read)
     }
 }
 
@@ -151,7 +181,12 @@ pub fn plain(s: &str) -> bool {
 }
 
 /// Terms up to the end (or the `>` closing this group): AND of terms, `|` binding tighter.
-fn seq(toks: &mut std::vec::IntoIter<String>, dupe: &mut Option<Dupe>, in_group: bool) -> Result<Vec<Node>, String> {
+/// `depth` counts the groups it is in. Reading, matching and dropping the tree all recurse, and a
+/// stack that runs out ends the whole daemon.
+fn seq(toks: &mut std::vec::IntoIter<String>, found: &mut Found, depth: usize) -> Result<Vec<Node>, String> {
+    if depth > MAX_DEPTH {
+        return Err(format!("too many groups inside each other (at most {MAX_DEPTH})"));
+    }
     let mut items: Vec<Node> = Vec::new();
     let mut or_next = false;
     while let Some(t) = toks.next() {
@@ -160,13 +195,13 @@ fn seq(toks: &mut std::vec::IntoIter<String>, dupe: &mut Option<Dupe>, in_group:
                 or_next = !items.is_empty();
                 continue;
             }
-            ">" if in_group => break,
+            ">" if depth > 0 => break,
             ">" => continue, // stray close: ignore
             "<" | "!<" => {
-                let inner = Node::All(seq(toks, dupe, true)?);
+                let inner = Node::All(seq(toks, found, depth + 1)?);
                 if t == "!<" { Node::Not(Box::new(inner)) } else { inner }
             }
-            _ => match term(&t, dupe)? {
+            _ => match term(&t, found)? {
                 Some(n) => n,
                 None => continue,
             },
@@ -201,14 +236,26 @@ fn cost(n: &Node) -> u8 {
     }
 }
 
-fn eval(n: &Node, ix: &Index, i: u32) -> bool {
+fn eval(n: &Node, ix: &Index, i: u32, read: Option<u64>) -> Option<bool> {
+    // the first child that says `stop` decides; else an unknown one leaves it open
+    let first = |v: &[Node], stop: bool| {
+        let mut all = Some(!stop);
+        for n in v {
+            match eval(n, ix, i, read) {
+                Some(b) if b == stop => return Some(stop),
+                Some(_) => {}
+                None => all = None,
+            }
+        }
+        all
+    };
     match n {
-        Node::All(v) => v.iter().all(|n| eval(n, ix, i)),
-        Node::Any(v) => v.iter().any(|n| eval(n, ix, i)),
-        Node::Not(n) => !eval(n, ix, i),
+        Node::All(v) => first(v, false),
+        Node::Any(v) => first(v, true),
+        Node::Not(n) => eval(n, ix, i, read).map(|b| !b),
         Node::Leaf(l) => {
             let e = &ix.entries[i as usize];
-            match l {
+            Some(match l {
                 Leaf::Name(p) => p.is_match(if p.case() { ix.name(i) } else { ix.lname(i) }),
                 Leaf::Path(p) => p.is_match(&if p.case() { ix.path(i) } else { ix.lpath(i) }),
                 Leaf::Ext(list) => ix.ext(i).is_some_and(|x| list.iter().any(|l| l == x)),
@@ -226,17 +273,14 @@ fn eval(n: &Node, ix: &Index, i: u32) -> bool {
                 Leaf::Under(p) => ix.lpath(i).starts_with(p),
                 Leaf::Depth(lo, hi) => (*lo..*hi).contains(&(ix.depth(i) as i64)),
                 Leaf::EmptyDir => e.kind == Kind::Dir && ix.children(i).next().is_none(),
-                Leaf::Content(f, case) => {
-                    e.kind == Kind::File
-                        && e.size <= CONTENT_MAX
-                        && crate::read_as_caller(std::path::Path::new(std::ffi::OsStr::from_bytes(&ix.path(i)))).is_ok_and(|mut b| {
-                            if !case {
-                                b.make_ascii_lowercase();
-                            }
-                            f.find(&b).is_some()
-                        })
+                Leaf::Content(n) => {
+                    if e.kind != Kind::File || e.size > CONTENT_MAX {
+                        false
+                    } else {
+                        return read.map(|bits| bits & (1 << n) != 0);
+                    }
                 }
-            }
+            })
         }
     }
 }
@@ -360,7 +404,7 @@ fn ext_list(v: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
-fn term(t: &str, dupe: &mut Option<Dupe>) -> Result<Option<Node>, String> {
+fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
     let (neg, mut t) = match t.strip_prefix('!') {
         Some(r) => (true, r),
         None => (false, t),
@@ -407,7 +451,7 @@ fn term(t: &str, dupe: &mut Option<Dupe>) -> Result<Option<Node>, String> {
                 break;
             }
             "dupe" | "sizedupe" | "namesizedupe" if v.is_empty() || k.eq_ignore_ascii_case("dupe") => {
-                *dupe = Some(match (k.to_ascii_lowercase().as_str(), v.to_ascii_lowercase().as_str()) {
+                found.dupe = Some(match (k.to_ascii_lowercase().as_str(), v.to_ascii_lowercase().as_str()) {
                     ("sizedupe", _) | ("dupe", "size") => Dupe::Size,
                     ("namesizedupe", _) | ("dupe", "namesize" | "name;size") => Dupe::NameSize,
                     _ => Dupe::Name,
@@ -421,7 +465,7 @@ fn term(t: &str, dupe: &mut Option<Dupe>) -> Result<Option<Node>, String> {
                 continue;
             }
             "depth" => {
-                let (lo, hi) = range(v, |s| s.parse::<i64>().ok().map(|n| (n, n + 1))).ok_or_else(|| format!("bad depth: {v}"))?;
+                let (lo, hi) = range(v, |s| s.parse::<i64>().ok().map(|n| (n, n.saturating_add(1)))).ok_or_else(|| format!("bad depth: {v}"))?;
                 leaves.push(Leaf::Depth(lo, hi));
                 t = "";
                 break;
@@ -431,7 +475,11 @@ fn term(t: &str, dupe: &mut Option<Dupe>) -> Result<Option<Node>, String> {
                 if p.is_empty() {
                     return Err("content: needs text".into());
                 }
-                leaves.push(Leaf::Content(Finder::new(p.as_bytes()).into_owned(), case));
+                if found.contents.len() == MAX_CONTENTS {
+                    return Err(format!("too many content: terms (at most {MAX_CONTENTS})"));
+                }
+                leaves.push(Leaf::Content(found.contents.len()));
+                found.contents.push((Finder::new(p.as_bytes()).into_owned(), case));
                 t = "";
                 break;
             }
@@ -457,7 +505,7 @@ fn term(t: &str, dupe: &mut Option<Dupe>) -> Result<Option<Node>, String> {
                 break;
             }
             "len" => {
-                let (lo, hi) = range(v, |s| s.parse::<i64>().ok().map(|n| (n, n + 1))).ok_or_else(|| format!("bad length: {v}"))?;
+                let (lo, hi) = range(v, |s| s.parse::<i64>().ok().map(|n| (n, n.saturating_add(1)))).ok_or_else(|| format!("bad length: {v}"))?;
                 leaves.push(Leaf::Len(lo, hi));
                 t = "";
                 break;
@@ -477,7 +525,12 @@ fn term(t: &str, dupe: &mut Option<Dupe>) -> Result<Option<Node>, String> {
     if !t.is_empty() {
         let pat = if re {
             let src = if case { t.to_string() } else { format!("(?i){t}") };
-            Pat::Re(Regex::new(&src).map_err(|e| e.to_string())?)
+            found.regexes += 1;
+            if found.regexes > MAX_REGEXES {
+                return Err(format!("too many regex: terms (at most {MAX_REGEXES})"));
+            }
+            let re = RegexBuilder::new(&src).size_limit(REGEX_SIZE).dfa_size_limit(REGEX_CACHE).build();
+            Pat::Re(re.map_err(|e| e.to_string())?)
         } else {
             let p = if case { t.to_string() } else { t.to_lowercase() };
             if p.contains(['*', '?']) {
@@ -539,7 +592,7 @@ fn size(v: &str) -> Option<(i64, i64)> {
         "large" => (K * K, 16 * K * K),
         "huge" => (16 * K * K, 128 * K * K),
         "gigantic" => (128 * K * K, i64::MAX),
-        v => return range(v, |s| size_value(s).map(|n| (n, n + 1))),
+        v => return range(v, |s| size_value(s).map(|n| (n, n.saturating_add(1)))),
     })
 }
 
@@ -598,11 +651,12 @@ fn date(v: &str) -> Option<(i64, i64)> {
                 "year" => 365,
                 _ => return None,
             };
-            (now.timestamp() - n * days * 86_400, i64::MAX)
+            (now.timestamp().saturating_sub(n.saturating_mul(days * 86_400)), i64::MAX)
         }
         v => {
             let p: Vec<&str> = v.split('-').collect();
-            let y: i32 = p.first()?.parse().ok()?;
+            // chrono panics on the day after its last one, in the year 262142
+            let y: i32 = p.first()?.parse().ok().filter(|y| (0..=9999).contains(y))?;
             match p.len() {
                 1 => (midnight(NaiveDate::from_ymd_opt(y, 1, 1)?), midnight(NaiveDate::from_ymd_opt(y + 1, 1, 1)?)),
                 2 => {
@@ -726,6 +780,49 @@ mod tests {
         assert_eq!(names(&ix, "len:5"), ["hosts"]);
         assert_eq!(names(&ix, "len:4 folder:"), ["alex", "home", "proj"]);
         assert_eq!(names(&ix, "len:<4 folder:"), ["/", "etc"]);
+    }
+
+    #[test]
+    fn costly_queries_are_refused() {
+        let nested = |n: usize| Query::parse(&format!("{}a{}", "<".repeat(n), ">".repeat(n)));
+        assert!(nested(MAX_DEPTH).is_ok());
+        assert!(nested(MAX_DEPTH + 1).is_err());
+        assert!(nested(MAX_QUERY / 2 - 1).is_err());
+        assert!(Query::parse(&"!<".repeat(4000)).is_err());
+        assert!(Query::parse(&"a".repeat(MAX_QUERY)).is_ok());
+        assert!(Query::parse(&"a".repeat(MAX_QUERY + 1)).is_err());
+        assert!(Query::parse(&"regex:x ".repeat(MAX_REGEXES)).is_ok());
+        assert!(Query::parse(&"regex:x ".repeat(MAX_REGEXES + 1)).is_err());
+        assert!(Query::parse(r"regex:\w{20}").is_ok());
+        assert!(Query::parse(r"regex:\w{1000}").is_err());
+        assert!(Query::parse(&"content:x ".repeat(MAX_CONTENTS)).is_ok());
+        assert!(Query::parse(&"content:x ".repeat(MAX_CONTENTS + 1)).is_err());
+    }
+
+    #[test]
+    fn extreme_numbers_dont_panic() {
+        for q in [
+            "dm:262142-12-31",
+            "dm:262142",
+            "dm:-262143-01-01",
+            "dm:-262143",
+            "dm:2147483647",
+            "dm:>99999-12",
+        ] {
+            assert!(Query::parse(q).is_err(), "{q}");
+        }
+        for q in [
+            "dm:0000-01-01",
+            "dm:9999-12-31",
+            "dm:9999",
+            "dm:last9223372036854775807years",
+            "size:9223372036854775807",
+            "size:99999999999999999999tb",
+            "len:9223372036854775807",
+            "depth:<=9223372036854775807",
+        ] {
+            assert!(Query::parse(q).is_ok(), "{q}");
+        }
     }
 
     #[test]

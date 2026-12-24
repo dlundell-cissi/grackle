@@ -107,6 +107,58 @@ fn a_connection_outlives_bad_requests() {
     assert_eq!(ask(&s, r#"{"q":"alpha"}"#).unwrap().total, 1);
 }
 
+/// Each of these ended the daemon, or left it with fewer connections to give.
+#[test]
+fn hostile_queries_are_only_errors() {
+    let f = Folder::new("hostile", &["alpha.txt"]);
+    let d = Daemon::start(&f.0);
+    d.search("alpha");
+    for q in ["<".repeat(20_000), "<".repeat(5_000), "dm:262142-12-31".into(), r"regex:\w{100} ".repeat(500)] {
+        for _ in 0..40 {
+            let s = UnixStream::connect(&d.sock).unwrap();
+            let r = ask(&s, &serde_json::to_string(&query(&q)).unwrap()).expect("an answer");
+            assert!(r.error.is_some());
+        }
+    }
+    assert_eq!(d.search("alpha").len(), 1);
+}
+
+/// The indexed file has become a pipe that nobody writes into.
+#[test]
+fn a_pipe_doesnt_hold_up_the_daemon() {
+    let f = Folder::new("pipe", &["alpha.txt", "beta.txt"]);
+    let d = Daemon::start(&f.0);
+    d.search("alpha");
+    let path = f.0.join("files/alpha.txt");
+    std::fs::remove_file(&path).unwrap();
+    let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+    assert_eq!(d.search("content:txt").len(), 1, "beta.txt");
+    d.stop();
+}
+
+/// More hits than are written at a time, and than fit in the socket: whole, in order, and not in
+/// the way of others while they aren't read.
+#[test]
+fn long_replies_are_written_in_parts() {
+    let names: Vec<String> = (0..5_000).map(|i| format!("leaf-{i:04}")).collect();
+    let f = Folder::new("long", &names.iter().map(String::as_str).collect::<Vec<_>>());
+    let d = Daemon::start(&f.0);
+    d.search("leaf-0000");
+    let mut s = UnixStream::connect(&d.sock).unwrap();
+    s.write_all(b"{\"q\":\"leaf-\"}\n").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(d.search("leaf-0001").len(), 1);
+    let mut reply = String::new();
+    BufReader::new(&s).read_line(&mut reply).unwrap();
+    let r: Response = serde_json::from_str(&reply).unwrap();
+    assert_eq!((r.total, r.bytes), (5_000, 45_000));
+    assert!(r.hits.iter().map(|h| h.path.rsplit('/').next().unwrap()).eq(&names));
+    let page = ask(&s, r#"{"q":"leaf-","offset":4998,"limit":10,"more":true}"#).unwrap();
+    assert_eq!((page.total, page.hits.len()), (5_000, 2));
+    assert_eq!(ask(&s, r#"{"q":"leaf-","offset":9999,"more":true}"#).unwrap().hits.len(), 0);
+}
+
 #[test]
 fn one_user_gets_32_connections() {
     let f = Folder::new("limit", &["alpha.txt"]);

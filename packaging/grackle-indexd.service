@@ -26,7 +26,8 @@ CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID
 # any local user can query: bound what a flood of requests could cost
 MemoryHigh=1G
 MemoryMax=3G
-TasksMax=256
+# a connection takes one thread, and a second one while it searches; at most 256 connections
+TasksMax=640
 RestrictAddressFamilies=AF_UNIX
 
 [Install]

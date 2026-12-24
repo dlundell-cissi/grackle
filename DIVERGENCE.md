@@ -18,7 +18,7 @@ Everything on the system has a name of its own, so that both daemons can be inst
 | Option in fstab | `x-kestrel` | `x-grackle` |
 | Variables | `KESTREL_*` | `GRACKLE_*` |
 
-The systemd unit is otherwise the same, with all of its hardening.
+The systemd unit is otherwise the same, with all of its hardening. Only `TasksMax` is higher, 640 instead of 256, because 256 connections can take two threads each.
 
 ## Kept on purpose
 
@@ -31,6 +31,19 @@ The systemd unit is otherwise the same, with all of its hardening.
 - The unused dependency `serde_json` is gone from `grackle-index`.
 - `serde_json` is at 1.0.157, because of three security advisories for 1.0.154.
 - `crates/grackle-indexd/tests/` is new: it runs the real daemon without root.
+
+## Security
+
+Any local user can talk to the daemon, and it runs as root. These are changes for that reason. Each has a test, except where it says otherwise.
+
+- **Names of other users' files.** The permission check goes on above the root of a disk, so a disk mounted in a private folder is private too. An ACL is read whole, however long, and a folder whose ACL can't be read is hidden.
+- **Swapped folders** (`open.rs`). The scanner and the live updates open folders without following links, and a folder's names always go with the permissions of the folder that was really listed.
+- **`content:`** (`content.rs`) only opens regular files on the indexed file system, reads them in pieces, and has threads of its own.
+- **The index is let go** between blocks of entries, and while files are read or a reply is sent. A slow search or client no longer keeps the others waiting. `search_with` became `filter` and `rank` for this.
+- **Limits** on the length and nesting of a query, on `regex:` and `content:` terms, on years, and on searches at once per user (`slots.rs`). They are listed in [docs/protocol.md](docs/protocol.md#connection-limits).
+- **Replies** are written in parts of 1,000 hits, and a client that doesn't read is hung up on (the time limit was only tried by hand).
+- **Without a free thread**, a connection is refused, or a search answers that it is too busy. The daemon used to end (only tried by hand).
+- **A folder whose name ends in " (deleted)"** gets live updates.
 
 ## Removed from the daemon
 

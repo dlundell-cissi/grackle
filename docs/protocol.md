@@ -40,7 +40,7 @@ Some properties shape the whole client:
 
 There is no login. The daemon reads the uid, gid and supplementary groups from the kernel (`SO_PEERCRED` and `SO_PEERGROUPS`). They are fixed when the connection is made, so a process whose groups change must reconnect.
 
-An entry is visible if the user has read and execute permission on its folder, and execute permission on every folder above that. Mode bits and POSIX ACLs on folders both count. Uid 0 sees everything. `total` and `bytes` are computed after filtering, so they never reveal hidden files.
+An entry is visible if the user has read and execute permission on its folder, and execute permission on every folder above that, also above the place where a disk is mounted. Mode bits and POSIX ACLs on folders both count. Uid 0 sees everything. `total` and `bytes` are computed after filtering, so they never reveal hidden files.
 
 ### Connection limits
 
@@ -48,7 +48,13 @@ An entry is visible if the user has read and execute permission on its folder, a
 |---|---|
 | Open connections per uid | 32 |
 | Open connections in total | 256 |
+| Searches running at once per uid | 4, and 2 with `content:`; others wait for their turn |
 | Request line, including its newline | 65,536 bytes |
+| Query (`q`) | 8,192 bytes |
+| Groups (`<`) inside each other | 50 |
+| `regex:` terms in a query | 4, each at most 2 MiB when compiled |
+| `content:` terms in a query | 64 |
+| Reading nothing of a reply | 15 to 30 seconds, then the daemon hangs up |
 | Idle timeout | none |
 
 At a connection limit, `connect()` still succeeds and the daemon closes the socket straight away without sending anything. You see end of file, `ECONNRESET` or `EPIPE`. All of one user's programs share the 32, so close connections you no longer need.
@@ -58,7 +64,7 @@ At a connection limit, `connect()` still succeeds and the daemon closes the sock
 - Each message is one JSON object in UTF-8, followed by `\n`.
 - Never put a raw newline inside a request. A JSON serializer in its compact mode does the right thing; pretty-printing does not.
 - A reply is also one line, but it can be **very** long: without a `limit` it holds every hit. The 64 KiB cap applies to requests only.
-- A reply that doesn't end in `\n` was cut off. Discard it.
+- A reply that doesn't end in `\n` was cut off. Discard it. The daemon writes long replies in parts, and hangs up if the index is replaced in the middle of one.
 - You may send several requests without waiting. They are handled one at a time, in order, so a slow one holds up those behind it.
 
 > **Don't half-close the socket after sending.** The daemon treats `shutdown(SHUT_WR)` as "the client hung up" and abandons the search. You then get a normal-looking reply with `total: 0` and no `error`. Tools that close their sending side at the end of input, such as `echo … | nc -N -U`, run into this. Keep both directions open until you have read the reply.
@@ -198,11 +204,11 @@ Bare `pdf`, `word`, `excel`, `spreadsheet`, `powerpoint` and `presentation` also
 | `under:/dir` | anywhere below this folder, not the folder itself; ignores case |
 | `depth:2`, `len:<9` | folder depth; name length in characters |
 | `empty:` | empty folders |
-| `content:text` | file contents; **slow**, skips files over 64 MiB and files the user can't read |
+| `content:text` | file contents; **slow**, skips files over 64 MiB, files the user can't read, and what isn't the regular file that was indexed any more |
 | `dupe:`, `sizedupe:`, `namesizedupe:` | same name, same size, or both |
 | `audio:` `video:` `pic:` `doc:` `zip:` `exe:` `lib:` `code:` `font:` `diagram:` `cad:` `gis:` `data:` `cert:` | files of that kind; the extensions are in `macro_exts` in `query.rs` |
 
-Dates are `today`, `yesterday`, `thisweek`, `thismonth`, `thisyear`, `last7days` (also weeks, months, years), `2026`, `2026-10` or `2026-10-25`, in the daemon's time zone.
+Dates are `today`, `yesterday`, `thisweek`, `thismonth`, `thisyear`, `last7days` (also weeks, months, years), `2026`, `2026-10` or `2026-10-25`, in the daemon's time zone. Years go from 0 to 9999.
 
 `size`, the dates, `depth` and `len` accept `>`, `>=`, `<`, `<=`, `=` and `a..b`. A range includes both ends.
 
@@ -245,7 +251,7 @@ Faults come in two kinds: the connection fails, or the reply has an `error`.
 | `connect`: `ECONNREFUSED` | the socket is left over from a daemon that died | Same. systemd restarts it after a crash, so retry with a delay. |
 | Closed before any reply, on a **new** connection | connection limit reached, or the request was over 64 KiB | Close idle connections and retry with a delay. Don't retry an oversized request. |
 | Closed before any reply, on a **reused** connection | the daemon restarted | Reconnect and resend once. |
-| Reply without a final `\n` | the daemon stopped while sending | Discard it, reconnect and resend once. |
+| Reply without a final `\n` | the daemon stopped, or the index was replaced, while sending | Discard it, reconnect and resend once. |
 | No reply for a long time | a slow search, or an index update in progress | Offer cancel, or time out and **close the connection**. |
 
 Resending is always safe, because requests change nothing. Limit it to one immediate retry, then back off, for example 1, 2, 5 and then 10 seconds.
@@ -272,6 +278,12 @@ bad date: soon
 bad depth: x
 bad length: x
 regex parse error: …            (several lines)
+Compiled regex exceeds size limit of 2097152 bytes.
+too many regex: terms (at most 4)
+too many content: terms (at most 64)
+too many groups inside each other (at most 50)
+the search is too long (at most 8192 bytes)
+too busy to search: …           (no thread left; try again)
 ```
 
 A query with a syntax error reports that error even during the first scan.
@@ -448,9 +460,11 @@ Cases worth testing: no daemon; daemon killed between two pages; no saved index 
 | Message types, socket path | `crates/grackle-index/src/proto.rs` |
 | Accepting, limits, credentials | `serve`, `peer_cred` in `crates/grackle-indexd/src/main.rs` |
 | Request handling, paging, cancelling | `handle`, `search_unless_hung_up` in the same file |
+| Searches at once per user | `crates/grackle-indexd/src/slots.rs` |
 | Refreshing network shares | `refresh_shares` in the same file |
 | Query language | `crates/grackle-index/src/query.rs` |
 | Sorting, ranking, permissions | `crates/grackle-index/src/lib.rs` |
 | What is indexed | `crates/grackle-index/src/scan.rs` |
+| Opening files and folders, `content:` | `open.rs` and `content.rs` in the same folder |
 | Example client | `crates/grackle/src/client.rs` |
 | Tests with a real daemon | `crates/grackle-indexd/tests/private_socket.rs`, and `crates/grackle/src/client.rs` |

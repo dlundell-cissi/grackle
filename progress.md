@@ -80,6 +80,11 @@ What has been done, oldest first. The newest step goes at the end.
    - Scanning now makes one system call less for every file, because it no longer looks for tags.
    - The saved index has a new version without tags. At the first start after the upgrade the old one is ignored, so searching has to wait for the scan.
    - `tag:red` is now ordinary text, as every unknown modifier is.
+22. **The daemon withstands hostile local users.** A review found ways for any local user to stop or block it, and to see names of other users' files. `content:` and `regex:` stay, so they got limits instead of being removed. `DIVERGENCE.md` lists the changes under Security, and `docs/protocol.md` has the limits.
+   - A search no longer holds the index while it reads files or while a client reads the answer, so one slow search doesn't stop the others.
+   - Files and folders are opened without following links. Staying on one disk is checked by its device number, not with `RESOLVE_NO_XDEV`: the service's own `ProtectHome=` puts a second mount on `/home`, which that flag would have shut out.
+   - Tried on a private copy with 300,000 files and several users in a namespace of their own. Searches took about as long as before. Live updates were not tried, because they need root.
+   - Not solved: moving a very large folder still blocks searches while it is listed again.
 
 ## Later
 

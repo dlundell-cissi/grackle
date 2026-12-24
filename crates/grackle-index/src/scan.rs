@@ -1,6 +1,7 @@
 // Modified for Grackle, 2026
 //! Full scans of local filesystems, plus applying single-path changes from the live watcher.
 
+use crate::open::Base;
 use crate::{AclEntry, Index, Kind, NO_PARENT};
 use std::collections::HashMap;
 use std::fs::{FileType, Metadata};
@@ -159,21 +160,43 @@ fn kind(ft: FileType) -> Kind {
 
 fn push(ix: &mut Index, parent: u32, name: &[u8], k: Kind, m: &Meta) -> u32 {
     let id = ix.push(parent, name, k, m.size, m.mtime, m.mode, m.uid, m.gid);
-    let e = &mut ix.entries[id as usize];
-    (e.atime, e.btime) = (m.atime, m.btime);
-    if let Some(a) = &m.acl {
-        ix.acls.insert(id, a.clone());
-    }
+    update(ix, id, m);
     id
 }
 
-/// The `system.posix_acl_access` xattr, if this path has an extended ACL (most don't).
+fn update(ix: &mut Index, id: u32, m: &Meta) {
+    let e = &mut ix.entries[id as usize];
+    (e.size, e.mtime, e.atime, e.btime, e.mode, e.uid, e.gid) = (m.size, m.mtime, m.atime, m.btime, m.mode, m.uid, m.gid);
+    match &m.acl {
+        Some(a) => ix.acls.insert(id, a.clone()),
+        None => ix.acls.remove(&id),
+    };
+}
+
+/// The `system.posix_acl_access` xattr, if this path has an extended ACL (most don't). One that can't
+/// be read lets nobody in: an ACL without entries.
 pub fn read_acl(p: &Path) -> Option<Box<[AclEntry]>> {
-    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
-    let mut buf = [0u8; 4 + 8 * 32];
-    let n = unsafe { libc::lgetxattr(c.as_ptr(), c"system.posix_acl_access".as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
+    let nobody = || Some(Box::default());
+    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
+        return nobody();
+    };
+    let get = |buf: &mut [u8]| unsafe { libc::lgetxattr(c.as_ptr(), c"system.posix_acl_access".as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
+    let (mut few, mut many) = ([0u8; 4 + 8 * 32], Vec::new());
+    let mut buf = &mut few[..];
+    let mut n = get(buf);
+    if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ERANGE) {
+        many.resize(64 << 10, 0); // XATTR_SIZE_MAX: the kernel has no larger ones
+        buf = &mut many[..];
+        n = get(buf);
+    }
+    if n < 0 {
+        return match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ENODATA | libc::EOPNOTSUPP) => None,
+            _ => nobody(),
+        };
+    }
     if n < 4 || u32::from_le_bytes(buf[0..4].try_into().unwrap()) != 2 {
-        return None;
+        return nobody();
     }
     let v: Vec<AclEntry> = buf[4..n as usize]
         .as_chunks::<8>()
@@ -216,7 +239,7 @@ pub fn scan_share(ix: &mut Index, root: &Path, excludes: &[PathBuf]) -> std::io:
 fn scan_root(ix: &mut Index, root: &Path, excludes: &[PathBuf], acls: bool) -> std::io::Result<ScanStats> {
     let m = std::fs::symlink_metadata(root)?;
     let id = push(ix, NO_PARENT, root.as_os_str().as_bytes(), Kind::Dir, &meta_of(&m, root));
-    let mut s = scan_under(ix, id, root, m.dev(), excludes, acls);
+    let mut s = scan_under(ix, id, root, &Base::new(root)?, m.dev(), excludes, acls);
     s.entries += 1;
     Ok(s)
 }
@@ -243,33 +266,36 @@ pub fn scan_all(excludes: &[PathBuf]) -> (Index, ScanStats) {
 struct Listing {
     id: u32,
     path: PathBuf,
+    /// The folder's own, from the folder that was listed. None = it couldn't be read.
+    meta: Option<Meta>,
     items: Vec<(std::ffi::OsString, Kind, Meta)>,
-    failed: bool,
 }
 
 /// Read and stat one folder. Subfolders on another filesystem or excluded are left out entirely
 /// (they're indexed as their own root, or deliberately skipped).
-fn list_dir(path: PathBuf, id: u32, dev: u64, excludes: &[PathBuf], acls: bool) -> Listing {
+///
+/// The folder may have been swapped since its parent was listed. So it is opened without following
+/// links, and its names go with its own permissions, not with those of what was there before.
+fn list_dir(base: &Base, path: PathBuf, id: u32, dev: u64, excludes: &[PathBuf], acls: bool) -> Listing {
     let mut items = Vec::new();
-    let Ok(rd) = std::fs::read_dir(&path) else {
-        return Listing { id, path, items, failed: true };
+    let opened = base.folder(&path).and_then(|f| Ok((f.metadata()?, std::fs::read_dir(f.at())?, f)));
+    let Ok((m, rd, folder)) = opened else {
+        return Listing { id, path, meta: None, items };
     };
+    let mut meta: Meta = (&m).into();
+    if acls {
+        // the dot: `at()` is a link itself, and an ACL is read without following those
+        meta.acl = read_acl(&folder.at().join("."));
+    }
     for e in rd.flatten() {
         // DirEntry::metadata is an lstat relative to the open folder: no symlink following
         let Ok(m) = e.metadata() else { continue };
-        let child = path.join(e.file_name());
-        if m.is_dir() && (m.dev() != dev || excluded(&child, excludes)) {
+        if m.is_dir() && (m.dev() != dev || excluded(&path.join(e.file_name()), excludes)) {
             continue;
         }
-        let meta = if acls { meta_of(&m, &child) } else { (&m).into() };
-        items.push((e.file_name(), kind(m.file_type()), meta));
+        items.push((e.file_name(), kind(m.file_type()), (&m).into()));
     }
-    Listing {
-        id,
-        path,
-        items,
-        failed: false,
-    }
+    Listing { id, path, meta: Some(meta), items }
 }
 
 /// Walk `dir` (already indexed as `dir_id`) without crossing filesystems.
@@ -277,7 +303,7 @@ fn list_dir(path: PathBuf, id: u32, dev: u64, excludes: &[PathBuf], acls: bool) 
 /// Worker threads list folders; this thread files each listing into the index and hands the new
 /// subfolders back out as jobs. Nothing waits for tree order (jwalk did, buffering everything its
 /// threads had read ahead: ~600 MB at peak on 2M files), so only listings in flight are held.
-fn scan_under(ix: &mut Index, dir_id: u32, dir: &Path, dev: u64, excludes: &[PathBuf], acls: bool) -> ScanStats {
+fn scan_under(ix: &mut Index, dir_id: u32, dir: &Path, base: &Base, dev: u64, excludes: &[PathBuf], acls: bool) -> ScanStats {
     use std::sync::{Arc, Mutex, mpsc};
     let mut stats = ScanStats::default();
     let (job_tx, job_rx) = mpsc::channel::<(PathBuf, u32)>();
@@ -285,26 +311,40 @@ fn scan_under(ix: &mut Index, dir_id: u32, dir: &Path, dev: u64, excludes: &[Pat
     let (res_tx, res_rx) = mpsc::channel::<Listing>();
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
     std::thread::scope(|sc| {
+        let mut started = 0;
         for _ in 0..workers {
             let (rx, tx) = (job_rx.clone(), res_tx.clone());
-            sc.spawn(move || {
+            // no room for more threads is no reason to stop: this one can do it too, only slower
+            let worker = std::thread::Builder::new().spawn_scoped(sc, move || {
                 loop {
                     let job = rx.lock().unwrap().recv();
                     let Ok((path, id)) = job else { break };
-                    if tx.send(list_dir(path, id, dev, excludes, acls)).is_err() {
+                    if tx.send(list_dir(base, path, id, dev, excludes, acls)).is_err() {
                         break;
                     }
                 }
             });
+            started += worker.is_ok() as usize;
         }
         drop(res_tx);
         let _ = job_tx.send((dir.to_path_buf(), dir_id));
         let mut pending = 1usize;
         while pending > 0 {
-            let Ok(l) = res_rx.recv() else { break };
+            let l = if started > 0 {
+                res_rx.recv().ok()
+            } else {
+                let job = job_rx.lock().unwrap().recv();
+                job.ok().map(|(path, id)| list_dir(base, path, id, dev, excludes, acls))
+            };
+            let Some(l) = l else { break };
             pending -= 1;
-            if l.failed {
-                stats.errors += 1;
+            match l.meta {
+                Some(m) => update(ix, l.id, &m),
+                None => {
+                    stats.errors += 1;
+                    // its ACL is unknown, and files may be added to it later
+                    ix.acls.insert(l.id, Box::default());
+                }
             }
             for (name, k, meta) in l.items {
                 let id = push(ix, l.id, name.as_bytes(), k, &meta);
@@ -331,37 +371,44 @@ pub fn reconcile(ix: &mut Index, path: &Path, fresh: bool, excludes: &[PathBuf])
     if excluded(path, excludes) {
         return;
     }
+    // the root of a disk: another disk may have the folder that it is mounted in
+    if let (Some(root), false) = (ix.root_id(path), fresh)
+        && let Ok(m) = std::fs::symlink_metadata(path)
+    {
+        update(ix, root, &meta_of(&m, path));
+        return;
+    }
     // unknown parent: it is new too, and its own event rescans it
     let Some(dir) = ix.lookup(dir_path) else { return };
     let name = name.as_bytes();
     let existing = ix.child(dir, name);
-    let Ok(m) = std::fs::symlink_metadata(path) else {
+    // not by its path, in which any folder may have been swapped for a link since the event
+    let Some(Ok(base)) = ix.root_of(dir_path).map(|r| Base::new(&r)) else { return };
+    let opened = base.folder(dir_path).and_then(|f| {
+        let at = f.at().join(path.file_name().unwrap_or_default());
+        Ok((f.metadata()?, std::fs::symlink_metadata(&at)?, at, f))
+    });
+    let Ok((parent, m, at, _folder)) = opened else {
         if let Some(i) = existing {
             ix.remove(i);
         }
         return;
     };
     let k = kind(m.file_type());
-    let meta = meta_of(&m, path);
+    let meta = meta_of(&m, &at);
     if let Some(i) = existing {
         if !fresh && ix.entries[i as usize].kind == k {
-            let e = &mut ix.entries[i as usize];
-            (e.size, e.mtime, e.atime, e.btime, e.mode, e.uid, e.gid) =
-                (meta.size, meta.mtime, meta.atime, meta.btime, meta.mode, meta.uid, meta.gid);
-            match meta.acl {
-                Some(a) => ix.acls.insert(i, a),
-                None => ix.acls.remove(&i),
-            };
+            update(ix, i, &meta);
             return;
         }
         ix.remove(i);
     }
-    if k == Kind::Dir && std::fs::symlink_metadata(dir_path).is_ok_and(|pm| pm.dev() != m.dev()) {
+    if k == Kind::Dir && parent.dev() != m.dev() {
         return; // a new mount point
     }
     let id = push(ix, dir, name, k, &meta);
     if k == Kind::Dir {
-        scan_under(ix, id, path, m.dev(), excludes, true);
+        scan_under(ix, id, path, &base, m.dev(), excludes, true);
     }
 }
 
@@ -506,15 +553,14 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("shared")).unwrap();
         fs::write(d.join("shared/report.txt"), "x").unwrap();
-        // mode 0755 lets everyone in, but the ACL gives user 4242 nothing
+        // mode 0755 lets everyone in, but the ACL gives user 4242 nothing; it is a long one
         let mut acl = 2u32.to_le_bytes().to_vec();
-        for (tag, perm, id) in [
-            (0x01u16, 7u16, u32::MAX),
-            (0x02, 0, 4242),
+        let users = (1000..1100u32).chain([4242]).map(|id| (0x02, 0, id));
+        for (tag, perm, id) in [(0x01u16, 7u16, u32::MAX)].into_iter().chain(users).chain([
             (0x04, 5, u32::MAX),
             (0x10, 5, u32::MAX),
             (0x20, 5, u32::MAX),
-        ] {
+        ]) {
             acl.extend(tag.to_le_bytes());
             acl.extend(perm.to_le_bytes());
             acl.extend(id.to_le_bytes());
@@ -540,6 +586,126 @@ mod tests {
     }
 
     #[test]
+    fn an_acl_that_cant_be_read_lets_nobody_in() {
+        assert_eq!(read_acl(Path::new("/nonexistent")).as_deref(), Some(&[][..]));
+        let me = crate::Cred { uid: 1, gids: vec![1] };
+        assert!(!me.can((0o777, 1, 1), Some(&[]), 1), "not even the owner");
+    }
+
+    #[test]
+    fn a_private_folder_hides_the_disk_mounted_in_it() {
+        use crate::Cred;
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("grackle-above-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("private/disk/sub")).unwrap();
+        fs::write(d.join("private/disk/sub/file.txt"), "x").unwrap();
+        let mut ix = Index::default();
+        scan(&mut ix, &d.join("private/disk"), &[]).unwrap();
+        let q = Query::parse("").unwrap();
+        let me = fs::metadata(&d).unwrap().uid();
+        let see = |mode: u32, uid: u32| {
+            fs::set_permissions(d.join("private"), PermissionsExt::from_mode(mode)).unwrap();
+            ix.search(&q, Sort::Name, false, Some(&Cred { uid, gids: vec![uid] })).len()
+        };
+        assert_eq!(see(0o755, 4242), 3);
+        assert_eq!(see(0o711, 4242), 2, "all but the disk's own name");
+        assert_eq!(see(0o700, 4242), 0);
+        assert_eq!(see(0o700, me), 3);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A folder can be swapped for a link at any moment, and the names behind it aren't its owner's.
+    #[test]
+    fn swapped_folders_are_not_followed() {
+        let d = std::env::temp_dir().join(format!("grackle-swap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("secret/deep")).unwrap();
+        fs::write(d.join("secret/deep/plan.txt"), "x").unwrap();
+        fs::create_dir_all(d.join("mine/folder")).unwrap();
+        let mut ix = Index::default();
+        scan(&mut ix, &d.join("mine"), &[]).unwrap();
+        fs::remove_dir(d.join("mine/folder")).unwrap();
+        std::os::unix::fs::symlink(d.join("secret"), d.join("mine/folder")).unwrap();
+
+        let base = Base::new(&d.join("mine")).unwrap();
+        let dev = fs::metadata(&d).unwrap().dev();
+        let l = list_dir(&base, d.join("mine/folder"), 1, dev, &[], true);
+        assert!(l.meta.is_none() && l.items.is_empty(), "while scanning");
+        let l = list_dir(&base, d.join("mine/folder/deep"), 1, dev, &[], true);
+        assert!(l.meta.is_none() && l.items.is_empty(), "below it");
+        // an event that was on its way
+        reconcile(&mut ix, &d.join("mine/folder/deep"), true, &[]);
+        assert_eq!(ix.live(), 2, "the root and the folder that was");
+        reconcile(&mut ix, &d.join("mine/folder"), false, &[]);
+        assert_eq!(ix.entries[ix.lookup(&d.join("mine/folder")).unwrap() as usize].kind, Kind::Symlink);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The names go with the permissions of the folder they came from.
+    #[test]
+    fn a_folder_has_the_permissions_it_was_listed_with() {
+        let d = std::env::temp_dir().join(format!("grackle-relist-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("a")).unwrap();
+        let base = Base::new(&d).unwrap();
+        fs::set_permissions(d.join("a"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let l = list_dir(&base, d.join("a"), 1, fs::metadata(&d).unwrap().dev(), &[], true);
+        assert_eq!(l.meta.unwrap().mode & 0o777, 0o700);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn content_with_other_terms() {
+        let d = std::env::temp_dir().join(format!("grackle-mixed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("dir")).unwrap();
+        for (name, text) in [("a.txt", "red"), ("b.txt", "red blue"), ("c.md", "blue"), ("d.md", "")] {
+            fs::write(d.join(name), text).unwrap();
+        }
+        let mut ix = Index::default();
+        scan(&mut ix, &d, &[]).unwrap();
+        let find = |q: &str| -> Vec<String> {
+            let hits = ix.search(&Query::parse(q).unwrap(), Sort::Name, false, None);
+            hits.iter().map(|&i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect()
+        };
+        assert_eq!(find("content:red content:blue"), ["b.txt"]);
+        assert_eq!(find("content:red|content:blue"), ["a.txt", "b.txt", "c.md"]);
+        assert_eq!(find("file: !content:red"), ["c.md", "d.md"]);
+        assert_eq!(find("d.md|content:red ext:md;txt"), ["a.txt", "b.txt", "d.md"]);
+        assert_eq!(find("ext:md content:blue"), ["c.md"]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Whoever wants to change the index gets their turn while a search is still running.
+    #[test]
+    fn a_search_lets_the_index_go() {
+        use std::sync::{RwLock, atomic::AtomicBool};
+        let mut ix = Index { epoch: 1, ..Default::default() };
+        let root = ix.push(NO_PARENT, b"/nowhere", Kind::Dir, 0, 0, 0o755, 0, 0);
+        for i in 0..300_000 {
+            ix.push(root, format!("f{i}").as_bytes(), Kind::File, 0, 0, 0o644, 0, 0);
+        }
+        let ix = RwLock::new(ix);
+        let asked = std::cell::Cell::new(0);
+        let read = || {
+            // between two blocks nobody holds it; the first time, another index takes its place
+            asked.set(asked.get() + 1);
+            let mut w = ix.try_write().expect("the search has let go");
+            if asked.get() == 3 {
+                let root = w.push(NO_PARENT, b"/new", Kind::Dir, 0, 0, 0o755, 0, 0);
+                w.push(root, b"f-new", Kind::File, 0, 0, 0o644, 0, 0);
+                w.epoch = 2;
+            }
+            drop(w);
+            ix.read().unwrap()
+        };
+        let q = Query::parse("f").unwrap();
+        let (epoch, hits) = crate::filter(read, &q, None, &AtomicBool::new(false), |_| None);
+        assert_eq!((epoch, hits.len()), (2, 300_001), "it started again with the new one");
+    }
+
+    #[test]
     fn content_respects_permissions() {
         use crate::Cred;
         let d = std::env::temp_dir().join(format!("grackle-content-{}", std::process::id()));
@@ -550,7 +716,7 @@ mod tests {
         let mut ix = Index::default();
         scan(&mut ix, &d, &[]).unwrap();
         let q = Query::parse("content:secret").unwrap();
-        assert!(q.reads);
+        assert!(q.reads());
         assert_eq!(ix.search(&q, Sort::Name, false, None).len(), 2, "case-insensitive");
         assert_eq!(ix.search(&Query::parse("case:content:Secret").unwrap(), Sort::Name, false, None).len(), 1);
         // pretend closed.txt is root-only 0600: another user must not learn it matches

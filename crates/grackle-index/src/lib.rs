@@ -1,6 +1,8 @@
 // Modified for Grackle, 2026
 //! In-memory filesystem index: flat entry table + name arenas, Everything-style.
 
+mod content;
+mod open;
 pub mod proto;
 pub mod query;
 pub mod scan;
@@ -88,71 +90,23 @@ pub struct Cred {
     pub gids: Vec<u32>,
 }
 
-thread_local! {
-    /// Whose permissions `content:` reads with on this thread (set per search; None = our own).
-    static READ_AS: std::cell::RefCell<Option<Cred>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Read a file for `content:` as the caller: the open happens with this thread's filesystem uid,
-/// gid and groups switched to theirs, so the kernel enforces their permissions even if the index's
-/// copy of the file's mode is a moment stale. On Linux these are per-thread, and root's
-/// file-access capabilities drop while the fsuid isn't 0. Needs CAP_SETUID/CAP_SETGID; if the
-/// switch doesn't take, nothing is read.
-pub(crate) fn read_as_caller(path: &Path) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
-    // only root has more access than the caller; anyone else already reads with their own rights
-    let as_root = unsafe { libc::geteuid() } == 0;
-    let Some(c) = READ_AS.with_borrow(|c| c.clone()).filter(|c| c.uid != 0 && as_root) else {
-        return std::fs::read(path);
-    };
-    let gid = c.gids.first().copied().unwrap_or(65534);
-    let denied = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-    // SAFETY: plain syscalls on this thread's credentials; every path below restores them
-    unsafe {
-        let n = libc::getgroups(0, std::ptr::null_mut());
-        let mut old = vec![0 as libc::gid_t; n.max(0) as usize];
-        if libc::getgroups(n, old.as_mut_ptr()) < 0 {
-            return Err(denied());
-        }
-        // raw syscall: glibc's setgroups() would change every thread in the process
-        let set = |g: &[u32]| libc::syscall(libc::SYS_setgroups, g.len(), g.as_ptr()) == 0;
-        let restore = || {
-            libc::setfsuid(0);
-            libc::setfsgid(0);
-            set(&old);
-        };
-        if !set(&c.gids) {
-            return Err(denied());
-        }
-        libc::setfsgid(gid);
-        libc::setfsuid(c.uid);
-        // setfsuid() reports the previous value: asking again tells whether the switch happened
-        let switched = libc::setfsuid(c.uid) as u32 == c.uid && libc::setfsgid(gid) as u32 == gid;
-        let file = if switched { std::fs::File::open(path) } else { Err(denied()) };
-        restore();
-        let mut buf = Vec::new();
-        file?.read_to_end(&mut buf)?;
-        Ok(buf)
-    }
-}
-
 impl Cred {
     /// `bits` is an rwx triplet (4=r, 2=w, 1=x), checked the way the kernel does: mode bits, or the
     /// POSIX ACL when the entry has one (owner, named user, then groups, then other).
-    fn can(&self, e: &Entry, acl: Option<&[AclEntry]>, bits: u32) -> bool {
+    pub(crate) fn can(&self, (mode, uid, gid): (u32, u32, u32), acl: Option<&[AclEntry]>, bits: u32) -> bool {
         let ok = |perm: u32| perm & bits == bits;
         let Some(acl) = acl else {
-            let shift = if e.uid == self.uid {
+            let shift = if uid == self.uid {
                 6
-            } else if self.gids.contains(&e.gid) {
+            } else if self.gids.contains(&gid) {
                 3
             } else {
                 0
             };
-            return ok(e.mode >> shift);
+            return ok(mode >> shift);
         };
         let find = |tag: u16, id: Option<u32>| acl.iter().find(|a| a.tag == tag && id.is_none_or(|i| a.id == i)).map(|a| a.perm as u32);
-        if e.uid == self.uid {
+        if uid == self.uid {
             return ok(find(ACL_USER_OBJ, None).unwrap_or(0));
         }
         let mask = find(ACL_MASK, None).unwrap_or(7);
@@ -162,7 +116,7 @@ impl Cred {
         // any matching group entry that grants it wins; matching groups that don't means denied
         let mut matched = false;
         for a in acl {
-            let hit = (a.tag == ACL_GROUP_OBJ && self.gids.contains(&e.gid)) || (a.tag == ACL_GROUP && self.gids.contains(&a.id));
+            let hit = (a.tag == ACL_GROUP_OBJ && self.gids.contains(&gid)) || (a.tag == ACL_GROUP && self.gids.contains(&a.id));
             if hit {
                 matched = true;
                 if ok(a.perm as u32 & mask) {
@@ -171,6 +125,93 @@ impl Cred {
             }
         }
         !matched && ok(find(ACL_OTHER, None).unwrap_or(0))
+    }
+}
+
+/// A user, and what the folders above each root let them do. A disk can be mounted inside a private
+/// folder, and those folders aren't in its index.
+pub struct Viewer<'a> {
+    cred: &'a Cred,
+    /// By root: may they list the folder it is mounted in, and may they pass through to it?
+    above: std::collections::HashMap<u32, (bool, bool)>,
+}
+
+fn above(root: &Path, cred: &Cred) -> (bool, bool) {
+    use std::os::unix::fs::MetadataExt;
+    let Some(parent) = root.parent() else {
+        return (true, true);
+    };
+    let Ok(parent) = parent.canonicalize() else {
+        return (false, false);
+    };
+    let can = |dir: &Path, bits: u32| {
+        std::fs::symlink_metadata(dir).is_ok_and(|m| cred.can((m.mode(), m.uid(), m.gid()), scan::read_acl(dir).as_deref(), bits))
+    };
+    let pass = parent.ancestors().all(|d| can(d, 1));
+    (pass && can(&parent, 5), pass)
+}
+
+/// Entries looked at before the index is let go for a moment. A change that is waiting for it keeps
+/// every other search waiting too.
+const BLOCK: usize = 128 << 10;
+
+/// Start the threads that searches run on, while there is certainly room for them.
+pub fn start_threads() {
+    let _ = rayon::ThreadPoolBuilder::new().build_global();
+    std::sync::LazyLock::force(&content::THREADS);
+}
+
+/// The entries that match `q` and that `cred` may see, in no order, and the epoch of the index they
+/// belong to. `index` is asked again for every block, and not held while files are read.
+///
+/// `within` can name the only entries to look at. Setting `cancel` ends it with too few hits.
+pub fn filter<G: std::ops::Deref<Target = Index>>(
+    index: impl Fn() -> G,
+    q: &Query,
+    cred: Option<&Cred>,
+    cancel: &std::sync::atomic::AtomicBool,
+    within: impl Fn(&Index) -> Option<Vec<u32>>,
+) -> (u64, Vec<u32>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    'again: loop {
+        let ix = index();
+        let epoch = ix.epoch;
+        // under:/dir visits only that folder's entries (the Size column asks this per folder shown)
+        let all = within(&ix)
+            .or_else(|| q.under().map(|p| ix.below(p)))
+            .unwrap_or_else(|| (0..ix.len() as u32).collect());
+        drop(ix);
+        let mut hits = Vec::new();
+        for block in all.chunks(BLOCK) {
+            if cancel.load(Relaxed) {
+                break;
+            }
+            let ix = index();
+            if ix.epoch != epoch {
+                continue 'again; // replaced meanwhile: the entries are others now
+            }
+            let (found, unread) = ix.sift(block, q, cred, cancel);
+            drop(ix);
+            hits.extend(found);
+            if unread.is_empty() {
+                continue;
+            }
+            let Some(threads) = &*content::THREADS else { continue };
+            let look = |f: &content::Unread| content::look_into(f, cred, &q.contents, cancel).map(|bits| (f.id, bits));
+            // one at a time: some files take far longer than others
+            let read: Vec<(u32, u64)> = threads.install(|| unread.par_iter().with_max_len(1).filter_map(look).collect());
+            let ix = index();
+            if ix.epoch != epoch {
+                continue 'again;
+            }
+            let viewer = cred.map(|c| ix.viewer(c));
+            hits.extend(
+                read.into_iter()
+                    .filter(|&(i, bits)| ix.shows(i, viewer.as_ref()) && q.matches(&ix, i, Some(bits)) == Some(true))
+                    .map(|(i, _)| i),
+            );
+        }
+        return (epoch, hits);
     }
 }
 
@@ -331,30 +372,71 @@ impl Index {
         }
     }
 
-    /// Could `cred` discover this entry with `ls`? Needs r+x on its directory and x on every ancestor.
-    pub fn visible(&self, i: u32, cred: &Cred) -> bool {
-        if cred.uid == 0 {
-            return true;
-        }
-        let mut p = self.entries[i as usize].parent;
-        let mut bits = 5;
-        while p != NO_PARENT {
-            let e = &self.entries[p as usize];
-            if !cred.can(e, self.acls.get(&p).map(|a| &a[..]), bits) {
-                return false;
-            }
-            bits = 1;
-            p = e.parent;
-        }
-        true
+    /// Look up what the folders above the roots allow. It asks the disk, so it is never out of date.
+    pub fn viewer<'a>(&self, cred: &'a Cred) -> Viewer<'a> {
+        let above = match cred.uid {
+            0 => Default::default(),
+            _ => self.roots.iter().map(|&r| (r, above(Path::new(OsStr::from_bytes(self.name(r))), cred))).collect(),
+        };
+        Viewer { cred, above }
     }
 
-    /// A file's ACL, read from disk (only files about to be opened by `content:` need it).
-    fn file_acl(&self, i: u32) -> Option<Box<[AclEntry]>> {
-        match self.acls.get(&i) {
-            Some(a) => Some(a.clone()),
-            None if self.entries[i as usize].kind == Kind::File => scan::read_acl(std::path::Path::new(OsStr::from_bytes(&self.path(i)))),
-            None => None,
+    /// Could this user discover the entry with `ls`? Needs r+x on its directory and x on every
+    /// ancestor, also those above the root.
+    pub fn visible(&self, i: u32, viewer: &Viewer) -> bool {
+        if viewer.cred.uid == 0 {
+            return true;
+        }
+        let (mut cur, mut bits) = (i, 5);
+        loop {
+            let p = self.entries[cur as usize].parent;
+            if p == NO_PARENT {
+                return viewer.above.get(&cur).is_some_and(|&(list, pass)| if bits == 5 { list } else { pass });
+            }
+            let e = &self.entries[p as usize];
+            if !viewer.cred.can((e.mode, e.uid, e.gid), self.acls.get(&p).map(|a| &a[..]), bits) {
+                return false;
+            }
+            (cur, bits) = (p, 1);
+        }
+    }
+
+    /// Still there, and visible (to anyone, without a viewer)?
+    pub fn shows(&self, i: u32, viewer: Option<&Viewer>) -> bool {
+        self.entries[i as usize].kind != Kind::Gone && viewer.is_none_or(|v| self.visible(i, v))
+    }
+
+    /// The entries of a block that match, and those that depend on what is in the file.
+    fn sift(&self, block: &[u32], q: &Query, cred: Option<&Cred>, cancel: &std::sync::atomic::AtomicBool) -> (Vec<u32>, Vec<content::Unread>) {
+        let viewer = cred.map(|c| self.viewer(c));
+        let (found, unread): (Vec<_>, Vec<_>) = block
+            .par_iter()
+            .filter_map(|&i| {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) || self.entries[i as usize].kind == Kind::Gone {
+                    return None;
+                }
+                let sure = q.matches(self, i, None);
+                (sure != Some(false) && self.shows(i, viewer.as_ref())).then_some((i, sure.is_some()))
+            })
+            .partition(|&(_, sure)| sure);
+        let unread = unread.into_iter().map(|(i, _)| self.unread(i)).collect();
+        (found.into_iter().map(|(i, _)| i).collect(), unread)
+    }
+
+    fn unread(&self, i: u32) -> content::Unread {
+        let mut root = i;
+        while self.entries[root as usize].parent != NO_PARENT {
+            root = self.entries[root as usize].parent;
+        }
+        let e = &self.entries[i as usize];
+        let path = |b: &[u8]| std::path::PathBuf::from(OsStr::from_bytes(b));
+        content::Unread {
+            id: i,
+            root: path(self.name(root)),
+            path: path(&self.path(i)),
+            mode: e.mode,
+            uid: e.uid,
+            gid: e.gid,
         }
     }
 
@@ -366,6 +448,12 @@ impl Index {
         let r = self.roots.remove(pos);
         self.remove(r);
         true
+    }
+
+    /// The deepest root that `path` is in.
+    pub(crate) fn root_of(&self, path: &Path) -> Option<std::path::PathBuf> {
+        let roots = self.roots().map(|r| Path::new(OsStr::from_bytes(r)));
+        roots.filter(|r| path.starts_with(r)).max_by_key(|r| r.as_os_str().len()).map(Path::to_path_buf)
     }
 
     pub fn root_id(&self, root: &Path) -> Option<u32> {
@@ -451,62 +539,15 @@ impl Index {
         top: Option<usize>,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> (Vec<u32>, usize) {
-        self.search_with(q, sort, desc, cred, top, cancel, None)
-    }
-
-    /// `search_top`, plus `within`: only look at these entries (the hits of a query this one narrows).
-    #[allow(clippy::too_many_arguments)]
-    pub fn search_with(
-        &self,
-        q: &Query,
-        sort: Sort,
-        desc: bool,
-        cred: Option<&Cred>,
-        top: Option<usize>,
-        cancel: &std::sync::atomic::AtomicBool,
-        within: Option<&[u32]>,
-    ) -> (Vec<u32>, usize) {
-        use std::sync::atomic::Ordering::Relaxed;
-        let read_as = if q.reads { cred.cloned() } else { None };
-        // under:/dir visits only that folder's entries (the Size column asks this per folder shown)
-        let all: Vec<u32>;
-        let candidates: &[u32] = match (within, q.under().map(|p| self.below(p))) {
-            (Some(w), _) => w,
-            (None, Some(v)) => {
-                all = v;
-                &all
-            }
-            (None, None) => {
-                all = (0..self.len() as u32).collect();
-                &all
-            }
-        };
-        let mut hits: Vec<u32> = candidates
-            .par_iter()
-            .copied()
-            // each worker thread reads `content:` files as the caller (see read_as_caller)
-            .map_init(
-                || READ_AS.set(read_as.clone()),
-                |_, i| {
-                    if cancel.load(Relaxed) {
-                        return None;
-                    }
-                    let e = &self.entries[i as usize];
-                    let keep = e.kind != Kind::Gone
-                        && if q.reads {
-                            // never open what the caller couldn't: the index's view first, then the kernel's
-                            cred.is_none_or(|c| c.uid == 0 || (self.visible(i, c) && c.can(e, self.file_acl(i).as_deref(), 4))) && q.matches(self, i)
-                        } else {
-                            q.matches(self, i) && cred.is_none_or(|c| self.visible(i, c))
-                        };
-                    keep.then_some(i)
-                },
-            )
-            .flatten()
-            .collect();
-        if cancel.load(Relaxed) {
+        let (_, hits) = filter(|| self, q, cred, cancel, |_| None);
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return (Vec::new(), 0);
         }
+        self.rank(hits, q, sort, desc, top)
+    }
+
+    /// Put the hits of `filter` in order, as `search_top` promises.
+    pub fn rank(&self, mut hits: Vec<u32>, q: &Query, sort: Sort, desc: bool, top: Option<usize>) -> (Vec<u32>, usize) {
         let cmp = self.order(q, sort, desc);
         match top {
             // ponytail: Path keys allocate per comparison, and dupes regroup everything; both keep the full sort
@@ -595,26 +636,5 @@ impl Index {
             d += 1;
             cur = p;
         }
-    }
-}
-
-#[cfg(test)]
-mod read_as_tests {
-    use super::*;
-
-    #[test]
-    fn content_reads_fail_closed() {
-        let p = std::env::temp_dir().join(format!("grackle-readas-{}", std::process::id()));
-        std::fs::write(&p, "hello").unwrap();
-        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-        if uid == 0 {
-            return; // the root path (switching to the caller) is covered by scripts/smoke-live.sh
-        }
-        // not root: nothing to drop, reads go through with our own rights and creds stay put
-        READ_AS.set(Some(Cred { uid: uid + 1, gids: vec![gid] }));
-        assert_eq!(read_as_caller(&p).unwrap(), b"hello");
-        READ_AS.set(None);
-        assert_eq!(unsafe { libc::setfsuid(u32::MAX) } as u32, uid);
-        std::fs::remove_file(&p).unwrap();
     }
 }

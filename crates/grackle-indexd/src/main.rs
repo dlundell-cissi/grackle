@@ -4,6 +4,7 @@
 //! queries on a Unix socket filtered to what the caller could see themselves.
 
 mod fan;
+mod slots;
 
 use grackle_index::proto::{Hit, Request, Response, socket_path};
 use grackle_index::scan::{load_excludes, local_mounts, network_mounted, network_shares, reconcile, scan_all};
@@ -16,7 +17,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const EXCLUDES_FILE: &str = "/etc/grackle/excludes";
 /// systemd's StateDirectory=grackle (0700, root). GRACKLE_STATE overrides it for testing.
@@ -26,6 +27,11 @@ const MAX_PER_USER: usize = 32;
 const MAX_CLIENTS: usize = 256;
 /// A request is a query and a few flags; nothing legitimate comes close.
 pub const MAX_LINE: u64 = 64 * 1024;
+
+/// Hits written at a time. A reply is never held whole: it can have millions of them.
+const PART: usize = 1000;
+/// A client that reads nothing is hung up on after this long, or twice this if part of a write fit.
+const SEND_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// One line, at most MAX_LINE bytes; Err(InvalidData) if longer (the connection is then dropped).
 pub fn read_line_limited(r: &mut impl BufRead, buf: &mut Vec<u8>) -> std::io::Result<usize> {
@@ -207,6 +213,7 @@ fn main() {
     let ix = Arc::new(RwLock::new(Index::default()));
     let (reload_tx, reload_rx) = std::sync::mpsc::channel();
     handle_shutdown(ix.clone(), reload_tx);
+    grackle_index::start_threads(); // after that: they inherit the blocked signals
     let t = Instant::now();
     match grackle_index::snapshot::load(&state_file()) {
         Ok(mut snap) => {
@@ -433,7 +440,13 @@ fn serve(ix: Arc<RwLock<Index>>) {
     log(format_args!("listening on {}", sock.display()));
     // open connections per uid; one user can't take every slot from the others
     let open: Arc<std::sync::Mutex<HashMap<u32, usize>>> = Arc::default();
-    for conn in listener.incoming().flatten() {
+    let slots: Arc<slots::Slots> = Arc::default();
+    for conn in listener.incoming() {
+        let Ok(conn) = conn else {
+            // out of descriptors, most likely: it would fail again at once
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        };
         let Some(cred) = peer_cred(&conn) else { continue };
         let uid = cred.uid;
         {
@@ -445,17 +458,31 @@ fn serve(ix: Arc<RwLock<Index>>) {
             }
             *mine += 1;
         }
-        let (ix, open) = (ix.clone(), open.clone());
-        std::thread::spawn(move || {
-            let _ = handle(conn, &ix, &cred);
-            let mut o = open.lock().unwrap();
-            if let Some(n) = o.get_mut(&uid) {
-                *n -= 1;
-                if *n == 0 {
-                    o.remove(&uid);
-                }
-            }
+        let counted = Counted { open: open.clone(), uid };
+        let (ix, slots) = (ix.clone(), slots.clone());
+        // no thread for it: the closure is dropped, which hangs up and stops counting it
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _counted = counted;
+            let _ = handle(conn, &ix, &cred, &slots);
         });
+    }
+}
+
+/// An open connection. Dropped when it ends, however it ends.
+struct Counted {
+    open: Arc<std::sync::Mutex<HashMap<u32, usize>>>,
+    uid: u32,
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        let mut o = self.open.lock().unwrap();
+        if let Some(n) = o.get_mut(&self.uid) {
+            *n -= 1;
+            if *n == 0 {
+                o.remove(&self.uid);
+            }
+        }
     }
 }
 
@@ -477,7 +504,7 @@ fn peer_cred(s: &UnixStream) -> Option<Cred> {
     if r != 0 {
         return None;
     }
-    // primary gid first: read_as_caller uses it as the fsgid
+    // primary gid first: `content:` uses it as the fsgid
     let mut gids = vec![uc.gid];
     gids.extend(peer_groups(s)?);
     Some(Cred { uid: uc.uid, gids })
@@ -505,84 +532,145 @@ fn peer_groups(s: &UnixStream) -> Option<Vec<u32>> {
 /// (query, sort, descending, index epoch): a later page may reuse the hits only if all match.
 type PageKey = (String, Sort, bool, u64);
 
-fn handle(conn: UnixStream, ix: &RwLock<Index>, cred: &Cred) -> std::io::Result<()> {
+/// A connection's last result, for paging, and how many of its hits are sorted.
+struct Found {
+    key: PageKey,
+    q: Query,
+    hits: Vec<u32>,
+    sorted: usize,
+}
+
+fn handle(conn: UnixStream, ix: &RwLock<Index>, cred: &Cred, slots: &slots::Slots) -> std::io::Result<()> {
     let mut out = conn.try_clone()?;
+    out.set_write_timeout(Some(SEND_TIMEOUT))?;
     let fd = conn.as_raw_fd();
-    // last result on this connection, for paging: (query, sort, desc, epoch) -> (hits, how many are sorted)
-    let mut cache: Option<(PageKey, Vec<u32>, usize)> = None;
+    let mut last: Option<Found> = None;
     let (mut r, mut line) = (BufReader::new(conn), Vec::new());
     while read_line_limited(&mut r, &mut line)? > 0 {
-        let resp = match serde_json::from_slice::<Request>(&line) {
+        let error = match serde_json::from_slice::<Request>(&line) {
             Err(e) => Response {
                 error: Some(format!("bad request: {e}")),
                 ..Default::default()
             },
-            Ok(req) => match Query::parse(&req.q) {
-                Err(e) => Response {
-                    error: Some(e),
-                    ..Default::default()
-                },
-                Ok(_) if ix.read().unwrap().epoch == 0 => Response {
-                    indexing: true,
-                    error: Some("Still indexing — search will be ready in a moment".into()),
-                    ..Default::default()
-                },
-                Ok(q) => {
-                    let ix = ix.read().unwrap();
-                    let key = (req.q.clone(), req.sort, req.desc, ix.epoch);
-                    let want = req.limit.map(|l| req.offset.saturating_add(l));
-                    if !(req.more && cache.as_ref().is_some_and(|(k, ..)| *k == key)) {
-                        let within = narrow_from(cred, &req.q, &ix);
-                        let (hits, sorted) = search_unless_hung_up(&ix, &q, &req, cred, want, fd, within.as_deref()).unwrap_or_default();
-                        cache = Some((key, hits, sorted));
-                    }
-                    let (_, hits, sorted) = cache.as_mut().unwrap();
-                    // scrolled past the sorted head: finish the sort once
-                    if want.is_none_or(|w| w > *sorted) && *sorted < hits.len() {
-                        ix.sort_rest(&mut hits[*sorted..], &q, req.sort, req.desc);
-                        *sorted = hits.len();
-                    }
-                    let hits = &*hits;
-                    let page = hits.iter().skip(req.offset).take(req.limit.unwrap_or(usize::MAX));
-                    let hits_out = page
-                        .filter(|&&i| ix.entries[i as usize].kind != Kind::Gone)
-                        .map(|&i| {
-                            let e = &ix.entries[i as usize];
-                            Hit {
-                                path: String::from_utf8_lossy(&ix.path(i)).into_owned(),
-                                size: e.size,
-                                mtime: e.mtime,
-                                dir: e.kind == Kind::Dir,
-                            }
-                        })
-                        .collect();
-                    // only the first request of a query shows the total size; page fetches skip the pass
-                    let bytes = if req.more { 0 } else { hits
-                        .iter()
-                        .map(|&i| &ix.entries[i as usize])
-                        .filter(|e| e.kind == Kind::File)
-                        .map(|e| e.size)
-                        .sum() };
-                    Response {
-                        total: hits.len(),
-                        bytes,
-                        hits: hits_out,
-                        error: None,
-                        ..Default::default()
+            // the index can be replaced between searching and sending: then once more
+            Ok(req) => loop {
+                match search(ix, &req, cred, fd, &mut last, slots) {
+                    Err(e) => break e,
+                    Ok(bytes) => {
+                        if send_hits(&mut out, ix, last.as_ref().unwrap(), &req, cred, bytes)? {
+                            break Response::default();
+                        }
                     }
                 }
             },
         };
-        // one write for the whole reply: serde_json writes token by token, and straight onto the
-        // socket that was a system call per token (a 690,000-hit reply took 10 s, now under 1 s)
-        let mut reply = serde_json::to_vec(&resp)?;
-        reply.push(b'\n');
-        out.write_all(&reply)?;
+        if error.error.is_some() {
+            let mut reply = serde_json::to_vec(&error)?;
+            reply.push(b'\n');
+            out.write_all(&reply)?;
+        }
     }
     Ok(())
 }
 
-/// Search, giving up if the client hangs up meanwhile (it started a newer query).
+/// Leave the answer to `req` in `last`, searching only if it isn't there yet. Returns the size of
+/// all its files, or what to reply instead.
+fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, fd: std::os::fd::RawFd, last: &mut Option<Found>, slots: &slots::Slots) -> Result<u64, Response> {
+    let say = |error: String| Response {
+        error: Some(error),
+        ..Default::default()
+    };
+    // also for reading the query: a `regex:` takes megabytes
+    let slot = slots.take(cred.uid, slots::Work::Index, || hung_up(fd));
+    let q = Query::parse(&req.q).map_err(say)?;
+    let epoch = ix.read().unwrap().epoch;
+    if epoch == 0 {
+        return Err(Response {
+            indexing: true,
+            ..say("Still indexing — search will be ready in a moment".into())
+        });
+    }
+    let want = req.limit.map(|l| req.offset.saturating_add(l));
+    if !(req.more && last.as_ref().is_some_and(|l| l.key == (req.q.clone(), req.sort, req.desc, epoch))) {
+        *last = None; // two results at once are twice the memory
+        let _slot = if q.reads() {
+            drop(slot);
+            slots.take(cred.uid, slots::Work::Files, || hung_up(fd))
+        } else {
+            slot
+        };
+        *last = Some(search_unless_hung_up(ix, q, req, cred, want, fd).map_err(|e| say(format!("too busy to search: {e}")))?);
+    }
+    let found = last.as_mut().unwrap();
+    let ix = ix.read().unwrap();
+    // replaced just now: send_hits sees that too, and asks for another search
+    if ix.epoch != found.key.3 {
+        return Ok(0);
+    }
+    // scrolled past the sorted head: finish the sort once
+    if want.is_none_or(|w| w > found.sorted) && found.sorted < found.hits.len() {
+        ix.sort_rest(&mut found.hits[found.sorted..], &found.q, req.sort, req.desc);
+        found.sorted = found.hits.len();
+    }
+    // only the first request of a query shows the total size; page fetches skip the pass
+    if req.more {
+        return Ok(0);
+    }
+    let files = found.hits.iter().map(|&i| &ix.entries[i as usize]).filter(|e| e.kind == Kind::File);
+    Ok(files.map(|e| e.size).sum())
+}
+
+/// Write the reply in parts, without keeping the index while the client reads. False: the index was
+/// replaced, and nothing has been sent. If that happens later, the reply is cut off by hanging up.
+fn send_hits(out: &mut impl Write, ix: &RwLock<Index>, found: &Found, req: &Request, cred: &Cred, bytes: u64) -> std::io::Result<bool> {
+    let page = &found.hits[req.offset.min(found.hits.len())..];
+    let page = &page[..req.limit.unwrap_or(usize::MAX).min(page.len())];
+    let mut buf = format!("{{\"total\":{},\"bytes\":{bytes},\"hits\":[", found.hits.len()).into_bytes();
+    let (mut start, mut comma) = (0, false);
+    loop {
+        let part = &page[start..page.len().min(start + PART)];
+        {
+            let ix = ix.read().unwrap();
+            if ix.epoch != found.key.3 {
+                return if start == 0 { Ok(false) } else { Err(std::io::Error::other("the index was replaced")) };
+            }
+            let viewer = ix.viewer(cred);
+            for &i in part.iter().filter(|&&i| ix.shows(i, Some(&viewer))) {
+                if std::mem::replace(&mut comma, true) {
+                    buf.push(b',');
+                }
+                let e = &ix.entries[i as usize];
+                let hit = Hit {
+                    path: String::from_utf8_lossy(&ix.path(i)).into_owned(),
+                    size: e.size,
+                    mtime: e.mtime,
+                    dir: e.kind == Kind::Dir,
+                };
+                serde_json::to_writer(&mut buf, &hit)?;
+            }
+        }
+        start += part.len();
+        if start == page.len() {
+            buf.extend(b"]}\n");
+            out.write_all(&buf)?;
+            return Ok(true);
+        }
+        out.write_all(&buf)?;
+        buf.clear();
+    }
+}
+
+fn hung_up(fd: std::os::fd::RawFd) -> bool {
+    poll_hangup(fd, 0)
+}
+
+/// Wait up to `ms` for the client to hang up.
+fn poll_hangup(fd: std::os::fd::RawFd, ms: i32) -> bool {
+    let mut p = libc::pollfd { fd, events: libc::POLLRDHUP, revents: 0 };
+    // SAFETY: one valid pollfd
+    unsafe { libc::poll(&mut p, 1, ms) > 0 && p.revents & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR) != 0 }
+}
+
 /// Each user's last finished search (query, index epoch, hits), so the next keystroke can filter
 /// those hits instead of searching the whole index again (`repo` → `repor`). The app opens a new
 /// connection per query, so this lives across connections; it is keyed by uid and holds only hits
@@ -635,37 +723,45 @@ fn remember_hits(cred: &Cred, q: &str, ix: &Index, hits: &[u32]) {
     );
 }
 
-/// Search, giving up if the client hangs up meanwhile (it started a newer query): then None.
+/// Search, giving up if the client hangs up meanwhile (it started a newer query): then without hits.
+/// An error means that there is no thread left to watch the client with.
 fn search_unless_hung_up(
-    ix: &Index,
-    q: &Query,
+    ix: &RwLock<Index>,
+    q: Query,
     req: &Request,
     cred: &Cred,
     top: Option<usize>,
     fd: std::os::fd::RawFd,
-    within: Option<&[u32]>,
-) -> Option<(Vec<u32>, usize)> {
+) -> std::io::Result<Found> {
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     let (cancel, done) = (AtomicBool::new(false), AtomicBool::new(false));
     std::thread::scope(|s| {
-        s.spawn(|| {
-            let mut p = libc::pollfd { fd, events: libc::POLLRDHUP, revents: 0 };
+        std::thread::Builder::new().spawn_scoped(s, || {
             while !done.load(Relaxed) {
                 // ponytail: 5 ms tick, the most a finished search waits to join; an eventfd if that ever shows
-                // SAFETY: one valid pollfd; the fd outlives this scope
-                if unsafe { libc::poll(&mut p, 1, 5) } > 0 && p.revents & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR) != 0 {
+                if poll_hangup(fd, 5) {
                     cancel.store(true, Relaxed);
                     return;
                 }
             }
-        });
-        let r = ix.search_with(q, req.sort, req.desc, Some(cred), top, &cancel, within);
+        })?;
+        let found = loop {
+            let (epoch, hits) = grackle_index::filter(|| ix.read().unwrap(), &q, Some(cred), &cancel, |ix| narrow_from(cred, &req.q, ix));
+            let key = (req.q.clone(), req.sort, req.desc, epoch);
+            if cancel.load(Relaxed) {
+                break (key, Vec::new(), 0);
+            }
+            let ix = ix.read().unwrap();
+            if ix.epoch != epoch {
+                continue;
+            }
+            let (hits, sorted) = ix.rank(hits, &q, req.sort, req.desc, top);
+            remember_hits(cred, &req.q, &ix, &hits);
+            break (key, hits, sorted);
+        };
         done.store(true, Relaxed);
-        if cancel.load(Relaxed) {
-            return None;
-        }
-        remember_hits(cred, &req.q, ix, &r.0);
-        Some(r)
+        let (key, hits, sorted) = found;
+        Ok(Found { key, q, hits, sorted })
     })
 }
 
