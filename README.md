@@ -68,6 +68,10 @@ Sizes are decimal: 1 KB is 1000 bytes, 1 MB is 1000 KB, and so on. This goes for
 
 The daemon itself counts in 1024s, so Grackle turns the units into bytes before it sends a search. The named sizes, such as `size:large`, are the daemon's own and still binary.
 
+## Linked folders
+
+The daemon lists every file once, under its real path. If `~/Documents` is a link to another folder, `path:/home/me/Documents/` also finds what is in that folder. For this, Grackle adds the real path before it sends a search. The results show the real paths. It works for whole folders in an absolute path, also with `under:` and `parent:`, but not in a `regex:`.
+
 ## Search history and window
 
 Grackle remembers the size of its window, the columns and the last 10 searches in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is.

@@ -215,6 +215,7 @@ Dates are `today`, `yesterday`, `thisweek`, `thismonth`, `thisyear`, `last7days`
 Details that surprise people:
 
 - Units in `size:` are binary, but a plain number is bytes. Grackle shows decimal sizes, so it sends `size:>1mb` as `size:>1000000` (`src/units.rs`).
+- Paths are real paths. Nothing is found below a symbolic link, so a client has to look up where it leads. Grackle sends `path:/home/me/link/` as `<"path:/home/me/link/"|"path:/real/">`, and only the real path in `under:` and `parent:` (`crates/grackle/src/links.rs`).
 - A modifier with no value yet (`ext:`, `size:`) is ignored, so results don't vanish while typing. An unknown one (`foo:bar`) is literal text.
 - Quotes only protect spaces and `|<>`. `"!a"` still negates, and `"ext:pdf"` is still a modifier.
 - Quote a regex that contains `|`, spaces, or `<` or `>`: `"regex:^(a|b)"`.

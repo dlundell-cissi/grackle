@@ -96,6 +96,10 @@ What has been done, oldest first. The newest step goes at the end.
 25. **`content:` searches finish in the installed service.** They never did: the service had no right to end a process of another user, so the daemon waited for its helper for good. Two of those took both of a user's places, and later searches waited for them.
    - The unit now has `CAP_KILL`. The daemon also closes the pipes before it waits, so the helper ends by itself when the unit is an old one.
    - The tests ran the daemon as a root without limits, which hid this. Those with several users now take the capabilities from the unit file itself.
+26. **Searching through a linked folder.** `path:/home/me/Documents/` found nothing when `Documents` is a link, because the index has every file once, under its real path. The window now adds the real path just before a search is sent (`crates/grackle/src/links.rs`).
+   - What was typed stays in the search as an alternative, because it can also be a part of other paths, such as those in a backup.
+   - The window looks up the link, not the daemon. It does that with the user's own rights, and the daemon stays as it is.
+   - Only links in the typed path count. `path:/home/me/` doesn't include a disk that a link in there leads to.
 
 ## Later
 

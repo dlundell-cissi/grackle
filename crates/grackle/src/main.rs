@@ -7,6 +7,7 @@ mod columns;
 mod files;
 mod frame;
 mod input;
+mod links;
 mod menu;
 mod place;
 mod settings;

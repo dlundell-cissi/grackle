@@ -1,9 +1,11 @@
 //! Decimal sizes in the query. The daemon counts `size:>1mb` in powers of 1024, but takes plain
 //! bytes too, so the units are turned into bytes just before a query is sent.
 
+use std::ops::Range;
+
 /// Modifiers that the daemon looks behind: `file:size:>1mb` is a size filter as well. After any
 /// other one, the rest of the term is that one's value or literal text.
-const PREFIXES: &[&str] = &[
+pub const PREFIXES: &[&str] = &[
     "case", "nocase", "regex", "path", "file", "files", "folder", "folders", "empty", // flags
     "audio", "video", "pic", "doc", "zip", "exe", "lib", "code", "font", "diagram", "cad", "gis", "data", "cert", // file types
 ];
@@ -23,34 +25,46 @@ pub fn sizes_to_bytes(query: &str) -> String {
     out.concat()
 }
 
-/// A term without its quotes, and where in the query each of its characters is.
+/// A term without its quotes.
 #[derive(Default)]
-struct Term {
-    text: String,
+pub struct Term {
+    pub text: String,
+    /// Where in the query each of its characters is.
     at: Vec<usize>,
+    /// Where in the query all of it is, with the quotes.
+    pub span: Range<usize>,
 }
 
 /// Split like `tokens` in the daemon's `query.rs`, without the operators.
-fn terms(query: &str) -> Vec<Term> {
+pub fn terms(query: &str) -> Vec<Term> {
     let mut out = Vec::new();
-    let mut cur = Term::default();
+    let mut cur: Option<Term> = None;
     let mut quoted = false;
     let mut chars = query.chars().enumerate().peekable();
     while let Some((i, c)) = chars.next() {
         let closes = |next: Option<&(usize, char)>| next.is_none_or(|(_, n)| n.is_whitespace() || matches!(n, '|' | '>'));
+        let text = cur.as_ref().map_or("", |t| &t.text);
         match c {
-            '"' => quoted = !quoted,
-            '|' if !quoted => out.push(std::mem::take(&mut cur)),
-            '<' if !quoted && matches!(cur.text.as_str(), "" | "!") => cur = Term::default(),
-            '>' if !quoted && !cur.text.ends_with(':') && closes(chars.peek()) => out.push(std::mem::take(&mut cur)),
-            c if c.is_whitespace() && !quoted => out.push(std::mem::take(&mut cur)),
+            '|' if !quoted => out.extend(cur.take()),
+            '<' if !quoted && matches!(text, "" | "!") => cur = None,
+            '>' if !quoted && !text.ends_with(':') && closes(chars.peek()) => out.extend(cur.take()),
+            c if c.is_whitespace() && !quoted => out.extend(cur.take()),
             c => {
-                cur.text.push(c);
-                cur.at.push(i);
+                let cur = cur.get_or_insert_default();
+                if cur.span.is_empty() {
+                    cur.span.start = i;
+                }
+                cur.span.end = i + 1;
+                if c == '"' {
+                    quoted = !quoted;
+                } else {
+                    cur.text.push(c);
+                    cur.at.push(i);
+                }
             }
         }
     }
-    out.push(cur);
+    out.extend(cur);
     out
 }
 

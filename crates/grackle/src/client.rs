@@ -1,6 +1,6 @@
 //! Blocking grackle-indexd client (see docs/protocol.md). Call it from the background executor.
 
-use crate::units;
+use crate::{links, units};
 use grackle_index::proto::{Request, Response, socket_path};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::Shutdown;
@@ -69,7 +69,7 @@ impl Conn {
     /// bytes. After `Error::Down`, drop the connection.
     pub fn ask(&mut self, req: &Request) -> Result<Response, Error> {
         let req = Request {
-            q: units::sizes_to_bytes(&req.q),
+            q: links::add_real_paths(&units::sizes_to_bytes(&req.q)),
             ..req.clone()
         };
         let reply = self.round_trip(&req).map_err(|_| Error::Down)?;
@@ -99,7 +99,7 @@ impl Conn {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use grackle_index::Sort;
     use std::path::PathBuf;
@@ -125,13 +125,13 @@ mod tests {
 
     /// The real grackle-indexd, without root: it indexes one folder of made-up files and answers on a
     /// socket of its own, so the installed service isn't touched.
-    struct Daemon {
+    pub struct Daemon {
         child: Child,
         dir: PathBuf,
     }
 
     impl Daemon {
-        fn start(name: &str, files: &[(&str, usize)]) -> Daemon {
+        pub fn start(name: &str, files: &[(&str, usize)]) -> Daemon {
             // cargo only offers a binary's path to tests in its own package, so ask for it
             let mut build = Command::new(env!("CARGO"));
             build.args(["build", "--quiet", "--locked", "-p", "grackle-indexd", "--message-format=json"]);
@@ -166,7 +166,7 @@ mod tests {
         }
 
         /// Waits until the daemon listens and has indexed the folder.
-        fn search(&self, req: &Request) -> Result<(Conn, Response), Error> {
+        pub fn search(&self, req: &Request) -> Result<(Conn, Response), Error> {
             let start = Instant::now();
             loop {
                 match Conn::search_at(&self.dir.join("sock"), req, &Cancel::default()) {
@@ -174,6 +174,11 @@ mod tests {
                     answer => return answer,
                 }
             }
+        }
+
+        /// The folder that is indexed.
+        pub fn files(&self) -> PathBuf {
+            self.dir.join("files")
         }
 
         fn names(&self, req: &Request) -> Vec<String> {
