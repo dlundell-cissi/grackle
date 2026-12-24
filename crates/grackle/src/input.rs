@@ -726,7 +726,10 @@ mod tests {
     /// The selection follows the mouse outside the entry, until the button is released there.
     #[gpui::test]
     fn selecting_outside(cx: &mut TestAppContext) {
-        cx.update(|cx| theme::apply(&theme::System::default(), cx));
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(&theme::System::default(), cx);
+        });
         let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("report 2026".into(), cx));
         cx.simulate_resize(size(px(400.), px(30.)));
         cx.run_until_parked();
@@ -753,6 +756,7 @@ mod tests {
     #[gpui::test]
     fn primary_selection(cx: &mut TestAppContext) {
         cx.update(|cx| {
+            gpui_kit::init(cx);
             theme::apply(&theme::System::default(), cx);
             bind_keys(cx);
         });
@@ -805,6 +809,7 @@ mod tests {
     #[gpui::test]
     fn words_and_spaces(cx: &mut TestAppContext) {
         cx.update(|cx| {
+            gpui_kit::init(cx);
             theme::apply(&theme::System::default(), cx);
             bind_keys(cx);
         });
@@ -844,7 +849,10 @@ mod tests {
     /// The hint is there only while the entry is empty and doesn't have the focus.
     #[gpui::test]
     fn hint(cx: &mut TestAppContext) {
-        cx.update(|cx| theme::apply(&theme::System::default(), cx));
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::apply(&theme::System::default(), cx);
+        });
         let (input, cx) = cx.add_window_view(|_, cx| SearchInput::new("".into(), cx));
         cx.simulate_resize(size(px(400.), px(30.)));
         cx.run_until_parked();

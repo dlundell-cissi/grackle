@@ -9,7 +9,7 @@ use crate::frame;
 use crate::input::{Changed, Edit, SearchInput};
 use crate::menu::{self, Command, Done, Menu, Run, close_popup};
 use crate::place;
-use crate::question::{Answer, Question};
+use crate::question::Question;
 use crate::settings::Settings;
 use crate::state::Store;
 use crate::text;
@@ -20,6 +20,7 @@ use gpui::{
     KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyledText,
     Subscription, Task, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, relative, svg,
 };
+use gpui_kit::component::WindowExt;
 use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use std::collections::HashMap;
@@ -190,14 +191,6 @@ struct Renaming {
     _blur: Subscription,
 }
 
-/// A command that waits for an answer, and the files it is for.
-struct Asked {
-    question: Entity<Question>,
-    command: Command,
-    paths: Vec<String>,
-    _answered: Subscription,
-}
-
 struct OpenedMenu {
     menu: Entity<Menu>,
     target: Target,
@@ -362,7 +355,6 @@ pub struct SearchView {
     /// Why the last command from the menu failed.
     notice: Option<String>,
     renaming: Option<Renaming>,
-    asked: Option<Asked>,
     recent: Option<Recent>,
     /// The history was cleared with the search that is still in the entry, which must not bring that back.
     cleared: bool,
@@ -426,7 +418,6 @@ impl SearchView {
             menu: None,
             notice: None,
             renaming: None,
-            asked: None,
             recent: None,
             cleared: false,
             bounds: None,
@@ -1204,7 +1195,7 @@ impl SearchView {
         match opened.target {
             Target::Entry | Target::Columns { from_results: false } => self.focus_handle(cx).focus(window, cx),
             // its command may have opened something that has the keyboard now
-            Target::File { .. } if self.asked.is_some() || self.renaming.is_some() => {}
+            Target::File { .. } if window.has_active_dialog(cx) || self.renaming.is_some() => {}
             Target::File { .. } | Target::Columns { from_results: true } => self.list.focus(window, cx),
         }
         cx.notify();
@@ -1265,32 +1256,20 @@ impl SearchView {
         };
         let paths = marked.as_ref().map_or_else(|| vec![target], |m| m.paths.clone());
         let folders = paths.iter().any(|p| is_folder(p));
-        let question = cx.new(|cx| match command {
-            Command::Delete => Question::delete(&paths, folders, cx),
-            _ => Question::open(paths.len(), cx),
+        let question = match command {
+            Command::Delete => Question::delete(&paths, folders),
+            _ => Question::open(paths.len()),
+        };
+        // the dialog gives the focus back to what has it now, and a menu would be gone by then
+        self.list.focus(window, cx);
+        let view = cx.weak_entity();
+        // only the paths matter to a command
+        let marked = Arc::new(Marked { paths, ..Default::default() });
+        question.ask(window, cx, move |window, cx| {
+            let (command, marked) = (command.clone(), marked.clone());
+            let target = marked.paths[0].clone();
+            let _ = view.update(cx, |this, cx| this.run_now(command, target, Some(marked), Task::ready(None), window, cx));
         });
-        question.focus_handle(cx).focus(window, cx);
-        let answered = cx.subscribe_in(&question, window, |this, _, Answer(yes), window, cx| {
-            let Some(asked) = this.asked.take() else { return };
-            this.list.focus(window, cx);
-            if *yes {
-                // only the paths matter to a command
-                let marked = Marked {
-                    paths: asked.paths,
-                    ..Default::default()
-                };
-                let target = marked.paths[0].clone();
-                this.run_now(asked.command, target, Some(Arc::new(marked)), Task::ready(None), window, cx);
-            }
-            cx.notify();
-        });
-        self.asked = Some(Asked {
-            question,
-            command,
-            paths,
-            _answered: answered,
-        });
-        cx.notify();
     }
 
     fn start_rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -2163,9 +2142,7 @@ impl Render for SearchView {
         }
         let title = title(&self.input.read(cx).text()).into();
         let content = div()
-            // the other keys have to wait for the answer
-            .when(self.asked.is_none(), |d| d.key_context("Grackle"))
-            .relative()
+            .key_context("Grackle")
             .flex()
             .flex_col()
             .on_action(cx.listener(|this, _: &SwitchFocus, w, cx| this.switch_focus(w, cx)))
@@ -2200,8 +2177,7 @@ impl Render for SearchView {
             .child(self.render_search(cx))
             .child(self.render_header(cx))
             .child(self.render_list(window, cx))
-            .child(self.render_status(cx))
-            .children(self.asked.as_ref().map(|a| a.question.clone()));
+            .child(self.render_status(cx));
         // under a popup, this window still gets its own clicks: they only close the menu
         let menu = self.menu.as_ref().map(|opened| match opened.place {
             MenuPlace::InWindow => opened.menu.clone().into_any_element(),
@@ -2216,8 +2192,8 @@ impl Render for SearchView {
             .size_full()
             .relative()
             .child(frame::frame(content, title, window, cx))
-            .children(menu)
-            .children(self.render_recent(window, cx))
+            .children(menu.map(|m| frame::over(m, window)))
+            .children(self.render_recent(window, cx).map(|r| frame::over(r, window)))
     }
 }
 
@@ -2226,6 +2202,7 @@ mod tests {
     use super::*;
     use crate::state::tests::TempFile;
     use gpui::{TestAppContext, VisualTestContext, point, size};
+    use gpui_kit::base::Root;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
     use std::sync::Once;
@@ -2281,14 +2258,25 @@ mod tests {
     fn set_up(store: Store, cx: &mut TestAppContext) {
         fake_daemon();
         cx.update(|cx| {
+            gpui_kit::init(cx);
             theme::apply(&theme::System::default(), cx);
             cx.set_global(Settings::default());
             cx.set_global(store);
             crate::input::bind_keys(cx);
             crate::menu::bind_keys(cx);
-            crate::question::bind_keys(cx);
             bind_keys(cx);
         });
+    }
+
+    /// A window as main.rs opens it.
+    fn open_view(query: String, cx: &mut TestAppContext) -> (Entity<SearchView>, &mut VisualTestContext) {
+        let mut view = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let opened = cx.new(|cx| SearchView::new(query, window, cx));
+            view = Some(opened.clone());
+            Root::new(opened, window, cx)
+        });
+        (view.unwrap(), cx)
     }
 
     #[gpui::test]
@@ -2298,7 +2286,7 @@ mod tests {
         store.record("older");
         store.record("old");
         set_up(store, cx);
-        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new(String::new(), window, cx));
+        let (view, cx) = open_view(String::new(), cx);
         cx.simulate_resize(size(px(900.), px(600.)));
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.run_until_parked();
@@ -2374,7 +2362,7 @@ mod tests {
             store.record(query);
         }
         set_up(store, cx);
-        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new(String::new(), window, cx));
+        let (view, cx) = open_view(String::new(), cx);
         cx.simulate_resize(size(px(900.), px(600.)));
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.update(|window, _| window.activate_window());
@@ -2473,7 +2461,7 @@ mod tests {
     #[gpui::test]
     fn search_scroll_and_errors(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
-        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new(String::new(), window, cx));
+        let (view, cx) = open_view(String::new(), cx);
         cx.simulate_resize(size(px(900.), px(600.)));
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.run_until_parked();
@@ -2778,10 +2766,10 @@ mod tests {
         cx.simulate_window_decorations_change(cx.window_handle(), gpui::Decorations::Client { tiling: Default::default() });
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-        cx.simulate_click(point(px(200.), px(16. + 46. + 68. + 30.)), Default::default());
+        cx.simulate_click(point(px(200.), px(21. + 46. + 68. + 30.)), Default::default());
         assert_eq!(selected(&view, cx).unwrap(), "/d/-1");
         cx.simulate_keystrokes("ctrl-end");
-        view.read_with(cx, |v, _| assert!((v.top + (600. - 96. - 46. - 32.) / 25. - TOTAL as f64).abs() < 1e-6));
+        view.read_with(cx, |v, _| assert!((v.top + (600. - 96. - 46. - 42.) / 25. - TOTAL as f64).abs() < 1e-6));
 
         // Escape clears the entry or closes the window, as set
         cx.simulate_keystrokes("tab");
@@ -2821,7 +2809,7 @@ mod tests {
     #[gpui::test]
     fn selecting(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
-        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("a".into(), window, cx));
+        let (view, cx) = open_view("a".into(), cx);
         cx.simulate_resize(size(px(900.), px(600.)));
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.run_until_parked();
@@ -2941,11 +2929,11 @@ mod tests {
     #[gpui::test]
     fn changing_files(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
-        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("a.b".into(), window, cx));
+        let (view, cx) = open_view("a.b".into(), cx);
         cx.simulate_resize(size(px(900.), px(600.)));
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.run_until_parked();
-        let asked = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.asked.as_ref().map(|a| a.question.read(cx).text().to_string()));
+        let asked = |cx: &mut VisualTestContext| cx.update(|window, cx| window.has_active_dialog(cx));
         let notice = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.notice.clone().unwrap_or_default());
         let in_list = |cx: &mut VisualTestContext| view.update_in(cx, |v, window, _| v.list.is_focused(window));
         let keys = |keys: &str, cx: &mut VisualTestContext| {
@@ -2953,17 +2941,32 @@ mod tests {
             cx.run_until_parked();
         };
 
+        // a button is clicked when the key comes up
+        let enter = |is_held, cx: &mut VisualTestContext| {
+            let keystroke = gpui::Keystroke::parse("enter").unwrap();
+            cx.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+            cx.run_until_parked();
+        };
+        let press_enter = |cx: &mut VisualTestContext| enter(false, cx);
+
         // Shift+Delete always asks, and says how many
         keys("down shift-delete", cx);
-        assert_eq!(asked(cx).unwrap(), "Delete \"a.b-0\" permanently?");
+        assert!(asked(cx));
         keys("escape", cx);
-        assert_eq!((asked(cx), in_list(cx), notice(cx).as_str()), (None, true, ""));
+        assert_eq!((asked(cx), in_list(cx), notice(cx).as_str()), (false, true, ""));
         keys("shift-down shift-down shift-delete", cx);
-        assert_eq!(asked(cx).unwrap(), "Delete 3 items permanently?");
-        keys("tab enter", cx);
-        assert_eq!((asked(cx), notice(cx).as_str()), (None, ""), "that was Cancel");
-        keys("shift-delete enter", cx);
-        assert_eq!(asked(cx), None);
+        assert!(asked(cx));
+        keys("tab", cx);
+        press_enter(cx);
+        assert_eq!((asked(cx), notice(cx).as_str()), (false, ""), "that was Cancel");
+        keys("shift-delete", cx);
+        press_enter(cx);
+        assert!(!asked(cx));
         assert!(notice(cx).starts_with("Not everything was deleted"));
 
         // opening many asks too
@@ -2973,8 +2976,11 @@ mod tests {
         for _ in 0..MANY_TO_OPEN {
             keys("shift-down", cx);
         }
-        keys("enter", cx);
-        assert_eq!(asked(cx).unwrap(), "Open 11 items?");
+        // holding and letting go of the Enter that asked is not an answer
+        press_enter(cx);
+        assert!(asked(cx));
+        enter(true, cx);
+        assert!(asked(cx));
         keys("escape", cx);
 
         // F2 is for the row with the focus, and selects the name without the extension
@@ -2984,7 +2990,7 @@ mod tests {
         // the keys of the results are for the text now
         cx.simulate_input("x y");
         keys("delete space", cx);
-        assert_eq!(asked(cx), None);
+        assert!(!asked(cx));
         cx.simulate_input("z");
         assert!(name(cx).unwrap().starts_with("x y"));
         keys("enter", cx);
@@ -3015,7 +3021,7 @@ mod tests {
     #[gpui::test]
     fn window_keys(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
-        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("report".into(), window, cx));
+        let (view, cx) = open_view("report".into(), cx);
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.run_until_parked();
         let in_entry = |cx: &mut VisualTestContext| view.update_in(cx, |v, window, cx| v.focus_handle(cx).is_focused(window));
@@ -3048,7 +3054,7 @@ mod tests {
     fn entry_menu(cx: &mut TestAppContext) {
         let file = TempFile::new("entry-menu");
         set_up(file.store(), cx);
-        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("report".into(), window, cx));
+        let (view, cx) = open_view("report".into(), cx);
         cx.simulate_resize(size(px(900.), px(600.)));
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.update(|window, _| window.activate_window());
@@ -3096,7 +3102,7 @@ mod tests {
     fn columns(cx: &mut TestAppContext) {
         let file = TempFile::new("columns");
         set_up(file.store(), cx);
-        let (view, cx) = cx.add_window_view(|window, cx| SearchView::new("few".into(), window, cx));
+        let (view, cx) = open_view("few".into(), cx);
         cx.simulate_resize(size(px(900.), px(600.)));
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.update(|window, _| window.activate_window());

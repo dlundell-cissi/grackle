@@ -25,6 +25,11 @@ exceptions = [
     { crate = "option-ext", allow = ["MPL-2.0"] },
     # public domain dedication; only runs while compiling
     { crate = "tiny-keccak", allow = ["CC0-1.0"] },
+    # these three come with gpui-kit, and ask for nothing or, for the Boost licence, only for its text in the source
+    { crate = "enum-iterator", allow = ["0BSD"] },
+    { crate = "enum-iterator-derive", allow = ["0BSD"] },
+    { crate = "notify", allow = ["CC0-1.0"] },
+    { crate = "xxhash-rust", allow = ["BSL-1.0"] },
 ]
 
 [advisories]

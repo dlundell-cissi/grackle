@@ -38,6 +38,10 @@ Nothing third-party is bundled in this repository's files. The compiled programs
 | What | Licence | How it is used |
 |---|---|---|
 | `gpui` and its companion crates | Apache-2.0 | the window; also used unmodified |
+| `gpui-kit` and its companion crates | Apache-2.0 | components for the window; used unmodified |
+| `enum-iterator` and `enum-iterator-derive`, through `gpui-kit` | 0BSD | used unmodified |
+| `notify`, through `gpui-kit` | CC0-1.0 | used unmodified |
+| `xxhash-rust`, through `notify` | BSL-1.0 | used unmodified |
 | `option-ext`, through `freedesktop-icons` | MPL-2.0 | unmodified, only in `grackle`; its source is at https://crates.io/crates/option-ext |
 | `self_cell`, through GPUI's text rendering | Apache-2.0 OR GPL-2.0-only | used under Apache-2.0 |
 | `tiny-keccak`, through GPUI's X11 input | CC0-1.0 | only runs while compiling |

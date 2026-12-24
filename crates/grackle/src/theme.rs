@@ -4,6 +4,7 @@ use ashpd::desktop::settings::{ColorScheme, Settings};
 use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt, future, pin_mut};
 use gpui::{App, Div, Global, Rgba, SharedString, Styled, Task, px, rgb};
+use gpui_kit::component as kit;
 use std::time::Duration;
 
 const DEFAULT_ACCENT: u32 = 0x0078d4;
@@ -183,11 +184,35 @@ pub fn text(d: Div, cx: &App) -> Div {
 /// Restyle the open windows.
 pub fn apply(system: &System, cx: &mut App) {
     let installed = cx.text_system().all_font_names();
-    cx.set_global(Theme {
+    let theme = Theme {
         colors: Colors::new(system.dark, system.accent),
         font: ui_font(system.font.as_deref(), &installed),
-    });
+    };
+    apply_to_kit(&theme, system.dark, cx);
+    cx.set_global(theme);
     cx.refresh_windows();
+}
+
+/// Give gpui-kit's components the same colours and font.
+fn apply_to_kit(theme: &Theme, dark: bool, cx: &mut App) {
+    kit::Theme::change(if dark { kit::ThemeMode::Dark } else { kit::ThemeMode::Light }, None, cx);
+    let (c, font) = (theme.colors, theme.font.clone());
+    kit::Theme::update(cx, |t| {
+        t.font_family = font;
+        t.window_radius = px(crate::frame::RADIUS);
+        t.background = c.window.into();
+        t.foreground = c.text.into();
+        t.muted_foreground = c.dim_text.into();
+        t.border = c.border.into();
+        t.window_border = c.border.into();
+        t.ring = c.progress.into();
+        t.selection = c.text_selected.into();
+        // the button that Enter presses
+        t.button_primary = c.row_focused.into();
+        t.button_primary_hover = c.row_selected.into();
+        t.button_primary_active = c.row_selected.into();
+        t.button_primary_foreground = c.text.into();
+    });
 }
 
 /// The installed family that `desktop` names, or else one that comes with most desktops. GPUI's own

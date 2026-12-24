@@ -18,7 +18,9 @@ mod theme;
 mod units;
 mod view;
 
-use gpui::{App, AssetSource, Focusable, SharedString, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, prelude::*};
+use gpui::{
+    AnyWindowHandle, App, AssetSource, Entity, Focusable, SharedString, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, prelude::*,
+};
 use std::borrow::Cow;
 
 struct Assets;
@@ -53,13 +55,14 @@ fn main() {
     }
     // `grackle foo ext:pdf` opens with that search
     let query = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
-    gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
+    gpui_kit::application().with_assets(Assets).run(move |cx: &mut App| {
+        // first, because of keys for the same thing the last ones count
+        gpui_kit::init(cx);
         cx.set_global(settings::Settings::default());
         cx.set_global(state::Store::open(state::path()));
         input::bind_keys(cx);
         view::bind_keys(cx);
         menu::bind_keys(cx);
-        question::bind_keys(cx);
         let theme = theme::follow_system(cx);
         cx.spawn(async move |cx| {
             theme.await;
@@ -86,7 +89,7 @@ fn open_another_window(cx: &mut App) {
 }
 
 /// Only the first window goes to the place where the last one was; another would cover it.
-fn open_window(query: String, first: bool, cx: &mut App) -> Task<gpui::Result<WindowHandle<view::SearchView>>> {
+fn open_window(query: String, first: bool, cx: &mut App) -> Task<gpui::Result<(AnyWindowHandle, Entity<view::SearchView>)>> {
     let state = cx.global::<state::Store>().state();
     let bounds = place::opening(state, cx);
     let has_place = first && place::on_x11(cx) && state.position.is_some();
@@ -103,7 +106,7 @@ fn open_window(query: String, first: bool, cx: &mut App) -> Task<gpui::Result<Wi
         app_id: Some("se.cissikatt.grackle".into()),
         ..Default::default()
     };
-    cx.open_window(options, move |window, cx| {
+    gpui_kit::open_window(options, cx, move |window, cx| {
         if has_place && let Err(e) = place::move_on_x11(window, bounds.origin) {
             eprintln!("grackle: can't move the window to its place: {e}");
         }

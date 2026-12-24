@@ -1,86 +1,77 @@
-//! The title bar, shadow and resize edges, in GNOME's style. They are only drawn when the desktop
-//! doesn't decorate windows itself; to have them everywhere, ask for `WindowDecorations::Client` in main.rs.
+//! The title bar, in GNOME's style. It is only drawn when the desktop doesn't decorate windows
+//! itself; to have it everywhere, ask for `WindowDecorations::Client` in main.rs. The shadow around
+//! it and the edges to resize the window with come from gpui-kit's `Root`.
 
 use crate::theme::{self, Colors};
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, Div, FontWeight, MouseButton, Pixels, ResizeEdge, SharedString, Tiling, Window, WindowButton,
-    WindowButtonLayout, div, img, point, prelude::*, px, rgba, svg,
+    AnyElement, App, Bounds, Decorations, Div, Edges, FontWeight, MouseButton, Pixels, SharedString, Window, WindowButton, WindowButtonLayout, div, img, point,
+    prelude::*, px, svg,
 };
+use gpui_kit::component::{window_corner_radii, window_paddings};
 
 const TITLE_H: f32 = 46.;
-const RADIUS: f32 = 15.;
-/// The transparent margin that holds the shadow, and where the mouse can grab the edges.
-const MARGIN: f32 = 16.;
+/// Of the corners that touch neither the screen's edge nor another window.
+pub const RADIUS: f32 = 15.;
+/// The line around the window, which `Root` draws inside its shadow.
+const LINE: f32 = 1.;
 
-/// The edges that touch the screen or another window, if Grackle draws the frame. Those have no margin.
-fn tiling(window: &Window) -> Option<Tiling> {
-    match window.window_decorations() {
-        Decorations::Server => None,
-        Decorations::Client { tiling } => Some(tiling),
+fn draws_frame(window: &Window) -> bool {
+    matches!(window.window_decorations(), Decorations::Client { .. })
+}
+
+/// How far the content is from the window's edges: the shadow and the line. An edge that touches the
+/// screen or another window has neither.
+fn edges(window: &Window) -> Edges<Pixels> {
+    let edge = |shadow: Pixels| if shadow > px(0.) { shadow + px(LINE) } else { px(0.) };
+    let shadow = window_paddings(window);
+    Edges {
+        top: edge(shadow.top),
+        right: edge(shadow.right),
+        bottom: edge(shadow.bottom),
+        left: edge(shadow.left),
     }
 }
 
 /// What the frame takes from the window's height: above and below the content.
 pub fn insets(window: &Window) -> (f32, f32) {
-    let Some(t) = tiling(window) else { return (0., 0.) };
-    let title = if window.is_fullscreen() { 0. } else { TITLE_H };
-    (margin(t.top) + title, margin(t.bottom))
+    let edges = edges(window);
+    let title = if draws_frame(window) && !window.is_fullscreen() { TITLE_H } else { 0. };
+    (f32::from(edges.top) + title, f32::from(edges.bottom))
 }
 
 /// Where a menu can be: the window without its shadow, and a little away from the edges.
 pub fn area(window: &Window) -> Bounds<Pixels> {
-    let gap = |tiled: Option<bool>| px(4. + tiled.map_or(0., margin));
-    let t = tiling(window);
-    let size = window.viewport_size();
+    let (gap, edges, size) = (px(4.), edges(window), window.viewport_size());
     Bounds::from_corners(
-        point(gap(t.map(|t| t.left)), gap(t.map(|t| t.top))),
-        point(size.width - gap(t.map(|t| t.right)), size.height - gap(t.map(|t| t.bottom))),
+        point(edges.left + gap, edges.top + gap),
+        point(size.width - edges.right - gap, size.height - edges.bottom - gap),
     )
 }
 
-fn margin(tiled: bool) -> f32 {
-    if tiled { 0. } else { MARGIN }
+/// Put `layer` over the content, with the window's own coordinates.
+pub fn over(layer: impl IntoElement, window: &Window) -> Div {
+    let (edges, size) = (edges(window), window.viewport_size());
+    div().absolute().left(-edges.left).top(-edges.top).w(size.width).h(size.height).child(layer)
 }
 
-/// Put `content` in a frame, or fill the window with it if the desktop draws one.
+/// Put `content` under a title bar, or fill the window with it if the desktop draws one.
 pub fn frame(content: Div, title: SharedString, window: &mut Window, cx: &mut App) -> AnyElement {
-    let Some(t) = tiling(window) else {
-        window.set_client_inset(px(0.));
-        return content.size_full().bg(theme::colors(cx).window).into_any_element();
-    };
-    window.set_client_inset(px(MARGIN));
     let c = theme::colors(cx);
-    let round = |a: bool, b: bool| px(if a || b { 0. } else { RADIUS });
-    let shadow = |y, blur, spread, color| {
-        BoxShadow::new(px(0.), px(y), rgba(color).into())
-            .blur_radius(px(blur))
-            .spread_radius(px(spread))
-    };
-
+    if !draws_frame(window) {
+        return content.size_full().bg(c.window).into_any_element();
+    }
+    let corners = window_corner_radii(window, cx);
     div()
         .size_full()
-        .relative()
-        .pt(px(margin(t.top)))
-        .pb(px(margin(t.bottom)))
-        .pl(px(margin(t.left)))
-        .pr(px(margin(t.right)))
-        .child(
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .bg(c.window)
-                .rounded_tl(round(t.top, t.left))
-                .rounded_tr(round(t.top, t.right))
-                .rounded_bl(round(t.bottom, t.left))
-                .rounded_br(round(t.bottom, t.right))
-                .when(!t.is_tiled(), |d| {
-                    d.shadow(vec![shadow(2., 12., 0., 0x00000059), shadow(0., 0., 1., 0x00000026)])
-                })
-                .when(!window.is_fullscreen(), |d| d.child(title_bar(title, c, window, cx)))
-                .child(content.flex_1().min_h_0().w_full()),
-        )
-        .children(resize_edges(t))
+        .flex()
+        .flex_col()
+        .bg(c.window)
+        .rounded_tl(corners.top_left)
+        .rounded_tr(corners.top_right)
+        .rounded_bl(corners.bottom_left)
+        .rounded_br(corners.bottom_right)
+        .when(!window.is_fullscreen(), |d| d.child(title_bar(title, c, window, cx)))
+        .child(content.flex_1().min_h_0().w_full())
         .into_any_element()
 }
 
@@ -173,29 +164,4 @@ fn button(button: WindowButton, c: Colors, window: &Window) -> Option<impl IntoE
         })
         .child(svg().path(icon).size(px(14.)).text_color(c.strong_text));
     Some(circle)
-}
-
-/// Invisible handles in the margin, one for each side and corner that is free.
-fn resize_edges(t: Tiling) -> impl Iterator<Item = Div> {
-    use ResizeEdge::*;
-    [Top, Bottom, Left, Right, TopLeft, TopRight, BottomLeft, BottomRight]
-        .into_iter()
-        .filter_map(move |edge| {
-            let m = px(MARGIN);
-            let d = div().absolute();
-            let (free, d, cursor) = match edge {
-                Top => (!t.top, d.top_0().left(m).right(m).h(m), CursorStyle::ResizeUpDown),
-                Bottom => (!t.bottom, d.bottom_0().left(m).right(m).h(m), CursorStyle::ResizeUpDown),
-                Left => (!t.left, d.left_0().top(m).bottom(m).w(m), CursorStyle::ResizeLeftRight),
-                Right => (!t.right, d.right_0().top(m).bottom(m).w(m), CursorStyle::ResizeLeftRight),
-                TopLeft => (!t.top && !t.left, d.top_0().left_0().size(m), CursorStyle::ResizeUpLeftDownRight),
-                TopRight => (!t.top && !t.right, d.top_0().right_0().size(m), CursorStyle::ResizeUpRightDownLeft),
-                BottomLeft => (!t.bottom && !t.left, d.bottom_0().left_0().size(m), CursorStyle::ResizeUpRightDownLeft),
-                BottomRight => (!t.bottom && !t.right, d.bottom_0().right_0().size(m), CursorStyle::ResizeUpLeftDownRight),
-            };
-            free.then(|| {
-                d.cursor(cursor)
-                    .on_mouse_down(MouseButton::Left, move |_, window, _| window.start_window_resize(edge))
-            })
-        })
 }

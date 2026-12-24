@@ -124,6 +124,14 @@ What has been done, oldest first. The newest step goes at the end.
    - Pasting reads what file managers write: `x-special/gnome-copied-files`, or else `text/uri-list` with KDE's mark for a cut. GPUI only gives text. As with copying, GNOME needs XWayland for it.
    - Enter, Alt+Enter, and Open and Properties in the menu are for all selected files now. The menu also has Rename.
    - Tried in nested sessions with made-up files: KDE on X11 and GNOME on Wayland. Reading the clipboard was tried in KDE on Wayland too.
+30. **gpui-kit**, on the branch `gpui-kit`: components for GPUI that replace some of Grackle's own, one at a time. The colours, the font and the row height stay Grackle's (`apply_to_kit` in `theme.rs`).
+   - Done: the question before Shift+Delete and before opening many files is its dialog. Its own buttons start on Cancel in 1.1.0, so Grackle brings its own, where Enter is a yes. An Enter that is still held down from before doesn't press it.
+   - Each window now has gpui-kit's `Root` around it. It draws the shadow and the edges for resizing where the desktop doesn't, so those are gone from `frame.rs`. The title bar is still Grackle's.
+   - Next: the text fields, then the table. The selection and its keys stay Grackle's, because the table has no focus apart from the selection. The context menu stays too: gpui-kit's can't reach outside the window with this GPUI.
+   - Its table keeps the scroll position as a 32-bit number of pixels. With 10 million rows, the last ones are a few pixels off.
+   - Four small crates that come with it have licences that weren't on the list; see `deny.toml`.
+   - The program grew from 36 to 40 MB.
+   - Tried in nested sessions: KDE on X11 and GNOME on Wayland. In a debug build, GNOME closes the context menu at once if Shift+F10 is let go very quickly, because the menu isn't drawn yet. A release build is fast enough.
 
 ## Later
 
