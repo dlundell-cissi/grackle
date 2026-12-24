@@ -136,7 +136,11 @@ What has been done, oldest first. The newest step goes at the end.
    - The selection and its keys stay Grackle's, because the table has no focus apart from the selection. The context menu stays too: gpui-kit's can't reach outside the window with this GPUI.
    - The table only gets the rows in view, and the scroll position stays Grackle's. The table's own is a 32-bit number of pixels, and with two million rows that has steps of 4 pixels: the slow movement of a touchpad would be lost. The scroll bars are gpui-kit's.
    - The table spaces its rows by whole pixels of the screen, so Grackle rounds the row height too. At 125% a row is 31 pixels instead of 31 or 32, and there is no line between them to paint.
-   - Next: menus, buttons and the other small parts.
+   - The table only draws the titles of the columns that were in view the last time. When a window was maximized, the last title was missing until the mouse moved, so Grackle draws once more when the width changes.
+   - Done: the buttons in the entry and in the title bar (`button.rs`), and the tooltip with the path. They look as before, and the buttons have names for a screen reader now.
+   - `cargo deny check` passes with gpui-kit. It warned about four yanked versions, from before gpui-kit: `serde`, `serde_core`, `serde_derive` and `pin-project-lite` are updated.
+   - Grackle depends on gpui-kit alone, no longer on `gpui` as well. gpui-kit passes all of GPUI on as `gpui_kit::*`, so the two versions can't get out of step.
+   - Stays Grackle's own: the menus and the list of recent searches, see above, and the title bar around its buttons. gpui-kit's title bar doesn't look like GNOME's.
    - Four small crates that come with it have licences that weren't on the list; see `deny.toml`.
    - The program grew from 36 to 40 MB.
    - Tried in nested sessions: KDE on X11, also at 125%, and GNOME on Wayland, with up to 2.4 million made-up results. In a debug build, GNOME closes the context menu at once if Shift+F10 is let go very quickly, because the menu isn't drawn yet. A release build is fast enough.

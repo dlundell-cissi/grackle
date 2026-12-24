@@ -30,7 +30,7 @@ Nothing third-party is bundled in this repository's files. The compiled programs
 
 | What | Licence | How it is used |
 |---|---|---|
-| `gpui` and its companion crates | Apache-2.0 | the window; also used unmodified |
+| `gpui` and its companion crates, through `gpui-kit` | Apache-2.0 | the window; also used unmodified |
 | `gpui-kit` and its companion crates | Apache-2.0 | components for the window; used unmodified |
 | `enum-iterator` and `enum-iterator-derive`, through `gpui-kit` | 0BSD | used unmodified |
 | `notify`, through `gpui-kit` | CC0-1.0 | used unmodified |

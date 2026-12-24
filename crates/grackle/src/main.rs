@@ -1,6 +1,7 @@
 //! Grackle: a slim search window for grackle-indexd, in the style of Everything.
 
 mod activation;
+mod button;
 mod client;
 mod clipboard;
 mod columns;
@@ -19,7 +20,7 @@ mod theme;
 mod units;
 mod view;
 
-use gpui::{
+use gpui_kit::{
     AnyWindowHandle, App, AssetSource, Entity, Focusable, SharedString, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, prelude::*,
 };
 use std::borrow::Cow;
@@ -41,11 +42,11 @@ const ASSETS: [(&str, &[u8]); 11] = [
 ];
 
 impl AssetSource for Assets {
-    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
         Ok(ASSETS.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes)))
     }
 
-    fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {
+    fn list(&self, _: &str) -> gpui_kit::Result<Vec<SharedString>> {
         Ok(ASSETS.iter().map(|(name, _)| (*name).into()).collect())
     }
 }
@@ -90,7 +91,7 @@ fn open_another_window(cx: &mut App) {
 }
 
 /// Only the first window goes to the place where the last one was; another would cover it.
-fn open_window(query: String, first: bool, cx: &mut App) -> Task<gpui::Result<(AnyWindowHandle, Entity<view::SearchView>)>> {
+fn open_window(query: String, first: bool, cx: &mut App) -> Task<gpui_kit::Result<(AnyWindowHandle, Entity<view::SearchView>)>> {
     let state = cx.global::<state::Store>().state();
     let bounds = place::opening(state, cx);
     let has_place = first && place::on_x11(cx) && state.position.is_some();

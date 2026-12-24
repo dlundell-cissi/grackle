@@ -1,7 +1,7 @@
 //! Where the window opens, and how large.
 
 use crate::state::State;
-use gpui::{App, Bounds, Pixels, Point, Size, Window, bounds, point, px, size};
+use gpui_kit::{App, Bounds, Pixels, Point, Size, Window, bounds, point, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::randr::ConnectionExt as _;

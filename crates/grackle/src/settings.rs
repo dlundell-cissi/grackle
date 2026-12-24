@@ -1,6 +1,6 @@
 //! What a Preferences dialog will change. Nothing does yet, so these are always the defaults.
 
-use gpui::Global;
+use gpui_kit::Global;
 
 pub struct Settings {
     /// Esc closes the window. Otherwise it clears the search.

@@ -1,6 +1,7 @@
 //! The window: search entry, result columns, status bar.
 
 use crate::activation::{Display, Presses};
+use crate::button::{Look, icon_button};
 use crate::client::{Cancel, Conn, Error, Progress};
 use crate::clipboard;
 use crate::columns::{Column, Columns, Dates, Widths};
@@ -16,16 +17,17 @@ use crate::table::{ListScroll, Rows};
 use crate::text;
 use crate::theme;
 use ashpd::WindowIdentifier;
-use gpui::{
-    Action, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, HighlightStyle,
-    HitboxBehavior, Hsla, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    StyledText, Subscription, Task, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError, prelude::*, px, relative,
-    svg,
-};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::table::{DataTable, TableState};
-use gpui_kit::component::{FocusableExt, Sizable, Size, WindowExt};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{FocusableExt, Selectable, Sizable, Size, WindowExt};
+use gpui_kit::{
+    Action, AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, HitboxBehavior, Hsla, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, ScrollHandle,
+    SharedString, Stateful, StyledText, Subscription, Task, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError,
+    prelude::*, px, relative, size, svg,
+};
 use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use std::cell::Cell;
@@ -44,6 +46,8 @@ const ROW_H: f32 = 25.;
 const SCROLLBAR_W: f32 = 14.;
 /// Around the search entry.
 const SEARCH_PADDING: f32 = 4.;
+/// Of the entry, inside its border.
+const ENTRY_H: f32 = SEARCH_H - 2. * SEARCH_PADDING - 2.;
 /// A row in the list of recent searches.
 const RECENT_H: f32 = 27.;
 const MIN_THUMB_H: f32 = 28.;
@@ -418,6 +422,7 @@ impl SearchView {
             view: cx.weak_entity(),
             columns: Vec::new(),
             widths: Vec::new(),
+            room: 0.,
             first: 0,
             count: 0,
         };
@@ -1190,7 +1195,7 @@ impl SearchView {
         cx.notify();
     }
 
-    fn finish_open_menu(&mut self, menu: EntityId, popup: gpui::Result<WindowHandle<Menu>>, window: &mut Window, cx: &mut Context<Self>) {
+    fn finish_open_menu(&mut self, menu: EntityId, popup: gpui_kit::Result<WindowHandle<Menu>>, window: &mut Window, cx: &mut Context<Self>) {
         let opened = self
             .menu
             .as_mut()
@@ -1720,8 +1725,14 @@ impl SearchView {
                     self.widths.set(columns[ix], table.col_width(ix).map(f32::from));
                 }
             }
-            let widths = self.widths.fit(&columns, Self::room(window));
+            let room = Self::room(window);
+            let widths = self.widths.fit(&columns, room);
             let delegate = table.delegate_mut();
+            if std::mem::replace(&mut delegate.room, room) != room {
+                // the table only draws the titles that were in view the last time, so draw once more
+                let table = cx.entity();
+                cx.defer(move |cx| table.update(cx, |_, cx| cx.notify()));
+            }
             (delegate.first, delegate.count) = (rows.start, rows.len());
             if (&delegate.columns, &delegate.widths) != (&columns, &widths) {
                 (delegate.columns, delegate.widths) = (columns, widths);
@@ -1758,33 +1769,26 @@ impl SearchView {
                         .child(self.input.clone()),
                 )
                 .when(!empty, |d| {
-                    d.child(
-                        div()
-                            .id("clear")
-                            .w(px(28.))
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .hover(|s| s.bg(c.hover))
-                            .on_click(cx.listener(|this, _, w, cx| this.clear(w, cx)))
-                            .child(svg().path("clear.svg").size(px(16.)).text_color(c.text)),
-                    )
+                    let look = Look {
+                        size: size(px(28.), px(ENTRY_H)),
+                        icon: 16.,
+                        color: c.text,
+                        hover: c.hover,
+                    };
+                    let button = icon_button("clear", "clear.svg", "Clear the search", look, cx);
+                    d.child(button.on_click(cx.listener(|this, _, w, cx| this.clear(w, cx))))
                 })
                 .when(cx.global::<Settings>().keep_history, |d| {
-                    d.child(
-                        div()
-                            .id("recent")
-                            .w(px(24.))
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(self.recent.is_some(), |d| d.bg(c.hover))
-                            .when(any_recent, |d| d.hover(|s| s.bg(c.hover)))
-                            .on_click(cx.listener(|this, _, w, cx| this.toggle_recent(w, cx)))
-                            .child(svg().path("down.svg").size(px(16.)).text_color(if any_recent { c.text } else { c.dim_text })),
-                    )
+                    let look = Look {
+                        size: size(px(24.), px(ENTRY_H)),
+                        icon: 16.,
+                        color: if any_recent { c.text } else { c.dim_text },
+                        hover: if any_recent { c.hover } else { c.base },
+                    };
+                    let button = icon_button("recent", "down.svg", "Recent searches", look, cx)
+                        .selected(self.recent.is_some())
+                        .aria_expanded(self.recent.is_some());
+                    d.child(button.on_click(cx.listener(|this, _, w, cx| this.toggle_recent(w, cx))))
                 }),
         )
     }
@@ -1917,7 +1921,7 @@ impl SearchView {
             .child(back.when(at_cursor, |d| d.border_1().border_dashed().border_color(c.text)))
             // the menu and a tooltip would lie over each other
             .when(self.menu.is_none() && self.recent.is_none(), |d| {
-                d.tooltip(move |_, cx| cx.new(|_| PathTooltip(path.clone())).into())
+                d.tooltip(move |window, cx| path_tooltip(path.clone(), window, cx))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -1938,7 +1942,7 @@ impl SearchView {
                     this.open_menu(e.position, window, cx);
                 }),
             )
-            .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+            .on_click(cx.listener(|this, e: &gpui_kit::ClickEvent, window, cx| {
                 if e.click_count() == 2 && !e.modifiers().modified() {
                     this.run_on_selected(Command::Open, window, cx);
                 }
@@ -2177,25 +2181,16 @@ fn hits_at(conn: &Mutex<Conn>, req: &Request, rows: Range<usize>, total: usize) 
 }
 
 /// The complete path of the file under the mouse.
-struct PathTooltip(SharedString);
-
-impl Render for PathTooltip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = theme::colors(cx);
-        // GPUI puts the corner at the mouse, and keeps all of this inside the window. The padding
-        // makes room for the pointer, and for the shadow of Grackle's own frame.
-        theme::text(div(), cx).max_w(window.viewport_size().width).p(px(TOOLTIP_GAP)).child(
-            div()
-                .px(px(8.))
-                .py(px(4.))
-                .bg(c.window)
-                .border_1()
-                .border_color(c.border)
-                .rounded(px(5.))
-                .shadow_md()
-                .child(self.0.clone()),
-        )
-    }
+fn path_tooltip(path: SharedString, window: &mut Window, cx: &mut App) -> AnyView {
+    // GPUI puts the corner at the mouse, and keeps all of this inside the window. The margin makes
+    // room for the pointer, and for the shadow of Grackle's own frame.
+    let width = window.viewport_size().width - px(2. * TOOLTIP_GAP);
+    Tooltip::new(path)
+        .m(px(TOOLTIP_GAP))
+        .max_w(width)
+        .text_size(px(14.))
+        .line_height(px(20.))
+        .build(window, cx)
 }
 
 /// What a dialog of another program needs to stay on top of `window`.
@@ -2289,8 +2284,8 @@ impl Render for SearchView {
 mod tests {
     use super::*;
     use crate::state::tests::TempFile;
-    use gpui::{TestAppContext, VisualTestContext, point, size};
     use gpui_kit::base::Root;
+    use gpui_kit::{TestAppContext, VisualTestContext, point, size};
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
     use std::sync::Once;
@@ -2367,7 +2362,7 @@ mod tests {
         (view.unwrap(), cx)
     }
 
-    #[gpui::test]
+    #[gpui_kit::test]
     fn history(cx: &mut TestAppContext) {
         let file = TempFile::new("view");
         let mut store = file.store();
@@ -2442,7 +2437,7 @@ mod tests {
         assert_eq!((file.store().state().width, file.store().state().height), (900., 600.));
     }
 
-    #[gpui::test]
+    #[gpui_kit::test]
     fn recent_searches(cx: &mut TestAppContext) {
         let file = TempFile::new("recent");
         let mut store = file.store();
@@ -2546,7 +2541,7 @@ mod tests {
         assert_eq!(open(cx), None);
     }
 
-    #[gpui::test]
+    #[gpui_kit::test]
     fn search_scroll_and_errors(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
         let (view, cx) = open_view(String::new(), cx);
@@ -2607,7 +2602,7 @@ mod tests {
         for pixels in [25., 1.] {
             cx.simulate_event(ScrollEvent {
                 position: point(px(200.), px(300.)),
-                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(pixels))),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(pixels))),
                 ..Default::default()
             });
         }
@@ -2861,7 +2856,7 @@ mod tests {
         cx.run_until_parked();
 
         // with Grackle's own frame, the mouse still hits the row it points at and the last row fits
-        cx.simulate_window_decorations_change(cx.window_handle(), gpui::Decorations::Client { tiling: Default::default() });
+        cx.simulate_window_decorations_change(cx.window_handle(), gpui_kit::Decorations::Client { tiling: Default::default() });
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         cx.simulate_click(point(px(200.), px(21. + 46. + 68. + 30.)), Default::default());
@@ -2904,7 +2899,7 @@ mod tests {
     }
 
     /// The selection as the results show it: rows, of those on screen, and the cursor.
-    #[gpui::test]
+    #[gpui_kit::test]
     fn selecting(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
         let (view, cx) = open_view("a".into(), cx);
@@ -3024,7 +3019,7 @@ mod tests {
     }
 
     /// The files of the fake daemon don't exist, so nothing happens to any file here.
-    #[gpui::test]
+    #[gpui_kit::test]
     fn changing_files(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
         let (view, cx) = open_view("a.b".into(), cx);
@@ -3041,13 +3036,13 @@ mod tests {
 
         // a button is clicked when the key comes up
         let enter = |is_held, cx: &mut VisualTestContext| {
-            let keystroke = gpui::Keystroke::parse("enter").unwrap();
-            cx.simulate_event(gpui::KeyDownEvent {
+            let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+            cx.simulate_event(gpui_kit::KeyDownEvent {
                 keystroke: keystroke.clone(),
                 is_held,
                 prefer_character_input: false,
             });
-            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+            cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
             cx.run_until_parked();
         };
         let press_enter = |cx: &mut VisualTestContext| enter(false, cx);
@@ -3116,7 +3111,7 @@ mod tests {
         });
     }
 
-    #[gpui::test]
+    #[gpui_kit::test]
     fn window_keys(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
         let (view, cx) = open_view("report".into(), cx);
@@ -3148,7 +3143,7 @@ mod tests {
         assert_eq!(cx.cx.update(|cx| cx.windows().len()), 1);
     }
 
-    #[gpui::test]
+    #[gpui_kit::test]
     fn entry_menu(cx: &mut TestAppContext) {
         let file = TempFile::new("entry-menu");
         set_up(file.store(), cx);
@@ -3196,7 +3191,21 @@ mod tests {
         view.read_with(cx, |v, _| assert!(matches!(v.menu.as_ref().unwrap().target, Target::Entry)));
     }
 
-    #[gpui::test]
+    #[gpui_kit::test]
+    fn titles_after_resizing(cx: &mut TestAppContext) {
+        let file = TempFile::new("titles");
+        set_up(file.store(), cx);
+        let (view, cx) = open_view("few".into(), cx);
+        for width in [700., 1400.] {
+            cx.simulate_resize(size(px(width), px(600.)));
+            cx.run_until_parked();
+        }
+        cx.simulate_click(point(px(1330.), px(50.)), Default::default());
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.sort), Column::Modified, "the last title is there");
+    }
+
+    #[gpui_kit::test]
     fn columns(cx: &mut TestAppContext) {
         let file = TempFile::new("columns");
         set_up(file.store(), cx);
@@ -3287,7 +3296,7 @@ mod tests {
                 click_count: count,
                 ..Default::default()
             });
-            cx.simulate_event(gpui::MouseUpEvent {
+            cx.simulate_event(gpui_kit::MouseUpEvent {
                 position,
                 button,
                 click_count: count,

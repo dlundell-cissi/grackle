@@ -8,7 +8,7 @@ use crate::columns::{Column, Columns};
 use crate::files::{self, Program, Script};
 use crate::input::Edit;
 use crate::theme;
-use gpui::{
+use gpui_kit::{
     Action, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseMoveEvent, Pixels, Point,
     SharedString, Size, Stateful, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions, div,
     img, point,
@@ -307,7 +307,7 @@ impl Focusable for Menu {
 /// Open `menu` in a native popup of `parent`. Call this while handling the press that asks for the
 /// menu: the desktop only lets a popup take the keyboard and mouse in answer to one. Fails where
 /// GPUI has no popups; then draw the menu inside the window.
-pub fn open_popup(menu: Entity<Menu>, parent: AnyWindowHandle, cx: &mut App) -> Task<gpui::Result<WindowHandle<Menu>>> {
+pub fn open_popup(menu: Entity<Menu>, parent: AnyWindowHandle, cx: &mut App) -> Task<gpui_kit::Result<WindowHandle<Menu>>> {
     let margin = point(px(MARGIN), px(MARGIN));
     let (at, panel) = menu.update(cx, |menu, _| {
         menu.in_popup = true;
@@ -778,7 +778,7 @@ fn place_beside(menu: Bounds<Pixels>, y: Pixels, size: Size<Pixels>, area: Bound
     };
     Bounds::new(
         point(x.min(area.right() - size.width).max(area.left()), y.min(area.bottom() - height).max(area.top())),
-        gpui::size(size.width, height),
+        gpui_kit::size(size.width, height),
     )
 }
 
@@ -793,7 +793,7 @@ fn place(at: Point<Pixels>, size: Size<Pixels>, area: Bounds<Pixels>) -> Bounds<
     };
     let (x, width) = axis(at.x, size.width, area.left(), area.right());
     let (y, height) = axis(at.y, size.height, area.top(), area.bottom());
-    Bounds::new(point(x, y), gpui::size(width, height))
+    Bounds::new(point(x, y), gpui_kit::size(width, height))
 }
 
 #[cfg(test)]

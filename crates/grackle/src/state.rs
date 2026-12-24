@@ -2,7 +2,7 @@
 //! what the user can choose is in settings.rs.
 
 use crate::columns::{Column, Columns, MIN_WIDTH, Widths};
-use gpui::Global;
+use gpui_kit::Global;
 use std::fmt::Display;
 use std::fs;
 use std::io::{ErrorKind, Write};

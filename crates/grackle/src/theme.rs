@@ -3,8 +3,8 @@
 use ashpd::desktop::settings::{ColorScheme, Settings};
 use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt, future, pin_mut};
-use gpui::{App, Div, Global, Rgba, SharedString, Styled, Task, px, rgb};
 use gpui_kit::component as kit;
+use gpui_kit::{App, Div, Global, Rgba, SharedString, Styled, Task, px, rgb};
 use std::time::Duration;
 
 const DEFAULT_ACCENT: u32 = 0x0078d4;
@@ -204,13 +204,15 @@ fn apply_to_kit(theme: &Theme, dark: bool, cx: &mut App) {
         t.foreground = c.text.into();
         t.muted_foreground = c.dim_text.into();
         t.border = c.border.into();
+        t.popover = c.window.into();
+        t.popover_foreground = c.text.into();
         t.window_border = c.border.into();
         t.ring = c.progress.into();
         t.selection = c.text_selected.into();
         t.caret = c.strong_text.into();
         // the rows and the sorted column have their own backgrounds
-        t.table = gpui::transparent_black();
-        t.table_hover = gpui::transparent_black();
+        t.table = gpui_kit::transparent_black();
+        t.table_hover = gpui_kit::transparent_black();
         t.table_head = c.window.into();
         t.table_head_foreground = c.text.into();
         // between the headers; the rows have none

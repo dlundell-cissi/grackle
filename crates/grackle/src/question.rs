@@ -1,10 +1,10 @@
 //! What Grackle asks before it does something that can't be taken back.
 
 use crate::text;
-use gpui::{App, SharedString, Window, prelude::*};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::{App, SharedString, Window, prelude::*};
 
 pub struct Question {
     text: SharedString,

@@ -3,9 +3,9 @@
 
 use crate::columns::{Column, MIN_WIDTH};
 use crate::view::SearchView;
-use gpui::{App, Bounds, Context, Edges, Pixels, Point, Size, Stateful, WeakEntity, Window, div, point, prelude::*, px, size};
 use gpui_kit::component::scroll::ScrollbarHandle;
 use gpui_kit::component::table::{self, TableDelegate, TableState};
+use gpui_kit::{App, Bounds, Context, Edges, Pixels, Point, Size, Stateful, WeakEntity, Window, div, point, prelude::*, px, size};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -19,6 +19,8 @@ pub struct Rows {
     pub columns: Vec<Column>,
     /// Of those columns.
     pub widths: Vec<f32>,
+    /// The width that they had together, for the last frame.
+    pub room: f32,
     /// The first row in view, and how many there are.
     pub first: usize,
     pub count: usize,
@@ -52,7 +54,7 @@ impl TableDelegate for Rows {
         None
     }
 
-    fn render_header(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> Stateful<gpui::Div> {
+    fn render_header(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> Stateful<gpui_kit::Div> {
         let header = self.view.update(cx, |view, cx| view.render_header(cx));
         header.unwrap_or_else(|_| div().id("header"))
     }
@@ -64,7 +66,7 @@ impl TableDelegate for Rows {
         title.unwrap_or_else(|_| div().id(ix))
     }
 
-    fn render_tr(&mut self, row: usize, window: &mut Window, cx: &mut Context<TableState<Self>>) -> Stateful<gpui::Div> {
+    fn render_tr(&mut self, row: usize, window: &mut Window, cx: &mut Context<TableState<Self>>) -> Stateful<gpui_kit::Div> {
         let ix = self.first + row;
         let tr = self.view.update(cx, |view, cx| view.render_row(ix, window, cx));
         tr.unwrap_or_else(|_| div().id(ix))

@@ -2,12 +2,14 @@
 //! itself; to have it everywhere, ask for `WindowDecorations::Client` in main.rs. The shadow around
 //! it and the edges to resize the window with come from gpui-kit's `Root`.
 
+use crate::button::{Look, icon_button};
 use crate::theme::{self, Colors};
-use gpui::{
-    AnyElement, App, Bounds, Decorations, Div, Edges, FontWeight, MouseButton, Pixels, SharedString, Window, WindowButton, WindowButtonLayout, div, img, point,
-    prelude::*, px, svg,
-};
+use gpui_kit::component::button::ButtonRounded;
 use gpui_kit::component::{window_corner_radii, window_paddings};
+use gpui_kit::{
+    AnyElement, App, Bounds, Decorations, Div, Edges, FontWeight, MouseButton, Pixels, SharedString, Window, WindowButton, WindowButtonLayout, div, img, point,
+    prelude::*, px, size,
+};
 
 const TITLE_H: f32 = 46.;
 /// Of the corners that touch neither the screen's edge nor another window.
@@ -92,7 +94,7 @@ fn title_bar(title: SharedString, c: Colors, window: &mut Window, cx: &mut App) 
             .flex()
             .items_center()
             .gap(px(13.))
-            .children(buttons.iter().flatten().filter_map(|b| button(*b, c, window)))
+            .children(buttons.iter().flatten().filter_map(|b| button(*b, c, window, cx)))
     };
     let (down, up) = (pressed.clone(), pressed.clone());
 
@@ -140,24 +142,24 @@ fn title_bar(title: SharedString, c: Colors, window: &mut Window, cx: &mut App) 
 }
 
 /// None if the desktop can't do what the button is for.
-fn button(button: WindowButton, c: Colors, window: &Window) -> Option<impl IntoElement + use<>> {
+fn button(button: WindowButton, c: Colors, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let can = window.window_controls();
-    let icon = match button {
-        WindowButton::Minimize if can.minimize => "minimize.svg",
-        WindowButton::Maximize if can.maximize && window.is_maximized() => "restore.svg",
-        WindowButton::Maximize if can.maximize => "maximize.svg",
-        WindowButton::Close => "close.svg",
+    let (icon, name) = match button {
+        WindowButton::Minimize if can.minimize => ("minimize.svg", "Minimize"),
+        WindowButton::Maximize if can.maximize && window.is_maximized() => ("restore.svg", "Restore"),
+        WindowButton::Maximize if can.maximize => ("maximize.svg", "Maximize"),
+        WindowButton::Close => ("close.svg", "Close"),
         _ => return None,
     };
-    let circle = div()
-        .id(button.id())
-        .size(px(24.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
+    let look = Look {
+        size: size(px(24.), px(24.)),
+        icon: 14.,
+        color: c.strong_text,
+        hover: c.hover,
+    };
+    let circle = icon_button(button.id(), icon, name, look, cx)
+        .rounded(ButtonRounded::Size(px(12.)))
         .bg(c.header_sorted)
-        .hover(|s| s.bg(c.hover))
         // not a press on the title bar
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
@@ -167,7 +169,6 @@ fn button(button: WindowButton, c: Colors, window: &Window) -> Option<impl IntoE
                 WindowButton::Maximize => window.zoom_window(),
                 WindowButton::Close => window.remove_window(),
             }
-        })
-        .child(svg().path(icon).size(px(14.)).text_color(c.strong_text));
+        });
     Some(circle)
 }

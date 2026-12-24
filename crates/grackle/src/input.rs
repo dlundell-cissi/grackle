@@ -2,11 +2,11 @@
 //! searching, and with the primary selection of Linux desktops.
 
 use crate::theme;
-use gpui::{
+use gpui_kit::component::input::{Input, InputState, SelectAll};
+use gpui_kit::{
     App, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     SharedString, Subscription, Window, actions, div, prelude::*, px, svg,
 };
-use gpui_kit::component::input::{Input, InputState, SelectAll};
 use std::ops::Range;
 
 actions!(search_input, [PasteWords, LiteralSpace]);
@@ -279,7 +279,7 @@ impl Focusable for SearchInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, VisualTestContext, point, size};
+    use gpui_kit::{TestAppContext, VisualTestContext, point, size};
 
     /// Where a character begins in the window.
     fn at(input: &Entity<SearchInput>, ix: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
@@ -288,7 +288,7 @@ mod tests {
     }
 
     /// The selection follows the mouse outside the entry, until the button is released there.
-    #[gpui::test]
+    #[gpui_kit::test]
     fn selecting_outside(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -314,7 +314,7 @@ mod tests {
     }
 
     /// What is selected by hand can be pasted with a middle click, here and in other programs.
-    #[gpui::test]
+    #[gpui_kit::test]
     fn primary_selection(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -362,7 +362,7 @@ mod tests {
         assert!(cx.read_from_clipboard().is_none());
     }
 
-    #[gpui::test]
+    #[gpui_kit::test]
     fn words_and_spaces(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -407,7 +407,7 @@ mod tests {
     }
 
     /// The hint is there only while the entry is empty and doesn't have the focus.
-    #[gpui::test]
+    #[gpui_kit::test]
     fn hint(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
