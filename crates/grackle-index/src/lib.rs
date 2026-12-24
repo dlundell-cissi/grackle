@@ -1,7 +1,7 @@
 // Modified for Grackle, 2026
 //! In-memory filesystem index: flat entry table + name arenas, Everything-style.
 
-mod content;
+pub mod content;
 mod open;
 pub mod proto;
 pub mod query;
@@ -158,20 +158,23 @@ const BLOCK: usize = 128 << 10;
 /// Start the threads that searches run on, while there is certainly room for them.
 pub fn start_threads() {
     let _ = rayon::ThreadPoolBuilder::new().build_global();
-    std::sync::LazyLock::force(&content::THREADS);
 }
 
 /// The entries that match `q` and that `cred` may see, in no order, and the epoch of the index they
 /// belong to. `index` is asked again for every block, and not held while files are read.
 ///
 /// `within` can name the only entries to look at. Setting `cancel` ends it with too few hits.
+/// `read` looks into files for `content:`: for each that `cred` can read, the entry and which of
+/// `q.texts()` are in it, one bit each. This crate doesn't do that itself, because it can't know
+/// whose rights it runs with.
 pub fn filter<G: std::ops::Deref<Target = Index>>(
     index: impl Fn() -> G,
     q: &Query,
     cred: Option<&Cred>,
     cancel: &std::sync::atomic::AtomicBool,
     within: impl Fn(&Index) -> Option<Vec<u32>>,
-) -> (u64, Vec<u32>) {
+    mut read: impl FnMut(&[content::Unread]) -> std::io::Result<Vec<(u32, u64)>>,
+) -> std::io::Result<(u64, Vec<u32>)> {
     use std::sync::atomic::Ordering::Relaxed;
     'again: loop {
         let ix = index();
@@ -196,22 +199,22 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
             if unread.is_empty() {
                 continue;
             }
-            let Some(threads) = &*content::THREADS else { continue };
-            let look = |f: &content::Unread| content::look_into(f, cred, &q.contents, cancel).map(|bits| (f.id, bits));
-            // one at a time: some files take far longer than others
-            let read: Vec<(u32, u64)> = threads.install(|| unread.par_iter().with_max_len(1).filter_map(look).collect());
+            let found = match read(&unread) {
+                Err(_) if cancel.load(Relaxed) => break,
+                found => found?,
+            };
             let ix = index();
             if ix.epoch != epoch {
                 continue 'again;
             }
             let viewer = cred.map(|c| ix.viewer(c));
             hits.extend(
-                read.into_iter()
+                found.into_iter()
                     .filter(|&(i, bits)| ix.shows(i, viewer.as_ref()) && q.matches(&ix, i, Some(bits)) == Some(true))
                     .map(|(i, _)| i),
             );
         }
-        return (epoch, hits);
+        return Ok((epoch, hits));
     }
 }
 
@@ -428,15 +431,11 @@ impl Index {
         while self.entries[root as usize].parent != NO_PARENT {
             root = self.entries[root as usize].parent;
         }
-        let e = &self.entries[i as usize];
         let path = |b: &[u8]| std::path::PathBuf::from(OsStr::from_bytes(b));
         content::Unread {
             id: i,
             root: path(self.name(root)),
             path: path(&self.path(i)),
-            mode: e.mode,
-            uid: e.uid,
-            gid: e.gid,
         }
     }
 
@@ -529,7 +528,8 @@ impl Index {
     /// `search`, but only the first `top` hits are guaranteed in order: the rest all rank after
     /// them, unordered until `sort_rest`. A one-character query matches nearly everything, and
     /// fully sorting millions of hits to show 500 is what made typing `.` hang. Returns the hits
-    /// and how many are sorted. Setting `cancel` makes it give up and return nothing.
+    /// and how many are sorted. Setting `cancel` makes it give up and return nothing. It opens no
+    /// files: `content:` finds nothing here.
     pub fn search_top(
         &self,
         q: &Query,
@@ -539,7 +539,7 @@ impl Index {
         top: Option<usize>,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> (Vec<u32>, usize) {
-        let (_, hits) = filter(|| self, q, cred, cancel, |_| None);
+        let (_, hits) = filter(|| self, q, cred, cancel, |_| None, |_| Ok(Vec::new())).unwrap();
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return (Vec::new(), 0);
         }

@@ -137,6 +137,207 @@ fn a_pipe_doesnt_hold_up_the_daemon() {
     d.stop();
 }
 
+/// The daemon has both halves, so they can be alternatives.
+#[test]
+fn content_combines_with_names() {
+    let f = Folder::new("combine", &["report.txt", "x-ray.txt", "other.txt"]);
+    std::fs::write(f.0.join("files/other.txt"), "an X in it").unwrap();
+    std::fs::write(f.0.join("files/report.txt"), "").unwrap();
+    std::fs::write(f.0.join("files/x-ray.txt"), "").unwrap();
+    let d = Daemon::start(&f.0);
+    let names = |q: &str| names(&d.search(q));
+    assert_eq!(names("report|content:x"), "other.txt report.txt");
+    assert_eq!(names("!<report|content:x> file:"), "x-ray.txt");
+    assert_eq!(names("content:x"), "other.txt");
+    assert_eq!(names("case:content:x"), "");
+}
+
+/// Files that take long to read, and take up no room.
+fn slow_files(f: &Folder) {
+    for i in 0..3000 {
+        let file = std::fs::File::create(f.0.join(format!("files/{i}.img"))).unwrap();
+        file.set_len(60 << 20).unwrap();
+    }
+}
+
+/// The value of a line in the status of a process.
+fn status(pid: u32, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))?;
+    Some(line.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+impl Daemon {
+    fn helpers(&self) -> Vec<u32> {
+        let me = self.child.id().to_string();
+        let pids = std::fs::read_dir("/proc").unwrap().filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok());
+        pids.filter(|&p| status(p, "PPid").as_deref() == Some(&me)).collect()
+    }
+
+    /// Wait until there are helpers, or none.
+    fn wait_for_helpers(&self, some: bool) -> Vec<u32> {
+        let start = Instant::now();
+        loop {
+            let pids = self.helpers();
+            // it becomes the user a moment after it starts, and seccomp comes last
+            let ready = pids.iter().all(|&p| status(p, "Seccomp").as_deref() == Some("2"));
+            if pids.is_empty() != some && ready {
+                return pids;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "helpers: {pids:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[test]
+fn cancelling_stops_the_helper() {
+    let f = Folder::new("cancel", &["alpha.txt"]);
+    slow_files(&f);
+    let d = Daemon::start(&f.0);
+    d.search("alpha");
+    assert_eq!(d.helpers(), [0; 0], "no helper without content:");
+    let search = || {
+        let mut s = UnixStream::connect(&d.sock).unwrap();
+        s.write_all(b"{\"q\":\"content:nowhere\"}\n").unwrap();
+        (s, d.wait_for_helpers(true)[0])
+    };
+    let (s, _) = search();
+    drop(s);
+    d.wait_for_helpers(false);
+
+    // its user can stop it, but not make the daemon keep it
+    let (s, pid) = search();
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
+    drop(s);
+    d.wait_for_helpers(false);
+
+    // nor make a search that broke off look complete
+    let (s, pid) = search();
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    let mut reply = String::new();
+    BufReader::new(&s).read_line(&mut reply).unwrap();
+    assert!(reply.contains("can't look into files"), "{reply}");
+    assert_eq!(d.search("alpha").len(), 1);
+}
+
+/// The tests below need several users. They run once more as root of a user namespace, where this
+/// user's subordinate uids are the others. Returns whether this is that run.
+fn in_namespace(test: &str) -> bool {
+    if std::env::var_os("GRACKLE_TEST_NAMESPACE").is_some() {
+        return true;
+    }
+    let unshare = |program: &std::ffi::OsStr, args: &[&str]| {
+        let mut c = Command::new("unshare");
+        c.args(["--user", "--map-root-user", "--map-auto", "--"]).arg(program).args(args).env("GRACKLE_TEST_NAMESPACE", "1");
+        c.output()
+    };
+    if !unshare("true".as_ref(), &[]).is_ok_and(|o| o.status.success()) {
+        eprintln!("skipping {test}: no user namespace with several users here");
+        return false;
+    }
+    let out = unshare(std::env::current_exe().unwrap().as_os_str(), &["--exact", test, "--nocapture"]).unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    false
+}
+
+const USER: u32 = 1234;
+const GROUPS: [u32; 3] = [7, 2000, 3000];
+
+/// A connection from another user: the kernel notes who a thread is when it connects. The raw calls
+/// change this thread alone, unlike those of the C library.
+fn connect_as_user(sock: &Path) -> UnixStream {
+    std::thread::scope(|s| {
+        let connect = || unsafe {
+            assert_eq!(libc::syscall(libc::SYS_setgroups, GROUPS.len(), GROUPS.as_ptr()), 0);
+            assert_eq!(libc::syscall(libc::SYS_setresgid, USER, USER, USER), 0);
+            assert_eq!(libc::syscall(libc::SYS_setresuid, USER, USER, USER), 0);
+            UnixStream::connect(sock).unwrap()
+        };
+        s.spawn(connect).join().unwrap()
+    })
+}
+
+fn names(paths: &[String]) -> String {
+    paths.iter().map(|p| p.rsplit('/').next().unwrap()).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_helper_is_the_caller() {
+    if !in_namespace("the_helper_is_the_caller") {
+        return;
+    }
+    let f = Folder::new("caller", &["alpha.txt"]);
+    slow_files(&f);
+    let d = Daemon::start(&f.0);
+    d.search("alpha");
+    let mut s = connect_as_user(&d.sock);
+    s.write_all(b"{\"q\":\"content:nowhere\"}\n").unwrap();
+    let pid = d.wait_for_helpers(true)[0];
+    let is = |key: &str| status(pid, key).unwrap();
+    assert_eq!(status(d.child.id(), "Uid").unwrap(), "0 0 0 0");
+    // real, effective, saved, and for files
+    assert_eq!(is("Uid"), std::array::from_fn::<_, 4, _>(|_| USER.to_string()).join(" "));
+    assert_eq!(is("Gid"), is("Uid"));
+    assert_eq!(is("Groups"), "7 2000 3000");
+    for caps in ["CapInh", "CapPrm", "CapEff", "CapAmb"] {
+        assert_eq!(is(caps), "0000000000000000", "{caps}");
+    }
+    assert_eq!((is("NoNewPrivs"), is("Seccomp")), ("1".into(), "2".into()));
+    // who searches for what is nobody else's business
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+    assert_eq!(line, b"grackle-indexd\0--read-files\0");
+}
+
+/// Nothing that only root can read matches, whichever way it is asked.
+#[test]
+fn root_only_files_never_match() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    if !in_namespace("root_only_files_never_match") {
+        return;
+    }
+    let f = Folder::new("rootonly", &["open.txt", "secret.txt", "swapped.txt", "borrowed.txt", "group.txt", "sub-file.txt"]);
+    let file = |name: &str| f.0.join("files").join(name);
+    let mode = |p: &Path, mode: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+    std::fs::create_dir(file("sub")).unwrap();
+    std::fs::rename(file("sub-file.txt"), file("sub/inner.txt")).unwrap();
+    for name in ["open.txt", "secret.txt", "swapped.txt", "borrowed.txt", "group.txt", "sub/inner.txt"] {
+        std::fs::write(file(name), "needle").unwrap();
+    }
+    mode(&file("secret.txt"), 0o600);
+    // one that only a supplementary group gives access to
+    mode(&file("group.txt"), 0o640);
+    std::os::unix::fs::chown(file("group.txt"), Some(0), Some(GROUPS[1])).unwrap();
+    let d = Daemon::start(&f.0);
+    d.search("open");
+    let as_user = |q: &str| {
+        let r = ask(&connect_as_user(&d.sock), &serde_json::to_string(&query(q)).unwrap()).unwrap();
+        assert_eq!(r.error, None);
+        names(&r.hits.into_iter().map(|h| h.path).collect::<Vec<_>>())
+    };
+    assert_eq!(as_user("content:needle"), "borrowed.txt group.txt inner.txt open.txt swapped.txt");
+
+    // the daemon doesn't watch here, so it still names the files as they were
+    let private = f.0.join("private");
+    std::fs::create_dir(&private).unwrap();
+    std::fs::write(private.join("inner.txt"), "needle").unwrap();
+    mode(&private, 0o700);
+    std::fs::remove_file(file("swapped.txt")).unwrap();
+    symlink(file("secret.txt"), file("swapped.txt")).unwrap();
+    std::fs::remove_file(file("borrowed.txt")).unwrap();
+    symlink(file("open.txt"), file("borrowed.txt")).unwrap();
+    std::fs::remove_dir_all(file("sub")).unwrap();
+    symlink(&private, file("sub")).unwrap();
+    assert_eq!(as_user("content:needle"), "group.txt open.txt");
+    // that the text isn't in it would tell something too
+    assert_eq!(as_user("file: !content:absent"), "group.txt open.txt");
+    assert_eq!(as_user("secret|content:needle"), "group.txt open.txt secret.txt", "by its name");
+    // root itself may read the file, so it is the helper's rights that stopped it. Links aren't
+    // followed for root either
+    assert_eq!(names(&d.search("content:needle")), "group.txt open.txt secret.txt");
+}
+
 /// More hits than are written at a time, and than fit in the socket: whole, in order, and not in
 /// the way of others while they aren't read.
 #[test]

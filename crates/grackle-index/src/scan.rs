@@ -655,28 +655,6 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
-    #[test]
-    fn content_with_other_terms() {
-        let d = std::env::temp_dir().join(format!("grackle-mixed-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(d.join("dir")).unwrap();
-        for (name, text) in [("a.txt", "red"), ("b.txt", "red blue"), ("c.md", "blue"), ("d.md", "")] {
-            fs::write(d.join(name), text).unwrap();
-        }
-        let mut ix = Index::default();
-        scan(&mut ix, &d, &[]).unwrap();
-        let find = |q: &str| -> Vec<String> {
-            let hits = ix.search(&Query::parse(q).unwrap(), Sort::Name, false, None);
-            hits.iter().map(|&i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect()
-        };
-        assert_eq!(find("content:red content:blue"), ["b.txt"]);
-        assert_eq!(find("content:red|content:blue"), ["a.txt", "b.txt", "c.md"]);
-        assert_eq!(find("file: !content:red"), ["c.md", "d.md"]);
-        assert_eq!(find("d.md|content:red ext:md;txt"), ["a.txt", "b.txt", "d.md"]);
-        assert_eq!(find("ext:md content:blue"), ["c.md"]);
-        fs::remove_dir_all(&d).unwrap();
-    }
-
     /// Whoever wants to change the index gets their turn while a search is still running.
     #[test]
     fn a_search_lets_the_index_go() {
@@ -701,33 +679,7 @@ mod tests {
             ix.read().unwrap()
         };
         let q = Query::parse("f").unwrap();
-        let (epoch, hits) = crate::filter(read, &q, None, &AtomicBool::new(false), |_| None);
+        let (epoch, hits) = crate::filter(read, &q, None, &AtomicBool::new(false), |_| None, |_| unreachable!()).unwrap();
         assert_eq!((epoch, hits.len()), (2, 300_001), "it started again with the new one");
-    }
-
-    #[test]
-    fn content_respects_permissions() {
-        use crate::Cred;
-        let d = std::env::temp_dir().join(format!("grackle-content-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        fs::write(d.join("open.txt"), "the Secret word").unwrap();
-        fs::write(d.join("closed.txt"), "the secret word").unwrap();
-        let mut ix = Index::default();
-        scan(&mut ix, &d, &[]).unwrap();
-        let q = Query::parse("content:secret").unwrap();
-        assert!(q.reads());
-        assert_eq!(ix.search(&q, Sort::Name, false, None).len(), 2, "case-insensitive");
-        assert_eq!(ix.search(&Query::parse("case:content:Secret").unwrap(), Sort::Name, false, None).len(), 1);
-        // pretend closed.txt is root-only 0600: another user must not learn it matches
-        let closed = ix.lookup(&d.join("closed.txt")).unwrap();
-        (ix.entries[closed as usize].uid, ix.entries[closed as usize].mode) = (0, 0o100600);
-        let me = Cred { uid: 4242, gids: vec![4242] };
-        let hits = ix.search(&q, Sort::Name, false, Some(&me));
-        assert_eq!(
-            hits.iter().map(|&i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect::<Vec<_>>(),
-            ["open.txt"]
-        );
-        fs::remove_dir_all(&d).unwrap();
     }
 }

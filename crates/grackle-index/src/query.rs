@@ -22,8 +22,8 @@ pub struct Query {
     root: Node,
     /// Keep only hits sharing this key with another hit, grouped together.
     pub dupe: Option<Dupe>,
-    /// The texts to look for in files. Not empty: this search opens files (`content.rs`).
-    pub(crate) contents: Vec<Text>,
+    /// What `texts` returns.
+    contents: Vec<Text>,
     /// Extensions the user typed as a type (`.deb`, `excel`): those hits rank first.
     pub boost: Vec<Vec<u8>>,
 }
@@ -32,6 +32,11 @@ impl Query {
     /// Does it look inside files?
     pub fn reads(&self) -> bool {
         !self.contents.is_empty()
+    }
+
+    /// The texts to look for in files, and whether case counts (if not, they are lowercased).
+    pub fn texts(&self) -> impl ExactSizeIterator<Item = (&[u8], bool)> {
+        self.contents.iter().map(|(t, case)| (&t[..], *case))
     }
 
     /// The `under:` folder every hit must be below (lowercased, ending in `/`), when the query is
@@ -70,8 +75,7 @@ const MAX_CONTENTS: usize = 64;
 const REGEX_SIZE: usize = 2 << 20;
 const REGEX_CACHE: usize = 512 << 10;
 
-/// A text to look for in files, and whether case counts (if not, it is lowercased).
-pub(crate) type Text = (Finder<'static>, bool);
+type Text = (Vec<u8>, bool);
 
 /// What the terms of a query add to, besides the tree.
 #[derive(Default)]
@@ -479,7 +483,7 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
                     return Err(format!("too many content: terms (at most {MAX_CONTENTS})"));
                 }
                 leaves.push(Leaf::Content(found.contents.len()));
-                found.contents.push((Finder::new(p.as_bytes()).into_owned(), case));
+                found.contents.push((p.as_bytes().to_vec(), case));
                 t = "";
                 break;
             }

@@ -18,7 +18,7 @@ Everything on the system has a name of its own, so that both daemons can be inst
 | Option in fstab | `x-kestrel` | `x-grackle` |
 | Variables | `KESTREL_*` | `GRACKLE_*` |
 
-The systemd unit is otherwise the same, with all of its hardening. Only `TasksMax` is higher, 640 instead of 256, because 256 connections can take two threads each.
+The systemd unit is otherwise the same, with all of its hardening. Only `TasksMax` is higher, 768 instead of 256: 256 connections can take two threads each, and helpers for `content:` need some too.
 
 ## Kept on purpose
 
@@ -38,7 +38,13 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
 
 - **Names of other users' files.** The permission check goes on above the root of a disk, so a disk mounted in a private folder is private too. An ACL is read whole, however long, and a folder whose ACL can't be read is hidden.
 - **Swapped folders** (`open.rs`). The scanner and the live updates open folders without following links, and a folder's names always go with the permissions of the folder that was really listed.
-- **`content:`** (`content.rs`) only opens regular files on the indexed file system, reads them in pieces, and has threads of its own.
+- **`content:`** is read by a process of its own (`helper.rs`), never by the daemon. Kestrel's daemon reads the files itself, in threads that switch to the user's rights and back.
+  - The daemon starts one helper per search. It calls `setgroups`, `setresgid` and `setresuid`, in that order, for the uid, gid and groups from `SO_PEERCRED` and `SO_PEERGROUPS`. Then it checks all of them, drops every capability, and checks that too. There is no way back to root.
+  - It is a new process and not a copy, so it doesn't have the index in memory. Paths go to it through a pipe. For each it answers whether it could be read, and which of the texts are in it. The daemon doesn't trust these answers beyond that: a user can only mislead their own search.
+  - Landlock lets it read files and nothing else, and seccomp only allows the system calls for that and for threads: no sockets, signals or other programs. If any of this fails, the search is an error.
+  - It only opens regular files on the indexed file system, without following links (`open.rs`), and reads them in pieces (`content.rs`).
+  - It is killed when the search is cancelled. The search keeps its slot until the process is gone.
+  - When root itself asks, the helper stays root, with only the capability to read every file.
 - **The index is let go** between blocks of entries, and while files are read or a reply is sent. A slow search or client no longer keeps the others waiting. `search_with` became `filter` and `rank` for this.
 - **Limits** on the length and nesting of a query, on `regex:` and `content:` terms, on years, and on searches at once per user (`slots.rs`). They are listed in [docs/protocol.md](docs/protocol.md#connection-limits).
 - **Replies** are written in parts of 1,000 hits, and a client that doesn't read is hung up on (the time limit was only tried by hand).
@@ -78,4 +84,4 @@ These are still there, and could be removed.
 | Feature | Code | Program | What else it would save |
 |---|---|---|---|
 | Indexing network shares | about 160 lines | 42 KB | A thread that lists the shares every 3 hours. Local disks don't need it. Without it, files on a NAS can't be found. |
-| Searching in files (`content:`) | about 100 lines | not measured | The right to act as any user (`CAP_SETUID`, `CAP_SETGID`), and reading files' contents at all. This is the largest gain in security, but the window supports `content:` today. |
+| Searching in files (`content:`) | about 380 lines, without tests | not measured | The right to become any user (`CAP_SETUID`, `CAP_SETGID`), and the helper process. |

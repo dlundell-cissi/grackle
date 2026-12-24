@@ -85,6 +85,14 @@ What has been done, oldest first. The newest step goes at the end.
    - Files and folders are opened without following links. Staying on one disk is checked by its device number, not with `RESOLVE_NO_XDEV`: the service's own `ProtectHome=` puts a second mount on `/home`, which that flag would have shut out.
    - Tried on a private copy with 300,000 files and several users in a namespace of their own. Searches took about as long as before. Live updates were not tried, because they need root.
    - Not solved: moving a very large folder still blocks searches while it is listed again.
+23. **`content:` moved to the window, and back.** The window read the files itself for a while, so that the daemon didn't have to. But then the daemon answers one half of a search and the window the other, and `report|content:text` can't work. That change is reverted.
+24. **`content:` is read by a helper process with the rights of the user who asks.** The daemon runs as root and must not read what is in files, but it has to evaluate the whole search. So it starts a helper that becomes the user first, and only hears from it which files have the text (`crates/grackle-indexd/src/helper.rs`). `DIVERGENCE.md` describes it under Security.
+   - The helper is the same program with the option `--read-files`, started anew instead of forked. So it doesn't have the index in memory, and nothing more has to be installed.
+   - Who asks and the texts go through the pipe too, because every user can read the command line of a process.
+   - The limits are written directly with the kernel's interfaces, without `bubblewrap` or new dependencies. They are required: without Landlock, `content:` is an error.
+   - If the user ends the helper, the search is an error, so that half a result doesn't look complete.
+   - The tests with several users run the daemon as root of a user namespace, and are skipped where that isn't possible. They fail, as they should, if the switch of user, the groups or the killing is taken out.
+   - Tried on a private copy with 300,000 files and several users, and with the same limits on capabilities as the service. Not tried as the installed service yet.
 
 ## Later
 

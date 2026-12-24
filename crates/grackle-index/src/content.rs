@@ -1,88 +1,47 @@
-//! Reading files for `content:`, as the user who asks. Not from Kestrel, except for the switch to
-//! that user (`as_caller`).
+//! Looking for texts in files, for `content:`. Not from Kestrel.
+//!
+//! This reads with the rights of the process that calls it. The daemon never does: it leaves that to
+//! a helper process with the rights of the user who asks (`helper.rs` in `grackle-indexd`).
 
 use crate::open::Base;
-use crate::query::{CONTENT_MAX, Text};
-use crate::{Cred, scan};
-use std::fs::File;
+use crate::query::CONTENT_MAX;
+use memchr::memmem::Finder;
 use std::io::{self, Read};
-use std::path::PathBuf;
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::path::{Path, PathBuf};
 
 /// A file that a search has to look into, with what is needed to do so without the index.
-pub(crate) struct Unread {
+pub struct Unread {
     pub id: u32,
+    /// The indexed root that it is in.
     pub root: PathBuf,
     pub path: PathBuf,
-    pub mode: u32,
-    pub uid: u32,
-    pub gid: u32,
 }
 
-/// Files are read on threads of their own: a disk that doesn't answer must not hold up the threads
-/// that every search needs. None if they couldn't be started.
-pub(crate) static THREADS: LazyLock<Option<rayon::ThreadPool>> = LazyLock::new(|| {
-    let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-    rayon::ThreadPoolBuilder::new().num_threads(n).build().ok()
-});
+/// At most 64 texts to look for, and whether case counts in each (if not, it is lowercased).
+pub struct Texts(Vec<(Finder<'static>, bool)>);
 
-/// Do something with this thread's filesystem uid, gid and groups switched to the caller's, so that
-/// the kernel enforces their permissions even if the index's copy of the file's mode is a moment
-/// stale. On Linux these are per-thread, and root's file-access capabilities drop while the fsuid
-/// isn't 0. Needs CAP_SETUID/CAP_SETGID; if the switch doesn't take, nothing is done.
-fn as_caller<T>(cred: Option<&Cred>, act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    // only root has more access than the caller; anyone else already reads with their own rights
-    let as_root = unsafe { libc::geteuid() } == 0;
-    let Some(c) = cred.filter(|c| c.uid != 0 && as_root) else {
-        return act();
-    };
-    let gid = c.gids.first().copied().unwrap_or(65534);
-    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
-    // SAFETY: plain syscalls on this thread's credentials; every path below restores them
-    unsafe {
-        let n = libc::getgroups(0, std::ptr::null_mut());
-        let mut old = vec![0 as libc::gid_t; n.max(0) as usize];
-        if libc::getgroups(n, old.as_mut_ptr()) < 0 {
-            return Err(denied());
-        }
-        // raw syscall: glibc's setgroups() would change every thread in the process
-        let set = |g: &[u32]| libc::syscall(libc::SYS_setgroups, g.len(), g.as_ptr()) == 0;
-        if !set(&c.gids) {
-            return Err(denied());
-        }
-        libc::setfsgid(gid);
-        libc::setfsuid(c.uid);
-        // setfsuid() reports the previous value: asking again tells whether the switch happened
-        let switched = libc::setfsuid(c.uid) as u32 == c.uid && libc::setfsgid(gid) as u32 == gid;
-        let done = if switched { act() } else { Err(denied()) };
-        libc::setfsuid(0);
-        libc::setfsgid(0);
-        set(&old);
-        done
+impl Texts {
+    pub fn new<'a>(texts: impl IntoIterator<Item = (&'a [u8], bool)>) -> Texts {
+        Texts(texts.into_iter().map(|(t, case)| (Finder::new(t).into_owned(), case)).collect())
     }
 }
 
-/// Which of `texts` are in the file, one bit each. None if the caller may not read it, or if it
-/// isn't the regular file that was indexed any more.
-pub(crate) fn look_into(f: &Unread, cred: Option<&Cred>, texts: &[Text], cancel: &AtomicBool) -> Option<u64> {
-    // never open what the caller couldn't: the index's view first, then the kernel's
-    if cred.is_some_and(|c| c.uid != 0 && !c.can((f.mode, f.uid, f.gid), scan::read_acl(&f.path).as_deref(), 4)) {
-        return None;
-    }
-    let file = as_caller(cred, || Base::new(&f.root)?.file(&f.path, CONTENT_MAX)).ok()?;
-    find(file, texts, cancel).ok()
+/// Which of the texts are in the file, one bit each. None if it can't be read, or if it isn't a
+/// regular file in that root any more.
+pub fn look_into(root: &Path, path: &Path, texts: &Texts) -> Option<u64> {
+    let file = Base::new(root).and_then(|b| b.file(path, CONTENT_MAX)).ok()?;
+    find(file, &texts.0).ok()
 }
 
 /// Read piece by piece, keeping just enough of the last one to find a text that spans two.
-fn find(file: File, texts: &[Text], cancel: &AtomicBool) -> io::Result<u64> {
+fn find(file: impl Read, texts: &[(Finder, bool)]) -> io::Result<u64> {
     const PIECE: usize = 256 << 10;
     let overlap = texts.iter().map(|(t, _)| t.needle().len()).max().unwrap_or(1).saturating_sub(1);
     let all = u64::MAX >> (64 - texts.len().clamp(1, 64));
     // the size was checked, but the file can grow while it is read
     let mut file = file.take(CONTENT_MAX);
     let (mut buf, mut lower, mut found) = (Vec::with_capacity(overlap + PIECE), Vec::new(), 0);
-    while found != all && !cancel.load(Relaxed) {
+    while found != all {
         let kept = buf.len().min(overlap);
         buf.drain(..buf.len() - kept);
         if file.by_ref().take(PIECE as u64).read_to_end(&mut buf)? == 0 {
@@ -104,8 +63,8 @@ fn find(file: File, texts: &[Text], cancel: &AtomicBool) -> io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use memchr::memmem::Finder;
-    use std::os::unix::fs::MetadataExt;
+    use crate::{Index, Query, Sort, scan};
+    use std::fs::File;
 
     struct Dir(PathBuf);
 
@@ -118,10 +77,7 @@ mod tests {
         }
 
         fn look(&self, name: &str, texts: &[(&str, bool)]) -> Option<u64> {
-            let texts: Vec<Text> = texts.iter().map(|&(t, case)| (Finder::new(t).into_owned(), case)).collect();
-            let m = std::fs::metadata(&self.0).unwrap();
-            let f = Unread { id: 0, root: self.0.clone(), path: self.0.join(name), mode: 0o100644, uid: m.uid(), gid: m.gid() };
-            look_into(&f, None, &texts, &AtomicBool::new(false))
+            look_into(&self.0, &self.0.join(name), &Texts::new(texts.iter().map(|&(t, case)| (t.as_bytes(), case))))
         }
     }
 
@@ -162,13 +118,32 @@ mod tests {
     }
 
     #[test]
-    fn switching_needs_root() {
-        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-        if uid == 0 {
-            return;
+    fn content_with_other_terms() {
+        let d = Dir::new("mixed");
+        std::fs::create_dir(d.0.join("dir")).unwrap();
+        for (name, text) in [("a.txt", "Red"), ("b.txt", "red blue"), ("c.md", "blue"), ("d.md", "")] {
+            std::fs::write(d.0.join(name), text).unwrap();
         }
-        // not root: nothing to drop, reads go through with our own rights and creds stay put
-        assert_eq!(as_caller(Some(&Cred { uid: uid + 1, gids: vec![gid] }), || Ok(1)).unwrap(), 1);
-        assert_eq!(unsafe { libc::setfsuid(u32::MAX) } as u32, uid);
+        let mut ix = Index::default();
+        scan::scan(&mut ix, &d.0, &[]).unwrap();
+        let find = |q: &str| -> Vec<String> {
+            let q = Query::parse(q).unwrap();
+            let texts = Texts::new(q.texts());
+            let read = |files: &[Unread]| Ok(files.iter().filter_map(|f| Some((f.id, look_into(&f.root, &f.path, &texts)?))).collect());
+            let (_, hits) = crate::filter(|| &ix, &q, None, &Default::default(), |_| None, read).unwrap();
+            let (hits, _) = ix.rank(hits, &q, Sort::Name, false, None);
+            hits.iter().map(|&i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect()
+        };
+        assert_eq!(find("content:red content:blue"), ["b.txt"]);
+        assert_eq!(find("content:red|content:blue"), ["a.txt", "b.txt", "c.md"]);
+        assert_eq!(find("case:content:Red"), ["a.txt"]);
+        assert_eq!(find("file: !content:red"), ["c.md", "d.md"]);
+        assert_eq!(find("d.md|content:red ext:md;txt"), ["a.txt", "b.txt", "d.md"]);
+        assert_eq!(find("!<a.txt|content:blue> file:"), ["d.md"]);
+        assert_eq!(find("ext:md content:blue"), ["c.md"]);
+        // one that was removed can't be read: it doesn't lack the text either
+        std::fs::remove_file(d.0.join("d.md")).unwrap();
+        assert_eq!(find("file: !content:red"), ["c.md"]);
+        assert_eq!(find("d.md|content:blue"), ["b.txt", "c.md", "d.md"]);
     }
 }

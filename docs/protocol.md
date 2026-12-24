@@ -204,7 +204,7 @@ Bare `pdf`, `word`, `excel`, `spreadsheet`, `powerpoint` and `presentation` also
 | `under:/dir` | anywhere below this folder, not the folder itself; ignores case |
 | `depth:2`, `len:<9` | folder depth; name length in characters |
 | `empty:` | empty folders |
-| `content:text` | file contents; **slow**, skips files over 64 MiB, files the user can't read, and what isn't the regular file that was indexed any more |
+| `content:text` | file contents; **slow**, see [Searching in files](#searching-in-files) |
 | `dupe:`, `sizedupe:`, `namesizedupe:` | same name, same size, or both |
 | `audio:` `video:` `pic:` `doc:` `zip:` `exe:` `lib:` `code:` `font:` `diagram:` `cad:` `gis:` `data:` `cert:` | files of that kind; the extensions are in `macro_exts` in `query.rs` |
 
@@ -232,6 +232,20 @@ Put the scope first and wrap the user's text in a group:
 The quotes are needed for paths with spaces. Keep the space before `>`, or a query ending in `size:` would swallow it.
 
 Appending the scope instead (`USER TEXT "under:/dir"`) works for complete queries, but a trailing `|`, as in `report|`, turns the scope into an alternative and matches outside the folder.
+
+### Searching in files
+
+The daemon runs as root, and never opens a file for a search. For a query with `content:` it starts a helper process, which first becomes the user who asks, and then reads the files.
+
+- **Rights.** The helper has the uid, gid and supplementary groups that the client had when it connected, and no capabilities. The kernel decides what it can read. If the switch or one of its other limits fails, nothing is read and the reply is an error.
+- **What is skipped.** Files over 64 MiB, files that the user can't read, and whatever isn't the regular file that was indexed any more. Symbolic links are not followed, in the folders above a file either.
+- **A skipped file never matches because of its contents**, also not for `!content:text`. It can still match by its name, as in `report|content:text`.
+- `content:` combines with every other term, also with `|`, `!` and groups. The helper only gets the files for which the rest of the query leaves it open.
+- **Cancelling.** When the client hangs up, the helper is killed at once.
+- Case is ignored for A to Z, unless `case:` comes first.
+- It needs Linux 5.13 or later with Landlock, on x86-64, ARM64 or RISC-V 64.
+
+A search has one helper, which reads four files at a time. The user owns that process, so they can end it; the search then answers with an error instead of with half of the hits.
 
 ## Network shares
 
@@ -281,6 +295,7 @@ regex parse error: …            (several lines)
 Compiled regex exceeds size limit of 2097152 bytes.
 too many regex: terms (at most 4)
 too many content: terms (at most 64)
+can't look into files: …         (the helper didn't start, or was ended)
 too many groups inside each other (at most 50)
 the search is too long (at most 8192 bytes)
 too busy to search: …           (no thread left; try again)
@@ -465,6 +480,7 @@ Cases worth testing: no daemon; daemon killed between two pages; no saved index 
 | Query language | `crates/grackle-index/src/query.rs` |
 | Sorting, ranking, permissions | `crates/grackle-index/src/lib.rs` |
 | What is indexed | `crates/grackle-index/src/scan.rs` |
-| Opening files and folders, `content:` | `open.rs` and `content.rs` in the same folder |
+| Opening files and folders | `open.rs` in the same folder |
+| `content:`: finding text, and the helper | `content.rs` in the same folder, and `crates/grackle-indexd/src/helper.rs` |
 | Example client | `crates/grackle/src/client.rs` |
 | Tests with a real daemon | `crates/grackle-indexd/tests/private_socket.rs`, and `crates/grackle/src/client.rs` |

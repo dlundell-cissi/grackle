@@ -4,11 +4,14 @@
 //! queries on a Unix socket filtered to what the caller could see themselves.
 
 mod fan;
+mod helper;
 mod slots;
 
+use grackle_index::content::Unread;
 use grackle_index::proto::{Hit, Request, Response, socket_path};
 use grackle_index::scan::{load_excludes, local_mounts, network_mounted, network_shares, reconcile, scan_all};
 use grackle_index::{Cred, Index, Kind, Query, Sort};
+use helper::Helper;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
@@ -187,6 +190,9 @@ fn refresh_shares(ix: Arc<RwLock<Index>>, excludes: Vec<PathBuf>, changes: Arc<s
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == [helper::ARG] {
+        helper::run();
+    }
     // a mistyped option must not start a daemon, which would take the socket from a running one
     if let Some(a) = args.iter().find(|a| *a != "--no-watch") {
         log(format_args!("unknown option {a}; the only one is --no-watch"));
@@ -504,7 +510,7 @@ fn peer_cred(s: &UnixStream) -> Option<Cred> {
     if r != 0 {
         return None;
     }
-    // primary gid first: `content:` uses it as the fsgid
+    // primary gid first, as `helper.rs` expects
     let mut gids = vec![uc.gid];
     gids.extend(peer_groups(s)?);
     Some(Cred { uid: uc.uid, gids })
@@ -599,7 +605,7 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, fd: std::os::fd::RawFd
         } else {
             slot
         };
-        *last = Some(search_unless_hung_up(ix, q, req, cred, want, fd).map_err(|e| say(format!("too busy to search: {e}")))?);
+        *last = Some(search_unless_hung_up(ix, q, req, cred, want, fd).map_err(|e| say(e.to_string()))?);
     }
     let found = last.as_mut().unwrap();
     let ix = ix.read().unwrap();
@@ -724,7 +730,7 @@ fn remember_hits(cred: &Cred, q: &str, ix: &Index, hits: &[u32]) {
 }
 
 /// Search, giving up if the client hangs up meanwhile (it started a newer query): then without hits.
-/// An error means that there is no thread left to watch the client with.
+/// An error is what to tell the client.
 fn search_unless_hung_up(
     ix: &RwLock<Index>,
     q: Query,
@@ -744,9 +750,25 @@ fn search_unless_hung_up(
                     return;
                 }
             }
-        })?;
+        })
+        .map_err(|e| std::io::Error::other(format!("too busy to search: {e}")))?;
+        // started when there is a file to look into, and stopped when this function ends
+        let mut helper = None;
+        let mut read = |files: &[Unread]| {
+            if helper.is_none() {
+                helper = Some(Helper::start(cred, &q, &cancel)?);
+            }
+            helper.as_mut().unwrap().look(files, &cancel)
+        };
         let found = loop {
-            let (epoch, hits) = grackle_index::filter(|| ix.read().unwrap(), &q, Some(cred), &cancel, |ix| narrow_from(cred, &req.q, ix));
+            let found = grackle_index::filter(|| ix.read().unwrap(), &q, Some(cred), &cancel, |ix| narrow_from(cred, &req.q, ix), &mut read);
+            let (epoch, hits) = match found {
+                Ok(found) => found,
+                Err(e) => {
+                    done.store(true, Relaxed);
+                    return Err(std::io::Error::other(format!("can't look into files: {e}")));
+                }
+            };
             let key = (req.q.clone(), req.sort, req.desc, epoch);
             if cancel.load(Relaxed) {
                 break (key, Vec::new(), 0);
