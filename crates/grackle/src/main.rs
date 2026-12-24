@@ -17,6 +17,7 @@ mod state;
 mod table;
 mod text;
 mod theme;
+mod theme_picker;
 mod undo;
 mod units;
 mod view;
@@ -67,7 +68,8 @@ fn main() {
         input::bind_keys(cx);
         view::bind_keys(cx);
         menu::bind_keys(cx);
-        let theme = theme::follow_system(cx);
+        let chosen = cx.global::<state::Store>().state().theme.clone();
+        let theme = theme::follow_system(&chosen, cx);
         cx.spawn(async move |cx| {
             theme.await;
             let opened = cx.update(|cx| open_window(query, true, cx));

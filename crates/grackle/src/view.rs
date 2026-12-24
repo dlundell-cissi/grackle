@@ -16,6 +16,7 @@ use crate::state::Store;
 use crate::table::{ListScroll, Rows};
 use crate::text;
 use crate::theme;
+use crate::theme_picker;
 use crate::undo::{self, Change, Direction, History, Steps};
 use ashpd::WindowIdentifier;
 use gpui_kit::component::input::InputEvent;
@@ -83,6 +84,7 @@ actions!(
         CloseWindow,
         Quit,
         ClearHistory,
+        ChooseTheme,
         FinishRename,
         CancelRename,
         Undo,
@@ -141,6 +143,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f", FocusEntry, c),
         KeyBinding::new("f5", Refresh, c),
         KeyBinding::new("f11", Fullscreen, c),
+        KeyBinding::new("alt-t", ChooseTheme, c),
         KeyBinding::new("ctrl-n", NewWindow, c),
         KeyBinding::new("escape", Escape, c),
         // the text field has these too
@@ -2357,6 +2360,7 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &PreviousSelected, w, cx| this.find_marked(false, w, cx)))
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
             .on_action(|_: &Fullscreen, w, _| w.toggle_fullscreen())
+            .on_action(|_: &ChooseTheme, window, cx| theme_picker::open(window, cx))
             .on_action(|_: &NewWindow, _, cx| crate::open_another_window(cx))
             .on_action(|_: &CloseWindow, w, _| w.remove_window())
             .on_action(cx.listener(|this, _: &Open, w, cx| this.run_on_selected(Command::Open, w, cx)))
@@ -3246,6 +3250,46 @@ mod tests {
         // the largest first: the folders have no size and don't go in front
         view.update(cx, |v, cx| v.sort_by(Column::Size, cx));
         assert_eq!(asked(cx), (false, true, true));
+    }
+
+    #[gpui_kit::test]
+    fn choosing_a_theme(cx: &mut TestAppContext) {
+        let file = TempFile::new("theme");
+        set_up(file.store(), cx);
+        let (view, cx) = open_view("few".into(), cx);
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        let keys = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+        let now = |cx: &mut VisualTestContext| {
+            let shown = cx.update(|window, cx| (window.has_active_dialog(cx), theme::current(cx).to_string()));
+            (shown.0, shown.1, file.store().state().theme.clone())
+        };
+        let is = |open: bool, shown: &str, saved: &str| (open, shown.to_string(), saved.to_string());
+        keys("alt-t", cx);
+        assert_eq!(now(cx), is(true, "System", "System"));
+        // it is shown at once, but only Enter keeps it
+        keys("up down", cx);
+        assert_eq!(now(cx), is(true, "gpui-kit", "System"));
+        keys("escape", cx);
+        assert_eq!(now(cx), is(false, "System", "System"));
+        keys("alt-t end", cx);
+        let last = theme::names().last().unwrap().to_string();
+        assert_eq!(now(cx), is(true, &last, "System"));
+        keys("home down enter", cx);
+        assert_eq!(now(cx), is(false, "gpui-kit", "gpui-kit"));
+        // the next time it begins with that one, and the entry has the keyboard again
+        keys("alt-t down", cx);
+        assert_eq!(now(cx).1, theme::names()[2]);
+        keys("escape", cx);
+        assert_eq!(now(cx), is(false, "gpui-kit", "gpui-kit"));
+        view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
+        // a window that closes meanwhile keeps nothing
+        keys("alt-t down", cx);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        cx.cx.update(|cx| assert_eq!(theme::current(cx), "gpui-kit"));
     }
 
     #[gpui_kit::test]

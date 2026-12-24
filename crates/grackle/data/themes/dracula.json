@@ -1,0 +1,46 @@
+{
+  "name": "Dracula",
+  "author": "Ben Hamment, Dracula Theme",
+  "url": "https://github.com/dracula/zed",
+  "themes": [
+    {
+      "name": "Dracula",
+      "mode": "dark",
+      "colors": {
+        "accent.background": "#3c324b",
+        "accent.foreground": "#f8f8f2",
+        "background": "#282a36",
+        "border": "#44475a",
+        "danger.background": "#ff5555",
+        "foreground": "#f8f8f2",
+        "input.border": "#44475a",
+        "link.foreground": "#8be9fd",
+        "list.active.background": "#c9a8f925",
+        "list.active.border": "#bd93f9",
+        "list.even.background": "#242631",
+        "muted.background": "#1c1d26",
+        "muted.foreground": "#a186c7",
+        "panel.background": "#242631",
+        "popover.background": "#1e1925",
+        "popover.foreground": "#f8f8f2",
+        "primary.background": "#bd93f9",
+        "primary.foreground": "#282a36",
+        "ring": "#bd93f9",
+        "scrollbar.background": "#14111900",
+        "scrollbar.thumb.background": "#c9a8f977",
+        "secondary.background": "#1c1d26",
+        "secondary.foreground": "#f8f8f2",
+        "secondary.hover.background": "#3c324b",
+        "secondary.active.background": "#796595",
+        "title_bar.background": "#1e1925",
+        "title_bar.border": "#3c324b",
+        "base.red": "#ff5555",
+        "base.green": "#50fa7b",
+        "base.yellow": "#f1fa8c",
+        "base.blue": "#bd93f9",
+        "base.magenta": "#ff79c6",
+        "base.cyan": "#8be9fd"
+      }
+    }
+  ]
+}

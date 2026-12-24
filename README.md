@@ -25,6 +25,7 @@ In both:
 | F4, Shift+F4 | goes to the next or previous selected file |
 | F5 | searches again |
 | F11 | switches full screen on or off |
+| Alt+T | chooses a [theme](#themes) |
 | Ctrl+N | opens another window |
 | Ctrl+Shift+Delete | clears the search history |
 | Esc, Ctrl+W | closes the window |
@@ -94,6 +95,14 @@ A right click on the column headers opens a menu to show or hide columns: Path, 
 - A column that was made wider or narrower keeps that width, and so do the ones to its left. If the columns get too wide for the window, there is a scroll bar below them. A double click on the edge gives the column the width that fits again.
 
 Folders come before files when the order is ascending, like in Everything, and numbers in names count as numbers: `3.mp3`, `20.mp3`, `100.mp3`. The search service has to be as new as the window for this. `folders_first` and `natural_sort` in `crates/grackle/src/settings.rs` change it, until there are options.
+
+## Themes
+
+Grackle looks like the desktop: light or dark, with its accent colour and font. That is the theme System. Alt+T shows a list with others. Each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
+
+`gpui-kit` has the colours of the [library](https://github.com/longbridge/gpui-kit) that draws the window, light or dark like the desktop. The rest come from the same project, except Dracula, which comes from [Dracula for Zed](https://github.com/dracula/zed). The font is always the desktop's. Where the colours of a theme are hard to read, Grackle makes them a little stronger.
+
+The title bar follows the theme only where Grackle draws it itself, as on GNOME.
 
 ## Sizes
 

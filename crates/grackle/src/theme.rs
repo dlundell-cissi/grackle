@@ -1,13 +1,65 @@
-//! Colours and font, following the desktop's settings through xdg-desktop-portal.
+//! Colours and font. They follow the desktop's settings through xdg-desktop-portal, or the colours come
+//! from a theme for gpui-kit.
 
 use ashpd::desktop::settings::{ColorScheme, Settings};
 use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt, future, pin_mut};
 use gpui_kit::component as kit;
-use gpui_kit::{App, Div, Global, Rgba, SharedString, Styled, Task, px, rgb};
+use gpui_kit::{App, Div, Global, Hsla, Rgba, SharedString, Styled, Task, px, rgb};
+use std::rc::Rc;
 use std::time::Duration;
 
 const DEFAULT_ACCENT: u32 = 0x0078d4;
+
+/// Looks like the desktop.
+pub const SYSTEM: &str = "System";
+/// gpui-kit's own colours, light or dark like the desktop.
+const KIT: &str = "gpui-kit";
+
+/// See ATTRIBUTION.md for where they are from.
+const FILES: [&str; 22] = [
+    include_str!("../data/themes/adventure.json"),
+    include_str!("../data/themes/alduin.json"),
+    include_str!("../data/themes/asciinema.json"),
+    include_str!("../data/themes/aurora.json"),
+    include_str!("../data/themes/ayu.json"),
+    include_str!("../data/themes/catppuccin.json"),
+    include_str!("../data/themes/dracula.json"),
+    include_str!("../data/themes/everforest.json"),
+    include_str!("../data/themes/fahrenheit.json"),
+    include_str!("../data/themes/flexoki.json"),
+    include_str!("../data/themes/gruvbox.json"),
+    include_str!("../data/themes/harper.json"),
+    include_str!("../data/themes/hybrid.json"),
+    include_str!("../data/themes/jellybeans.json"),
+    include_str!("../data/themes/kibble.json"),
+    include_str!("../data/themes/macos-classic.json"),
+    include_str!("../data/themes/mellifluous.json"),
+    include_str!("../data/themes/molokai.json"),
+    include_str!("../data/themes/solarized.json"),
+    include_str!("../data/themes/spaceduck.json"),
+    include_str!("../data/themes/tokyonight.json"),
+    include_str!("../data/themes/twilight.json"),
+];
+
+thread_local! {
+    /// Those in `FILES`, by name. Only read when they are needed.
+    static THEMES: Vec<Rc<kit::ThemeConfig>> = {
+        let sets = FILES.iter().filter_map(|file| {
+            let set = serde_json::from_str::<kit::ThemeSet>(file);
+            set.inspect_err(|e| eprintln!("grackle: can't read a theme: {e}")).ok()
+        });
+        let mut themes: Vec<_> = sets.flat_map(|set| set.themes).map(Rc::new).collect();
+        themes.sort_by_key(|t| t.name.to_lowercase());
+        themes
+    };
+}
+
+/// Of all themes there are.
+pub fn names() -> Vec<SharedString> {
+    let own = [SYSTEM, KIT].map(SharedString::from);
+    THEMES.with(|themes| own.into_iter().chain(themes.iter().map(|t| t.name.clone())).collect())
+}
 
 const GNOME: (&str, &str) = ("org.gnome.desktop.interface", "font-name");
 const KDE: (&str, &str) = ("org.kde.kdeglobals.General", "font");
@@ -66,17 +118,12 @@ impl Colors {
     pub fn new(dark: bool, accent: Rgba) -> Colors {
         let base = if dark { rgb(0x000000) } else { rgb(0xffffff) };
         let text = if dark { rgb(0xf0f0f0) } else { rgb(0x1f1f1f) };
-        // Text is drawn on these. An accent can be any colour, so only part of it is used: as much
-        // as keeps the text readable.
-        let most = (0..=60).rev().map(|t| t as f32 / 100.).find(|t| contrast(text, mix(base, accent, *t)) >= 4.5);
-        let most = most.unwrap_or(0.).min(if dark { 0.6 } else { 0.5 });
-        let row = |part: f32| mix(base, accent, most * part);
-        let (row_focused, row_selected, row_focused_dim, row_selected_dim) = (row(1.), row(0.86), row(0.6), row(0.48));
+        let [row_focused, row_selected, row_focused_dim, row_selected_dim] = selected_rows(dark, base, text, accent);
         let text_selected = mix(base, accent, if dark { 0.45 } else { 0.4 });
         let strong_text = if dark { rgb(0xffffff) } else { rgb(0x000000) };
         let row_hover = if dark { rgb(0x2a2a2a) } else { rgb(0xededed) };
-        let match_text = match_color(accent, strong_text, &[base, row_hover]);
-        let match_selected = match_color(accent, strong_text, &[row_selected, row_focused, row_selected_dim, row_focused_dim]);
+        let match_text = readable(accent, strong_text, &[base, row_hover]);
+        let match_selected = readable(accent, strong_text, &[row_selected, row_focused, row_selected_dim, row_focused_dim]);
         if dark {
             Colors {
                 window: rgb(0x202020),
@@ -133,10 +180,70 @@ impl Colors {
     }
 }
 
-/// The colour of the letters that match the search: the accent, moved towards black or white until
-/// it can be read on every one of `backs`. The letters are bold too, but GPUI can't get a bold face
-/// out of a variable font, so the colour has to be enough on its own.
-fn match_color(accent: Rgba, strong_text: Rgba, backs: &[Rgba]) -> Rgba {
+impl Colors {
+    /// From a theme that gpui-kit uses now. Themes set few colours, and some are hard to read, so most of
+    /// these are made from the main ones.
+    fn of_theme(theme: &kit::Theme) -> Colors {
+        let dark = theme.is_dark();
+        let strong_text = if dark { rgb(0xffffff) } else { rgb(0x000000) };
+        let over = |color: Hsla, back: Rgba| {
+            let color = Rgba::from(color);
+            mix(back, color, color.a)
+        };
+        let base = over(theme.background, if dark { rgb(0x000000) } else { rgb(0xffffff) });
+        let window = over(theme.title_bar, base);
+        let text = readable(over(theme.foreground, base), strong_text, &[base, window]);
+        let row_hover = mix(base, text, 0.1);
+        let sorted_column = mix(base, text, 0.05);
+        // the main colour of some is black or white, which says nothing on a row or in a word
+        let colourful = |c: &Rgba| c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b) > 0.15;
+        let accent = Some(over(theme.primary, base)).filter(colourful).unwrap_or(over(theme.blue, base));
+        let [row_focused, row_selected, row_focused_dim, row_selected_dim] = selected_rows(dark, base, text, accent);
+        Colors {
+            window,
+            base,
+            text,
+            strong_text,
+            dim_text: readable(over(theme.muted_foreground, base), strong_text, &[base, window]),
+            error_text: readable(over(theme.red, base), strong_text, &[window]),
+            match_text: readable(accent, strong_text, &[base, row_hover, sorted_column]),
+            match_selected: readable(accent, strong_text, &[row_selected, row_focused, row_selected_dim, row_focused_dim]),
+            border: over(theme.border, window),
+            progress: accent,
+            hover: mix(window, text, 0.16),
+            header_sorted: mix(window, text, 0.1),
+            sorted_column,
+            row_hover,
+            row_selected,
+            row_focused,
+            row_selected_dim,
+            row_focused_dim,
+            text_selected: mix(base, accent, if dark { 0.45 } else { 0.4 }),
+            thumb: mix(base, text, 0.45),
+            thumb_dragged: mix(base, text, 0.65),
+            folder: over(theme.yellow, base),
+            file: mix(base, text, 0.7),
+        }
+    }
+}
+
+/// Behind the focused and the other selected rows, and behind both while the keyboard is in the entry.
+fn selected_rows(dark: bool, base: Rgba, text: Rgba, accent: Rgba) -> [Rgba; 4] {
+    // Text is drawn on these. An accent can be any colour, so only part of it is used: as much
+    // as keeps the text readable. Where the text has little contrast already, it has to lose some.
+    let enough = (contrast(text, base) * 0.7).min(4.5);
+    let most = (0..=60)
+        .rev()
+        .map(|t| t as f32 / 100.)
+        .find(|t| contrast(text, mix(base, accent, *t)) >= enough);
+    let most = most.unwrap_or(0.).min(if dark { 0.6 } else { 0.5 });
+    [1., 0.86, 0.6, 0.48].map(|part| mix(base, accent, most * part))
+}
+
+/// `accent` moved towards black or white until it can be read on every one of `backs`. The letters that
+/// match the search are bold too, but GPUI can't get a bold face out of a variable font, so the colour
+/// has to be enough on its own.
+fn readable(accent: Rgba, strong_text: Rgba, backs: &[Rgba]) -> Rgba {
     (0..10)
         .map(|step| mix(accent, strong_text, step as f32 / 10.))
         .find(|c| backs.iter().all(|b| contrast(*c, *b) >= 4.5))
@@ -167,6 +274,9 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 pub struct Theme {
     pub colors: Colors,
     pub font: SharedString,
+    /// One of `names`.
+    name: SharedString,
+    system: System,
 }
 
 impl Global for Theme {}
@@ -177,25 +287,62 @@ pub fn colors(cx: &App) -> Colors {
 
 /// The text style of a window's outermost element.
 pub fn text(d: Div, cx: &App) -> Div {
-    let Theme { colors, font } = cx.global();
+    let Theme { colors, font, .. } = cx.global();
     d.text_color(colors.text).font_family(font.clone()).text_size(px(14.)).line_height(px(20.))
 }
 
-/// Restyle the open windows.
+/// The name of the theme in use.
+pub fn current(cx: &App) -> SharedString {
+    cx.global::<Theme>().name.clone()
+}
+
+/// Restyle the open windows as the desktop asks, and keep the chosen theme.
 pub fn apply(system: &System, cx: &mut App) {
+    let name = cx.try_global::<Theme>().map_or(SYSTEM.into(), |t| t.name.clone());
+    restyle(name, system.clone(), cx);
+}
+
+/// Restyle the open windows with a theme from `names`. One that isn't there any more becomes System.
+pub fn choose(name: &str, cx: &mut App) {
+    let system = cx.global::<Theme>().system.clone();
+    let name = names().into_iter().find(|n| n == name).unwrap_or(SYSTEM.into());
+    restyle(name, system, cx);
+}
+
+fn restyle(name: SharedString, system: System, cx: &mut App) {
     let installed = cx.text_system().all_font_names();
+    let own = THEMES.with(|themes| themes.iter().find(|t| name != SYSTEM && t.name == name).cloned());
+    let config = own.unwrap_or_else(|| {
+        let registry = kit::ThemeRegistry::global(cx);
+        let default = if system.dark {
+            registry.default_dark_theme()
+        } else {
+            registry.default_light_theme()
+        };
+        default.clone()
+    });
+    // on its own: when it changes between light and dark, gpui-kit undoes other changes made with it
+    kit::Theme::update(cx, |t| {
+        t.apply_config(&config);
+        t.shadow = config.shadow.unwrap_or(true);
+    });
     let theme = Theme {
-        colors: Colors::new(system.dark, system.accent),
+        colors: if name == SYSTEM {
+            Colors::new(system.dark, system.accent)
+        } else {
+            Colors::of_theme(kit::Theme::global(cx))
+        },
         font: ui_font(system.font.as_deref(), &installed),
+        name,
+        system,
     };
-    apply_to_kit(&theme, system.dark, cx);
+    apply_to_kit(&theme, cx);
     cx.set_global(theme);
     cx.refresh_windows();
 }
 
 /// Give gpui-kit's components the same colours and font.
-fn apply_to_kit(theme: &Theme, dark: bool, cx: &mut App) {
-    kit::Theme::change(if dark { kit::ThemeMode::Dark } else { kit::ThemeMode::Light }, None, cx);
+fn apply_to_kit(theme: &Theme, cx: &mut App) {
     let (c, font) = (theme.colors, theme.font.clone());
     kit::Theme::update(cx, |t| {
         t.font_family = font;
@@ -242,9 +389,11 @@ fn ui_font(desktop: Option<&str>, installed: &[String]) -> SharedString {
 }
 
 /// Apply the desktop's settings now and whenever they change. The task ends when the theme is
-/// settled, so that a window opened after it doesn't flash in the wrong colours.
-pub fn follow_system(cx: &mut App) -> Task<()> {
+/// settled, so that a window opened after it doesn't flash in the wrong colours. `name` is the theme
+/// to begin with.
+pub fn follow_system(name: &str, cx: &mut App) -> Task<()> {
     apply(&System::default(), cx);
+    choose(name, cx);
 
     let (tx, mut rx) = mpsc::unbounded();
     cx.background_executor()
@@ -356,6 +505,62 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[gpui_kit::test]
+    fn themes(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let light = System {
+                dark: false,
+                ..System::default()
+            };
+            apply(&light, cx);
+            let system = format!("{:?}", colors(cx));
+            let all = names();
+            assert!(all.len() > 30 && all[..2] == [SYSTEM, KIT] && all.iter().any(|n| n == "Dracula"));
+            let unique: std::collections::HashSet<_> = all.iter().collect();
+            assert_eq!(unique.len(), all.len());
+            // all files are read
+            let read: std::collections::HashSet<_> = FILES.iter().map(|f| serde_json::from_str::<kit::ThemeSet>(f).unwrap().name).collect();
+            assert_eq!(read.len(), FILES.len());
+
+            for name in &all {
+                choose(name, cx);
+                assert_eq!(current(cx), *name);
+                let c = colors(cx);
+                // the components have the same, also after a change between light and dark
+                assert_eq!(kit::Theme::global(cx).foreground, c.text.into(), "{name}");
+                for (what, text, back, least) in [
+                    ("text", c.text, c.base, 4.5),
+                    ("text", c.text, c.window, 4.5),
+                    ("dim text", c.dim_text, c.window, 4.5),
+                    ("error", c.error_text, c.window, 4.5),
+                    ("match", c.match_text, c.base, 4.5),
+                    ("selected match", c.match_selected, c.row_focused, 4.5),
+                    ("selected text", c.text, c.row_focused, 3.),
+                    ("hovered text", c.text, c.row_hover, 3.),
+                    ("selection", c.row_selected, c.base, 1.15),
+                    ("dim selection", c.row_selected_dim, c.base, 1.05),
+                    ("folder", c.folder, c.base, 1.5),
+                ] {
+                    let found = contrast(text, back);
+                    assert!(found >= least, "{name}: {what} has {found}");
+                }
+            }
+            // gpui-kit's own follows the desktop, and a theme doesn't
+            choose(KIT, cx);
+            assert!(!kit::Theme::global(cx).is_dark());
+            apply(&System::default(), cx);
+            assert!(kit::Theme::global(cx).is_dark());
+            choose("Ayu Light", cx);
+            apply(&System::default(), cx);
+            assert_eq!((current(cx).as_ref(), kit::Theme::global(cx).is_dark()), ("Ayu Light", false));
+            // nothing of it is left
+            apply(&light, cx);
+            choose("No such theme", cx);
+            assert_eq!((current(cx).as_ref(), format!("{:?}", colors(cx))), (SYSTEM, system));
+        });
     }
 
     #[test]

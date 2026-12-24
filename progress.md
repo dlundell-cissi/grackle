@@ -154,6 +154,13 @@ What has been done, oldest first. The newest step goes at the end.
    - The daemon does both, because only it has all results: the request fields `folders_first` and `natural`. The installed service has to be updated for them; an older one ignores the fields.
    - `folders_first` in `settings.rs` has Everything's four values, and its default: only when ascending. `natural_sort` is a name of Grackle's own, because Everything's documentation has none.
    - A whole system of options with a window was made too, and taken out again before it was committed: too much at once. It will be made anew, a few options at a time.
+33. **Themes** (`theme.rs`, `theme_picker.rs`), with a dialog on Alt+T.
+   - System is the default and looks as before. The others are gpui-kit's own, the 21 files from its repository and Dracula, 39 in all. They are compiled in, because the crate only has its default theme.
+   - Themes set few colours and don't know about a sorted column or a focused row. So Grackle takes the main ones (background, title bar, text, border, main colour, blue, red, yellow) and mixes the rest. Text that is hard to read is moved towards black or white; a test checks every theme.
+   - Dracula was converted by hand: Zed's themes have another format.
+   - gpui-kit's own list of themes (`ThemeRegistry`) isn't used, because a change to it sets the default colours again.
+   - The choice is in `state.toml`. The dialog doesn't dim the window, so that one sees the theme.
+   - Tried in nested sessions, KDE on X11 and GNOME on Wayland.
 
 ## Later
 

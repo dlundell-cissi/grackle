@@ -26,6 +26,7 @@ A number leads to [Decisions](#decisions).
 | Ctrl+N | opens a new window | Done |
 | F5 | reads the results again | Done |
 | F11 | switches full screen on or off | Done |
+| Alt+T | chooses a theme | Done. Grackle's own |
 | Ctrl+Shift+Delete | clears the search history | Done. Grackle's own |
 
 ## In the search entry

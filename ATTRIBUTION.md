@@ -22,6 +22,35 @@ Every file of these that was changed says "Modified for Grackle, 2026" at the to
 
 Grackle is a project of its own. It is not made or endorsed by Kestrel's author.
 
+## Themes
+
+The files in `crates/grackle/data/themes/`, which are compiled into the window:
+
+- All except `dracula.json` are unchanged copies from [gpui-kit](https://github.com/longbridge/gpui-kit/tree/main/themes), commit `3b587162c5d64a16dceaa484e556bd711893fbbb`. Copyright 2024 - 2026 Longbridge, [Apache License 2.0](LICENSE-APACHE). Each file names the author of its colours.
+- `dracula.json` was written for Grackle with the colours of [Dracula for Zed](https://github.com/dracula/zed), commit `c419d710e77f22ec4e4e8481324b93ef0916d368`:
+
+  > MIT License
+  >
+  > Copyright (c) 2023 Dracula Theme
+  >
+  > Permission is hereby granted, free of charge, to any person obtaining a copy
+  > of this software and associated documentation files (the "Software"), to deal
+  > in the Software without restriction, including without limitation the rights
+  > to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  > copies of the Software, and to permit persons to whom the Software is
+  > furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all
+  > copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  > IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  > FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  > AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  > SOFTWARE.
+
 ## Libraries in the binaries
 
 Nothing third-party is bundled in this repository's files. The compiled programs contain Rust crates from crates.io. [packaging/THIRD-PARTY-LICENSES.txt](packaging/THIRD-PARTY-LICENSES.txt) has the licence texts of all of them, and has to accompany the binaries if they are given to others. Write it again after a change of dependencies: `python3 scripts/third-party-licenses.py`.

@@ -2,6 +2,7 @@
 //! what the user can choose is in settings.rs.
 
 use crate::columns::{Column, Columns, MIN_WIDTH, Widths};
+use crate::theme::SYSTEM;
 use gpui_kit::Global;
 use std::fmt::Display;
 use std::fs;
@@ -22,6 +23,8 @@ pub struct State {
     pub position: Option<(f32, f32)>,
     pub columns: Columns,
     pub widths: Widths,
+    /// The name of the theme.
+    pub theme: String,
     /// The last searches, the newest first.
     history: Vec<String>,
 }
@@ -34,6 +37,7 @@ impl Default for State {
             position: None,
             columns: Columns::default(),
             widths: Widths::default(),
+            theme: SYSTEM.into(),
             history: Vec::new(),
         }
     }
@@ -89,6 +93,12 @@ impl State {
             Some(_) => warn("\"columns\" is not a list"),
         }
 
+        match table.get("theme").map(Value::as_str) {
+            None => {}
+            Some(Some(theme)) => state.theme = theme.into(),
+            Some(None) => warn("\"theme\" is not text"),
+        }
+
         let none = Table::new();
         let [window, widths] = ["window", "widths"].map(|name| match table.get(name) {
             None => &none,
@@ -135,6 +145,7 @@ impl State {
         let rest = Table::from_iter([
             ("columns".to_string(), Value::from(columns)),
             ("history".to_string(), Value::from(self.history.clone())),
+            ("theme".to_string(), Value::from(self.theme.clone())),
             ("widths".to_string(), Table::from_iter(widths).into()),
             ("window".to_string(), window.into()),
         ]);
@@ -299,6 +310,7 @@ pub mod tests {
         store.change(|s| (s.width, s.height, s.position) = (1200., 700., Some((-30., 40.))));
         store.change(|s| s.columns = [Column::Type, Column::Created].into_iter().collect());
         store.change(|s| s.widths.set(Column::Path, Some(321.)));
+        store.change(|s| s.theme = "Dracula".into());
         store.record("ext:pdf \"annual report\"");
         store.record("C:\\år\t'x'");
         assert_eq!(file.store().state(), store.state());
@@ -411,6 +423,7 @@ pub mod tests {
             ),
             ("[\"type\"]", "[\"type\", \"colour\", 3]", all.clone()),
             ("version = 1", "version = \"one\"", all.clone()),
+            ("version = 1", "theme = 3", all.clone()),
         ] {
             let (state, warnings) = parse(&good.replace(from, to));
             assert_eq!((state, warnings.len()), (expected, 1), "{to}");
