@@ -1,9 +1,10 @@
+// Modified for Grackle, 2026
 //! Everything-style query language.
 //!
 //! `a b` AND, `a|b` OR (binds tighter than AND), `!a` NOT, `"a b"` literal with spaces.
 //! Wildcards `*` `?` match the whole name. A term containing `/` matches the full path.
 //! Modifiers: `case:` `nocase:` `regex:` `path:` `file:` `folder:` `ext:a;b` `size:` `dm:`,
-//! macros `audio:` `video:` `pic:` `doc:` `zip:` `exe:` `diagram:` `cad:` `gis:` `data:` `cert:` `lib:` `code:` `font:`, `tag:red;blue`, `parent:/dir` (direct
+//! macros `audio:` `video:` `pic:` `doc:` `zip:` `exe:` `diagram:` `cad:` `gis:` `data:` `cert:` `lib:` `code:` `font:`, `parent:/dir` (direct
 //! children), `under:/dir` (everything below), `depth:2` `depth:<3`, `empty:` (empty folders),
 //! `content:text` (reads files; slow), `dupe:` (same name), `sizedupe:` (same size),
 //! `namesizedupe:` (both).
@@ -26,9 +27,6 @@ pub struct Query {
     pub reads: bool,
     /// Extensions the user typed as a type (`.deb`, `excel`): those hits rank first.
     pub boost: Vec<Vec<u8>>,
-    /// The plain words typed (lowercased, no modifiers, wildcards or negations): what Best Match
-    /// scores names against.
-    pub words: Vec<Vec<u8>>,
 }
 
 impl Query {
@@ -75,7 +73,6 @@ enum Leaf {
     Size(i64, i64),
     Mtime(i64, i64),
     Folder(bool),
-    Tag(u8),
     /// Direct children of this (lowercased) folder path.
     Parent(Vec<u8>),
     /// Anything below this (lowercased) folder path, with trailing `/`.
@@ -122,18 +119,12 @@ impl Query {
                 _ => boost.extend(type_word(&t).map(ext_list).unwrap_or_default()),
             }
         }
-        let words = toks
-            .iter()
-            .filter(|t| !t.is_empty() && !t.starts_with('!') && !t.contains([':', '/', '*', '?', '|', '<', '>']))
-            .map(|t| crate::lowercase(t.as_bytes()))
-            .collect();
         let root = Node::All(seq(&mut toks.into_iter(), &mut dupe, false)?);
         Ok(Query {
             reads: cost(&root) >= 3,
             root,
             dupe,
             boost,
-            words,
         })
     }
 
@@ -231,7 +222,6 @@ fn eval(n: &Node, ix: &Index, i: u32) -> bool {
                     (*lo..*hi).contains(&(chars as i64))
                 }
                 Leaf::Folder(want) => (e.kind == Kind::Dir) == *want,
-                Leaf::Tag(bits) => e.tags & bits != 0,
                 Leaf::Parent(p) => e.parent != crate::NO_PARENT && ix.lpath(e.parent) == *p,
                 Leaf::Under(p) => ix.lpath(i).starts_with(p),
                 Leaf::Depth(lo, hi) => (*lo..*hi).contains(&(ix.depth(i) as i64)),
@@ -391,8 +381,6 @@ fn term(t: &str, dupe: &mut Option<Dupe>) -> Result<Option<Node>, String> {
             "len",
             "depth",
             "content",
-            "tag",
-            "tags",
             "parent",
             "under",
         ];
@@ -444,15 +432,6 @@ fn term(t: &str, dupe: &mut Option<Dupe>) -> Result<Option<Node>, String> {
                     return Err("content: needs text".into());
                 }
                 leaves.push(Leaf::Content(Finder::new(p.as_bytes()).into_owned(), case));
-                t = "";
-                break;
-            }
-            "tag" | "tags" => {
-                let bits = crate::tag_bits(v);
-                if bits == 0 {
-                    return Err(format!("unknown tag: {v} (tags: {})", crate::TAGS.join(", ")));
-                }
-                leaves.push(Leaf::Tag(bits));
                 t = "";
                 break;
             }
@@ -682,7 +661,6 @@ mod tests {
         ix.push(proj, b"main.rs", Kind::File, 10, 0, 0o644, 1000, 1000);
         let etc = ix.push(root, b"etc", Kind::Dir, 0, 0, 0o755, 0, 0);
         ix.push(etc, b"hosts", Kind::File, 200, 0, 0o644, 0, 0);
-        ix.entries[4].tags = crate::tag_bits("red,blue");
         ix
     }
 
@@ -738,7 +716,6 @@ mod tests {
         assert_eq!(names(&ix, "under:/home/alex/ ext:rs"), ["main.rs"]);
         assert_eq!(names(&ix, "under:/home/al").len(), 0, "under: is a folder, not a prefix");
         assert_eq!(names(&ix, "parent:/").len(), 2);
-        assert!(Query::parse("tag:pink").is_err());
         assert_eq!(names(&ix, "notes ext:"), ["notes.txt"], "empty value is ignored, not match-nothing");
         assert_eq!(names(&ix, "notes dm: size:"), ["notes.txt"]);
         // grouping
@@ -749,9 +726,6 @@ mod tests {
         assert_eq!(names(&ix, "len:5"), ["hosts"]);
         assert_eq!(names(&ix, "len:4 folder:"), ["alex", "home", "proj"]);
         assert_eq!(names(&ix, "len:<4 folder:"), ["/", "etc"]);
-        assert_eq!(names(&ix, "tag:blue"), ["Photo.JPG"]);
-        assert_eq!(names(&ix, "tag:green;red"), ["Photo.JPG"]);
-        assert!(names(&ix, "tag:green").is_empty());
     }
 
     #[test]
@@ -804,53 +778,6 @@ mod tests {
         assert_eq!(n("da:today file:"), ["Écoles CAFÉ.txt"]);
         assert_eq!(n("dc:<2000"), Vec::<String>::new(), "unknown birth time never matches");
         assert_eq!(n("len:9"), ["straße.md"], "characters, not bytes");
-    }
-
-    #[test]
-    fn best_match_ranks_names_then_places() {
-        let now = Local::now().timestamp();
-        let mut ix = Index::default();
-        let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
-        let home = ix.push(root, b"home", Kind::Dir, 0, 0, 0o755, 0, 0);
-        let alex = ix.push(home, b"alex", Kind::Dir, 0, 0, 0o755, 0, 0);
-        let docs = ix.push(alex, b"Documents", Kind::Dir, 0, 0, 0o755, 0, 0);
-        let nm = ix.push(alex, b"node_modules", Kind::Dir, 0, 0, 0o755, 0, 0);
-        let usr = ix.push(root, b"usr", Kind::Dir, 0, 0, 0o755, 0, 0);
-        ix.push(nm, b"report.js", Kind::File, 1, now, 0o644, 0, 0);
-        ix.push(usr, b"report.txt", Kind::File, 1, 0, 0o644, 0, 0);
-        ix.push(docs, b"report.pdf", Kind::File, 1, now, 0o644, 0, 0);
-        ix.push(docs, b"old_reports_archive.zip", Kind::File, 1, 0, 0o644, 0, 0);
-        ix.push(docs, b"misreported.txt", Kind::File, 1, 0, 0o644, 0, 0);
-        let run = |q: &str, prefer: Vec<(u32, i32)>| -> Vec<String> {
-            let q = Query::parse(q).unwrap();
-            let extra = crate::Extra { prefer, ..Default::default() };
-            let (hits, _) = ix.search_with(&q, Sort::Relevance, false, None, Some(10), &std::sync::atomic::AtomicBool::new(false), &extra);
-            hits.into_iter().map(|i| String::from_utf8_lossy(&ix.path(i)).into_owned()).collect()
-        };
-        assert_eq!(
-            run("report", vec![]),
-            [
-                "/home/alex/Documents/report.pdf",
-                "/usr/report.txt",
-                "/home/alex/Documents/old_reports_archive.zip",
-                "/home/alex/Documents/misreported.txt",
-                "/home/alex/node_modules/report.js",
-            ],
-            "whole name in your folders, then elsewhere, then word starts, then anywhere; node_modules last"
-        );
-        let mut cx = Index::default();
-        let r = cx.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
-        cx.push(r, b"misreported.txt", Kind::File, 1, 0, 0o644, 0, 0);
-        cx.push(r, b"OwnerReportPdf.php", Kind::File, 1, 0, 0o644, 0, 0);
-        let q = Query::parse("report").unwrap();
-        let (hits, _) = cx.search_top(&q, Sort::Relevance, false, None, Some(10), &std::sync::atomic::AtomicBool::new(false));
-        assert_eq!(cx.name(hits[0]), b"OwnerReportPdf.php", "camelCase starts a word");
-        let mis = ix.lookup(std::path::Path::new("/home/alex/Documents/misreported.txt")).unwrap();
-        assert_eq!(
-            run("report", vec![(mis, 500)])[0],
-            "/home/alex/Documents/misreported.txt",
-            "what you opened before comes first"
-        );
     }
 
     #[test]

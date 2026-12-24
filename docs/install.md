@@ -78,6 +78,8 @@ sudo systemctl daemon-reload
 sudo systemctl restart grackle-indexd
 ```
 
+If the format of the saved index has changed, the daemon ignores the old one. Searches then say that it is still indexing until the first scan is done.
+
 ## Remove
 
 ```sh

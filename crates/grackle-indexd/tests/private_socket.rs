@@ -2,7 +2,7 @@
 //! saved index of its own (docs/protocol.md, "Running a test daemon"). It never touches the
 //! installed service, and only stops the processes that it started.
 
-use grackle_index::proto::{Request, Response, ShareState};
+use grackle_index::proto::{Request, Response};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -35,14 +35,13 @@ struct Daemon {
 }
 
 impl Daemon {
-    fn start(dir: &Path, env: &[(&str, &Path)]) -> Daemon {
+    fn start(dir: &Path) -> Daemon {
         let sock = dir.join("sock");
         let child = Command::new(env!("CARGO_BIN_EXE_grackle-indexd"))
             .arg("--no-watch")
             .env("GRACKLE_ROOT", dir.join("files"))
             .env("GRACKLE_SOCK", &sock)
             .env("GRACKLE_STATE", dir.join("index.bin"))
-            .envs(env.iter().copied())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
@@ -100,7 +99,7 @@ fn ask(mut s: &UnixStream, line: &str) -> Option<Response> {
 #[test]
 fn a_connection_outlives_bad_requests() {
     let f = Folder::new("errors", &["alpha.txt"]);
-    let d = Daemon::start(&f.0, &[]);
+    let d = Daemon::start(&f.0);
     assert_eq!(d.search("alpha").len(), 1);
     let s = UnixStream::connect(&d.sock).unwrap();
     assert!(ask(&s, "{").unwrap().error.unwrap().starts_with("bad request:"));
@@ -111,7 +110,7 @@ fn a_connection_outlives_bad_requests() {
 #[test]
 fn one_user_gets_32_connections() {
     let f = Folder::new("limit", &["alpha.txt"]);
-    let d = Daemon::start(&f.0, &[]);
+    let d = Daemon::start(&f.0);
     d.search("alpha");
     // the connections of `search` are closed, but the daemon may still be counting the last one
     std::thread::sleep(Duration::from_millis(200));
@@ -124,36 +123,19 @@ fn one_user_gets_32_connections() {
 #[test]
 fn a_restart_has_the_saved_index_and_the_new_files() {
     let f = Folder::new("restart", &["before.txt"]);
-    let d = Daemon::start(&f.0, &[]);
+    let d = Daemon::start(&f.0);
     assert_eq!(d.search("before").len(), 1);
     d.stop();
     assert!(std::fs::read(f.0.join("index.bin")).unwrap().starts_with(b"GRCKIDX\0"));
 
     std::fs::write(f.0.join("files/after.txt"), "").unwrap();
-    let d = Daemon::start(&f.0, &[]);
+    let d = Daemon::start(&f.0);
     let start = Instant::now();
     while d.search("after").is_empty() {
         assert!(start.elapsed() < Duration::from_secs(20), "the rescan finds it");
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(d.search("before").len(), 1);
-}
-
-#[test]
-fn shares_opt_in_with_our_own_option() {
-    let f = Folder::new("shares", &["alpha.txt"]);
-    let fstab = f.0.join("fstab");
-    std::fs::write(
-        &fstab,
-        "//nas/ours /nonexistent/ours cifs x-grackle 0 0\n//nas/theirs /nonexistent/theirs cifs x-kestrel 0 0\n",
-    )
-    .unwrap();
-    let d = Daemon::start(&f.0, &[("GRACKLE_FSTAB", &fstab)]);
-    d.search("alpha");
-    let resp = ask(&UnixStream::connect(&d.sock).unwrap(), r#"{"q":"","shares":true}"#).unwrap();
-    let paths: Vec<_> = resp.shares.iter().map(|s| s.path.as_str()).collect();
-    assert_eq!(paths, ["/nonexistent/ours"]);
-    assert!(matches!(resp.shares[0].state, ShareState::Waiting | ShareState::Offline));
 }
 
 #[test]

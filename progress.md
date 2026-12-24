@@ -73,6 +73,14 @@ What has been done, oldest first. The newest step goes at the end.
 20. **A smaller daemon.** The HTTP interface and the helper that adds network shares are gone, about 490 lines that ran as root. The installed service couldn't use the first, and nothing in Grackle called the second. Indexing the shares in `/etc/fstab` and `content:` stay.
    - The daemon now refuses options that it doesn't know. It used to ignore them, so an old `--add-share` would have started a second daemon in place of the running one.
 
+## 2026-12-24
+
+21. **Best Match, share status and colour tags removed from the daemon.** It should be as slim as possible, because it runs as root, and the window used none of the three.
+   - Gone are the sort order `relevance` with its `prefer` field, the `shares` request, and `tag:`. Network shares are still indexed, and a typed file type still comes first in the results.
+   - Scanning now makes one system call less for every file, because it no longer looks for tags.
+   - The saved index has a new version without tags. At the first start after the upgrade the old one is ignored, so searching has to wait for the scan.
+   - `tag:red` is now ordinary text, as every unknown modifier is.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

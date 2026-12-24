@@ -1,6 +1,6 @@
 # grackle-indexd client protocol
 
-This document describes everything a client needs to talk to `grackle-indexd`, Grackle's search daemon. The daemon comes from Kestrel 0.9.43 ([DIVERGENCE.md](../DIVERGENCE.md)), and the protocol is still the same; only the names differ. Where the text and the code disagree, the code wins; [Source map](#source-map) lists where each part lives.
+This document describes everything a client needs to talk to `grackle-indexd`, Grackle's search daemon. The daemon comes from Kestrel 0.9.43 ([DIVERGENCE.md](../DIVERGENCE.md)), and the protocol is a smaller version of Kestrel's; what is missing is listed there. Where the text and the code disagree, the code wins; [Source map](#source-map) lists where each part lives.
 
 Contents: [Overview](#overview) · [Connecting](#connecting) · [Framing](#framing) · [Request](#request) · [Response](#response) · [Paging](#paging) · [Search as you type](#search-as-you-type) · [Query language](#query-language) · [Network shares](#network-shares) · [Fault handling](#fault-handling) · [Example client](#example-client) · [Running a test daemon](#running-a-test-daemon) · [Checklist](#checklist) · [Source map](#source-map)
 
@@ -72,13 +72,11 @@ At a connection limit, `connect()` still succeeds and the daemon closes the sock
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `q` | string | **required** | The query, see [Query language](#query-language). An empty string matches everything. |
-| `sort` | string | `"name"` | `name`, `path`, `size`, `mtime`, `ext` or `relevance`. Lowercase only. |
-| `desc` | bool | `false` | Reverse the order. Ignored for `relevance`. |
+| `sort` | string | `"name"` | `name`, `path`, `size`, `mtime` or `ext`. Lowercase only. |
+| `desc` | bool | `false` | Reverse the order. |
 | `offset` | integer ≥ 0 | `0` | Hits to skip. |
 | `limit` | integer ≥ 0 or `null` | `null` | Most hits to return. `null` returns all of them; `0` returns only the totals. |
 | `more` | bool | `false` | Reuse this connection's previous result, see [Paging](#paging). |
-| `shares` | bool | `false` | Return [network share](#network-shares) status instead of searching. `q` must still be present; its value is ignored. |
-| `prefer` | array of `[path, bonus]` | `[]` | Paths to rank higher, see below. |
 
 Unknown fields are ignored. Only `limit` accepts `null`. A wrong type, a negative number or an unknown `sort` value fails the whole request.
 
@@ -87,25 +85,8 @@ Unknown fields are ignored. Only `limit` accepts `null`. A wrong type, a negativ
 ### Sort order
 
 - `name`, `path` and `ext` compare lowercased text by its bytes. This is not locale collation: `item10` sorts before `item2`, and `ä` sorts after `z`.
-- `relevance` is Best Match. It scores how well the name fits the typed words, then adjusts for location (your own folders up; caches, `node_modules` and system folders down) and recent changes.
 - If the query contains a typed file type such as `.deb` or `excel`, files of that type come first in every sort order, also with `desc`.
 - A `dupe:` query is ordered by duplicate group. `sort` then only decides the order inside a group.
-
-### Preferred paths
-
-`prefer` lets a client bring back what the user opened before. It only affects `relevance`.
-
-```json
-{"q":"report","sort":"relevance","limit":20,"prefer":[["/home/me/report.pdf",510]]}
-```
-
-- The daemon stores nothing. The client keeps the history and sends the relevant part each time.
-- Only the first 50 pairs are used, so send the largest bonuses first.
-- Bonuses are clamped to 0–1000. A whole-name match is worth 120 per word, so a few hundred is usually enough to reach the top.
-- Paths must be absolute and match exactly, including case. Unknown paths are ignored.
-- A preferred path must still match the query. `prefer` never adds a hit.
-
-Kestrel's GUI computes `weight × (15 + 6 × min(opens, 8) + freshness)`. The weight is 10 for the same query and 6 when one query is a prefix of the other; freshness falls from 30 to 0 over 30 days. Grackle doesn't send `prefer` yet.
 
 ## Response
 
@@ -120,7 +101,6 @@ Kestrel's GUI computes `weight × (15 + 6 × min(opens, 8) + freshness)`. The we
 | `hits` | array | always | The requested page. |
 | `error` | string | on failure | Human-readable reason, see [Fault handling](#fault-handling). |
 | `indexing` | bool | only when `true` | The first scan hasn't finished. `error` is set as well. |
-| `shares` | array | when not empty | Answer to a `shares` request. |
 
 Treat a missing field as its empty value, and ignore fields you don't know.
 
@@ -168,8 +148,6 @@ The stored result is reused only if `q`, `sort` and `desc` are identical and the
 - **A short page before the end means the result is stale.** Run the query again without `more`. After a network share is re-listed, for instance, all its old hits disappear from a stored result.
 - **New files never show up** in a stored result. Search again to see them.
 - An `offset` past the end returns an empty `hits`, not an error.
-
-Send `prefer` with every page as well, in case the daemon has to run the search again.
 
 ## Search as you type
 
@@ -220,7 +198,6 @@ Bare `pdf`, `word`, `excel`, `spreadsheet`, `powerpoint` and `presentation` also
 | `under:/dir` | anywhere below this folder, not the folder itself; ignores case |
 | `depth:2`, `len:<9` | folder depth; name length in characters |
 | `empty:` | empty folders |
-| `tag:red;blue` | any of these color tags: red, orange, yellow, green, blue, purple, gray |
 | `content:text` | file contents; **slow**, skips files over 64 MiB and files the user can't read |
 | `dupe:`, `sizedupe:`, `namesizedupe:` | same name, same size, or both |
 | `audio:` `video:` `pic:` `doc:` `zip:` `exe:` `lib:` `code:` `font:` `diagram:` `cad:` `gis:` `data:` `cert:` | files of that kind; the extensions are in `macro_exts` in `query.rs` |
@@ -252,31 +229,9 @@ Appending the scope instead (`USER TEXT "under:/dir"`) works for complete querie
 
 ## Network shares
 
-Send `{"q":"","shares":true}` for the status of the network shares in `/etc/fstab` that opted in with `x-grackle`. The reply lists only shares the user may open. This works during the first scan too.
+Network shares in `/etc/fstab` are indexed if they opted in with `x-grackle`. Clients can't ask for their status; the daemon's log has it.
 
-```json
-{"total":0,"bytes":0,"hits":[],"shares":[{"path":"/mnt/nas","state":"listed","entries":169000,"at":1797957698,"errors":2}]}
-```
-
-With no shares to report, the `shares` field is left out.
-
-| Field | Meaning |
-|---|---|
-| `path` | Mount point. |
-| `state` | See below. |
-| `entries` | Entries in the current listing, or counted so far while `listing`. |
-| `at` | When the current listing was made, Unix seconds; `0` if not since the daemon started. |
-| `errors` | Folders that couldn't be read in the last attempt that recorded a count. |
-
-| `state` | Meaning |
-|---|---|
-| `waiting` | Not looked at since the daemon started. |
-| `listing` | Being read now. The old listing, if any, is still searched. |
-| `listed` | Up to date as of `at`. |
-| `offline` | Not reachable; its last listing is still searched. |
-| `failed` | Reached, but more than 10 folders were unreadable; its last listing is still searched. |
-
-Shares send no change events. They are re-listed every 3 hours, or at once on `systemctl reload grackle-indexd`. Hits on an `offline` share are returned like any others, so opening one can fail or hang for a while.
+Shares send no change events. They are re-listed every 3 hours, or at once on `systemctl reload grackle-indexd`. If a share can't be reached, its last listing is still searched. Those hits are returned like any others, so opening one can fail or hang for a while.
 
 ## Fault handling
 
@@ -297,7 +252,7 @@ Resending is always safe, because requests change nothing. Limit it to one immed
 
 After a timeout, never reuse the connection. The late reply would be taken as the answer to your next request.
 
-Choose timeouts by purpose. Kestrel's GUI uses 2 seconds for share status, 5 for its quick-search window, and none for the main search, where `content:` can legitimately take minutes.
+Choose timeouts by purpose. Kestrel's GUI uses 5 seconds for its quick-search window, and none for the main search, where `content:` can legitimately take minutes.
 
 ### Errors in a reply
 
@@ -316,7 +271,6 @@ bad size: >lots
 bad date: soon
 bad depth: x
 bad length: x
-unknown tag: pink (tags: red, orange, yellow, green, blue, purple, gray)
 regex parse error: …            (several lines)
 ```
 
@@ -343,20 +297,16 @@ use std::os::unix::net::UnixStream;
 
 #[derive(Serialize, Clone, Copy, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum Sort { #[default] Name, Path, Size, Mtime, Ext, Relevance }
+pub enum Sort { #[default] Name, Path, Size, Mtime, Ext }
 
 #[derive(Serialize, Clone, Default)]
 pub struct Request {
-    pub q: String, // always required, even with `shares`
+    pub q: String, // always required
     pub sort: Sort,
     pub desc: bool,
     pub offset: usize,
     pub limit: Option<usize>, // None = every hit
     pub more: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub shares: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub prefer: Vec<(String, i32)>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -367,14 +317,10 @@ pub struct Response {
     pub hits: Vec<Hit>,
     pub error: Option<String>,
     pub indexing: bool,
-    pub shares: Vec<ShareStatus>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Hit { pub path: String, pub size: u64, pub mtime: i64, pub dir: bool }
-
-#[derive(Deserialize, Debug, Clone)]
-pub struct ShareStatus { pub path: String, pub state: String, pub entries: usize, pub at: i64, pub errors: usize }
 
 #[derive(Debug)]
 pub enum Error {
@@ -448,7 +394,7 @@ let page1 = c.ask(&first)?;
 let page2 = c.ask(&Request { offset: 500, more: true, ..first.clone() })?;
 ```
 
-Inside this repository you don't need to define the message types. Depend on `grackle-index` and use `grackle_index::proto::{Request, Response, Hit, ShareStatus, ShareState, socket_path}` and `grackle_index::Sort`. Then the compiler catches protocol changes for you. The cost is that the crate also brings in the index itself and its dependencies (`rayon`, `regex`, `chrono`).
+Inside this repository you don't need to define the message types. Depend on `grackle-index` and use `grackle_index::proto::{Request, Response, Hit, socket_path}` and `grackle_index::Sort`. Then the compiler catches protocol changes for you. The cost is that the crate also brings in the index itself and its dependencies (`rayon`, `regex`, `chrono`).
 
 Grackle's own client is `crates/grackle/src/client.rs`.
 
@@ -502,7 +448,7 @@ Cases worth testing: no daemon; daemon killed between two pages; no saved index 
 | Message types, socket path | `crates/grackle-index/src/proto.rs` |
 | Accepting, limits, credentials | `serve`, `peer_cred` in `crates/grackle-indexd/src/main.rs` |
 | Request handling, paging, cancelling | `handle`, `search_unless_hung_up` in the same file |
-| Share status and refresh | `share_status`, `refresh_shares` in the same file |
+| Refreshing network shares | `refresh_shares` in the same file |
 | Query language | `crates/grackle-index/src/query.rs` |
 | Sorting, ranking, permissions | `crates/grackle-index/src/lib.rs` |
 | What is indexed | `crates/grackle-index/src/scan.rs` |

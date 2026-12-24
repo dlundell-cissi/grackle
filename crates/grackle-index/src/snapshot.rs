@@ -12,7 +12,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 const MAGIC: &[u8; 8] = b"GRCKIDX\0";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 struct W<T: Write>(T);
 
@@ -99,7 +99,6 @@ pub fn save(ix: &Index, path: &Path) -> io::Result<()> {
         w.u32(e.mode)?;
         w.u32(e.uid)?;
         w.u32(e.gid)?;
-        w.u8(e.tags)?;
         w.i64(e.atime)?;
         w.i64(e.btime)?;
     }
@@ -165,7 +164,6 @@ pub fn load(path: &Path) -> io::Result<Index> {
             mode: r.u32()?,
             uid: r.u32()?,
             gid: r.u32()?,
-            tags: r.u8()?,
             atime: r.i64()?,
             btime: r.i64()?,
         });

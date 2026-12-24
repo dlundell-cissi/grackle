@@ -115,7 +115,6 @@ pub fn unescape(s: &str) -> String {
 
 #[derive(Clone, Debug, Default)]
 pub struct Meta {
-    tags: u8,
     size: u64,
     mtime: i64,
     atime: i64,
@@ -130,7 +129,6 @@ pub struct Meta {
 impl From<&Metadata> for Meta {
     fn from(m: &Metadata) -> Self {
         Meta {
-            tags: 0,
             size: m.size(),
             mtime: m.mtime(),
             atime: m.atime(),
@@ -145,17 +143,6 @@ impl From<&Metadata> for Meta {
             gid: m.gid(),
         }
     }
-}
-
-/// Color tags from the xattr; 0 when absent (the common case: one failed syscall).
-pub fn read_tags(p: &Path) -> u8 {
-    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return 0 };
-    let mut buf = [0u8; 128];
-    let n = unsafe { libc::lgetxattr(c.as_ptr(), c"user.chimera.tags".as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
-    if n <= 0 {
-        return 0;
-    }
-    crate::tag_bits(&String::from_utf8_lossy(&buf[..n as usize]))
 }
 
 fn kind(ft: FileType) -> Kind {
@@ -173,7 +160,7 @@ fn kind(ft: FileType) -> Kind {
 fn push(ix: &mut Index, parent: u32, name: &[u8], k: Kind, m: &Meta) -> u32 {
     let id = ix.push(parent, name, k, m.size, m.mtime, m.mode, m.uid, m.gid);
     let e = &mut ix.entries[id as usize];
-    (e.tags, e.atime, e.btime) = (m.tags, m.atime, m.btime);
+    (e.atime, e.btime) = (m.atime, m.btime);
     if let Some(a) = &m.acl {
         ix.acls.insert(id, a.clone());
     }
@@ -203,7 +190,6 @@ pub fn read_acl(p: &Path) -> Option<Box<[AclEntry]>> {
 
 fn meta_of(m: &Metadata, path: &Path) -> Meta {
     let mut meta: Meta = m.into();
-    meta.tags = read_tags(path);
     if m.is_dir() {
         meta.acl = read_acl(path);
     }
@@ -218,20 +204,19 @@ pub struct ScanStats {
 
 /// Index a whole filesystem rooted at `root` as a new root entry.
 pub fn scan(ix: &mut Index, root: &Path, excludes: &[PathBuf]) -> std::io::Result<ScanStats> {
-    scan_root(ix, root, excludes, true, None)
+    scan_root(ix, root, excludes, true)
 }
 
-/// Index a network share: like `scan`, minus the tag and ACL lookups. Over SMB each is another
-/// round trip per file (it doubled a 169k-file NAS listing), and shares rarely carry either.
-/// `progress` counts entries as they're filed, for "Listing… N items so far".
-pub fn scan_share(ix: &mut Index, root: &Path, excludes: &[PathBuf], progress: &std::sync::atomic::AtomicUsize) -> std::io::Result<ScanStats> {
-    scan_root(ix, root, excludes, false, Some(progress))
+/// Index a network share: like `scan`, minus the ACL lookups. Over SMB each is another round trip
+/// per folder, and shares rarely carry any.
+pub fn scan_share(ix: &mut Index, root: &Path, excludes: &[PathBuf]) -> std::io::Result<ScanStats> {
+    scan_root(ix, root, excludes, false)
 }
 
-fn scan_root(ix: &mut Index, root: &Path, excludes: &[PathBuf], xattrs: bool, progress: Option<&std::sync::atomic::AtomicUsize>) -> std::io::Result<ScanStats> {
+fn scan_root(ix: &mut Index, root: &Path, excludes: &[PathBuf], acls: bool) -> std::io::Result<ScanStats> {
     let m = std::fs::symlink_metadata(root)?;
     let id = push(ix, NO_PARENT, root.as_os_str().as_bytes(), Kind::Dir, &meta_of(&m, root));
-    let mut s = scan_under(ix, id, root, m.dev(), excludes, xattrs, progress);
+    let mut s = scan_under(ix, id, root, m.dev(), excludes, acls);
     s.entries += 1;
     Ok(s)
 }
@@ -264,7 +249,7 @@ struct Listing {
 
 /// Read and stat one folder. Subfolders on another filesystem or excluded are left out entirely
 /// (they're indexed as their own root, or deliberately skipped).
-fn list_dir(path: PathBuf, id: u32, dev: u64, excludes: &[PathBuf], xattrs: bool) -> Listing {
+fn list_dir(path: PathBuf, id: u32, dev: u64, excludes: &[PathBuf], acls: bool) -> Listing {
     let mut items = Vec::new();
     let Ok(rd) = std::fs::read_dir(&path) else {
         return Listing { id, path, items, failed: true };
@@ -276,7 +261,7 @@ fn list_dir(path: PathBuf, id: u32, dev: u64, excludes: &[PathBuf], xattrs: bool
         if m.is_dir() && (m.dev() != dev || excluded(&child, excludes)) {
             continue;
         }
-        let meta = if xattrs { meta_of(&m, &child) } else { (&m).into() };
+        let meta = if acls { meta_of(&m, &child) } else { (&m).into() };
         items.push((e.file_name(), kind(m.file_type()), meta));
     }
     Listing {
@@ -292,7 +277,7 @@ fn list_dir(path: PathBuf, id: u32, dev: u64, excludes: &[PathBuf], xattrs: bool
 /// Worker threads list folders; this thread files each listing into the index and hands the new
 /// subfolders back out as jobs. Nothing waits for tree order (jwalk did, buffering everything its
 /// threads had read ahead: ~600 MB at peak on 2M files), so only listings in flight are held.
-fn scan_under(ix: &mut Index, dir_id: u32, dir: &Path, dev: u64, excludes: &[PathBuf], xattrs: bool, progress: Option<&std::sync::atomic::AtomicUsize>) -> ScanStats {
+fn scan_under(ix: &mut Index, dir_id: u32, dir: &Path, dev: u64, excludes: &[PathBuf], acls: bool) -> ScanStats {
     use std::sync::{Arc, Mutex, mpsc};
     let mut stats = ScanStats::default();
     let (job_tx, job_rx) = mpsc::channel::<(PathBuf, u32)>();
@@ -306,7 +291,7 @@ fn scan_under(ix: &mut Index, dir_id: u32, dir: &Path, dev: u64, excludes: &[Pat
                 loop {
                     let job = rx.lock().unwrap().recv();
                     let Ok((path, id)) = job else { break };
-                    if tx.send(list_dir(path, id, dev, excludes, xattrs)).is_err() {
+                    if tx.send(list_dir(path, id, dev, excludes, acls)).is_err() {
                         break;
                     }
                 }
@@ -320,9 +305,6 @@ fn scan_under(ix: &mut Index, dir_id: u32, dir: &Path, dev: u64, excludes: &[Pat
             pending -= 1;
             if l.failed {
                 stats.errors += 1;
-            }
-            if let Some(p) = progress {
-                p.fetch_add(l.items.len(), std::sync::atomic::Ordering::Relaxed);
             }
             for (name, k, meta) in l.items {
                 let id = push(ix, l.id, name.as_bytes(), k, &meta);
@@ -364,8 +346,8 @@ pub fn reconcile(ix: &mut Index, path: &Path, fresh: bool, excludes: &[PathBuf])
     if let Some(i) = existing {
         if !fresh && ix.entries[i as usize].kind == k {
             let e = &mut ix.entries[i as usize];
-            (e.size, e.mtime, e.atime, e.btime, e.mode, e.uid, e.gid, e.tags) =
-                (meta.size, meta.mtime, meta.atime, meta.btime, meta.mode, meta.uid, meta.gid, meta.tags);
+            (e.size, e.mtime, e.atime, e.btime, e.mode, e.uid, e.gid) =
+                (meta.size, meta.mtime, meta.atime, meta.btime, meta.mode, meta.uid, meta.gid);
             match meta.acl {
                 Some(a) => ix.acls.insert(i, a),
                 None => ix.acls.remove(&i),
@@ -379,7 +361,7 @@ pub fn reconcile(ix: &mut Index, path: &Path, fresh: bool, excludes: &[PathBuf])
     }
     let id = push(ix, dir, name, k, &meta);
     if k == Kind::Dir {
-        scan_under(ix, id, path, m.dev(), excludes, true, None);
+        scan_under(ix, id, path, m.dev(), excludes, true);
     }
 }
 
@@ -402,6 +384,7 @@ mod tests {
                      //nas.local/alex /mnt/nas cifs credentials=/etc/x,x-systemd.automount,x-grackle 0 0\n\
                      srv:/export /mnt/my\\040nfs nfs4 x-grackle 0 0\n\
                      //nas/media /mnt/media cifs defaults,x-grackleish 0 0\n\
+                     //nas/kestrel /mnt/kestrel cifs x-kestrel 0 0\n\
                      //nas/skip /mnt/skip cifs x-grackle 0 0\n";
         assert_eq!(
             shares_in(fstab, &[PathBuf::from("/mnt/skip")]),
@@ -507,15 +490,12 @@ mod tests {
         assert_eq!(n(&ix, "leaf.rs"), 1);
         assert!(ix.gone > 0);
 
-        // tags: set on disk, picked up by a non-fresh event (fanotify reports xattr changes as ATTRIB)
+        // permissions: changed on disk, picked up by a non-fresh event (fanotify reports them as ATTRIB)
         let leaf = d.join("t/u/v/leaf.rs");
-        let c = std::ffi::CString::new(leaf.as_os_str().as_bytes()).unwrap();
-        let ok = unsafe { libc::lsetxattr(c.as_ptr(), c"user.chimera.tags".as_ptr(), b"green".as_ptr().cast(), 5, 0) } == 0;
-        if ok {
-            // tmpfs without user xattrs would skip this
-            reconcile(&mut ix, &leaf, false, &ex);
-            assert_eq!(n(&ix, "tag:green"), 1);
-        }
+        fs::set_permissions(&leaf, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        reconcile(&mut ix, &leaf, false, &ex);
+        let id = ix.lookup(&leaf).unwrap();
+        assert_eq!(ix.entries[id as usize].mode & 0o777, 0o600);
         fs::remove_dir_all(&d).unwrap();
     }
 

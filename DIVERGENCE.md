@@ -22,8 +22,7 @@ The systemd unit is otherwise the same, with all of its hardening.
 
 ## Kept on purpose
 
-- **The protocol** is the same, see [docs/protocol.md](docs/protocol.md).
-- **Colour tags** are still read from the `user.chimera.tags` attribute. It is on the users' files, so with another name `tag:` would no longer find the tags they set in Kestrel.
+- **The protocol** is the same, except for what is listed under [Removed from the daemon](#removed-from-the-daemon). See [docs/protocol.md](docs/protocol.md).
 - **Sizes** in `size:` are still binary in the daemon. The Grackle window converts them (`crates/grackle/src/units.rs`).
 - **The code's layout** is not run through `cargo fmt`. Upstream's isn't either, and reformatting would make later fixes hard to apply.
 
@@ -38,6 +37,10 @@ The systemd unit is otherwise the same, with all of its hardening.
 - **The HTTP interface** (`--http`, `http.rs`). It was a network service in a root process, and the systemd unit blocked it anyway.
 - **The helper that adds and removes shares** (`--add-share`, `--remove-share`, `share.rs`). It wrote `/etc/fstab` and stored passwords as root, and nothing in Grackle called it. Shares that are in `/etc/fstab` with `x-grackle` are still indexed.
 - Unknown options are now an error. Kestrel's daemon ignores them, so a call to the old helper would have started a second daemon that takes over the socket.
+- **Best Match**: the sort order `relevance`, the request field `prefer` and the example `rank.rs`. Grackle's window never asked for them. A typed file type, such as `.deb` or `excel`, still comes first in every order.
+- **The status of network shares**: the request and response field `shares`. Nothing in Grackle showed it, and the log says the same. The shares are still indexed.
+- **Colour tags**: `tag:`, and reading the `user.chimera.tags` attribute of every file. Grackle can't set tags, so it only found those from Kestrel.
+- The saved index has version 2, because it no longer holds tags. An index from before is ignored and made anew.
 
 ## Left out
 
