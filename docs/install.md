@@ -48,7 +48,7 @@ If you only use Kestrel for its daemon, turn that off once Grackle's works (step
    journalctl -u grackle-indexd -b
    ```
 
-   Then install the new window, as described in [README.md](../README.md#installing). Windows from before this change use Kestrel's daemon, and new ones only use Grackle's.
+   Then install the window, as described in [README.md](../README.md#installing). It only uses Grackle's daemon, not Kestrel's.
 
 5. If you don't need Kestrel's daemon any more:
 
@@ -93,7 +93,7 @@ sudo systemctl daemon-reload
 
 ## What the service may do
 
-The unit keeps all the limits of Kestrel's. It sees the system read-only, has no network, can't gain new privileges, and has five capabilities:
+The unit keeps the limits of Kestrel's, but allows more threads and has one more capability, `CAP_KILL`. It sees the system read-only, has no network, can't gain new privileges, and has five capabilities:
 
 | Capability | For |
 |---|---|

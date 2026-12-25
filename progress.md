@@ -248,6 +248,12 @@ What has been done, oldest first. The newest step goes at the end.
    - `docs/protocol.md` was compared with the daemon as it is now. Links, paths from the root and sorting by path were already in it. Missing were an error text and two variables for tests, and it still named `chrono`.
    - `CLAUDE.md` now says that no documentation may be out of date.
 
+50. **All documents compared with the code**, because no documentation may be out of date. No code changed.
+   - `ATTRIBUTION.md` still named `freedesktop-icons`, which is gone; `option-ext` now comes with GPUI's font loading. It also said that nothing from others is in the repository, but the themes are.
+   - `README.md` was wrong about which commands in the menu work on all selected files, about Alt+C, and about an old `state.broken.toml`, which a newer one replaces.
+   - `docs/shortcuts.md` lacked Alt+F, and `docs/install.md` still told about windows that use Kestrel's daemon.
+   - `docs/preferences.md` and `docs/insights.md` needed no changes. What the insights say about how the desktops behave was not tried again.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

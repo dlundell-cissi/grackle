@@ -82,7 +82,7 @@ Icon themes that are installed on the computer are only read, and are not part o
 
 ## Libraries in the binaries
 
-Nothing third-party is bundled in this repository's files. The compiled programs contain Rust crates from crates.io. [packaging/THIRD-PARTY-LICENSES.txt](packaging/THIRD-PARTY-LICENSES.txt) has the licence texts of all of them, and has to accompany the binaries if they are given to others. Write it again after a change of dependencies: `python3 scripts/third-party-licenses.py`.
+No library is bundled in this repository's files. The compiled programs contain Rust crates from crates.io. [packaging/THIRD-PARTY-LICENSES.txt](packaging/THIRD-PARTY-LICENSES.txt) has the licence texts of all of them, and has to accompany the binaries if they are given to others. Write it again after a change of dependencies: `python3 scripts/third-party-licenses.py`.
 
 `deny.toml` lists the licences that are accepted; `cargo deny check` checks them. Worth knowing:
 
@@ -93,7 +93,7 @@ Nothing third-party is bundled in this repository's files. The compiled programs
 | `enum-iterator` and `enum-iterator-derive`, through `gpui-kit` | 0BSD | used unmodified |
 | `notify`, through `gpui-kit` | CC0-1.0 | used unmodified |
 | `xxhash-rust`, through `notify` | BSL-1.0 | used unmodified |
-| `option-ext`, through `freedesktop-icons` | MPL-2.0 | unmodified, only in `grackle`; its source is at https://crates.io/crates/option-ext |
+| `option-ext`, through GPUI's font loading | MPL-2.0 | unmodified, only in `grackle`; its source is at https://crates.io/crates/option-ext |
 | `self_cell`, through GPUI's text rendering | Apache-2.0 OR GPL-2.0-only | used under Apache-2.0 |
 | `tiny-keccak`, through GPUI's X11 input | CC0-1.0 | only runs while compiling |
 | FreeType, through `freetype-sys` | FreeType License | the system's library if there is one; otherwise its C code is compiled in |

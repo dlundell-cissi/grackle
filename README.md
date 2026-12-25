@@ -28,7 +28,7 @@ In both:
 | Alt+T | chooses a [theme](#themes) |
 | Alt+I | chooses an [icon theme](#icons) |
 | Alt+F | chooses a [font](#font) and its size |
-| Alt+C | switches [high contrast](#high-contrast) on or off |
+| Alt+C | chooses [high contrast](#high-contrast): as the desktop, on or off |
 | Ctrl+N | opens another window |
 | Ctrl+Shift+Delete | clears the search history |
 | Esc, Ctrl+W | closes the window |
@@ -158,7 +158,7 @@ The daemon lists every file once, under its real path. If `~/Documents` is a lin
 
 ## Search history and window
 
-Grackle remembers the size of its window, and the columns with their widths, in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is. A `state.toml` that Grackle can't understand is renamed to `state.broken.toml`, and Grackle never deletes that one.
+Grackle remembers the size of its window, and the columns with their widths, in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is. A `state.toml` that Grackle can't understand is renamed to `state.broken.toml`, in place of an older one with that name.
 
 It can also remember the last 10 searches, in the file `history` beside that one. This is off by default, because searches can be private, and there is no option for it yet: `search_history_enabled` in `crates/grackle/src/settings.rs` switches it on when Grackle is built.
 
@@ -177,7 +177,7 @@ A right click in the search entry opens a menu for its text: Cut, Copy, Paste, D
 
 A right click on a result opens the menu for files. "Copy" and "Cut" put the file itself on the clipboard, to paste in a file manager.
 
-"Select All" selects every result, also those that are not on screen. "Select All of This Type" selects those with the same extension, or every folder. Neither selects more than 50,000 files: with more, nothing is selected and the status bar says so. Open, Copy, Cut, Move to Trash and Properties then work on all of them; the menu shows how many. The other commands are for the file that was clicked.
+"Select All" selects every result, also those that are not on screen. "Select All of This Type" selects those with the same extension, or every folder. Neither selects more than 50,000 files: with more, nothing is selected and the status bar says so. Open, Cut, Copy, Copy Names, Copy Full Paths, Move to Trash and Properties then work on all of them; the menu shows how many. Scripts get all of them too. The other commands are for the file that was clicked.
 
 - "Open With" lists the programs that `gio mime` knows for the file's type, the default one first. "Other Application…" opens the desktop's own dialog, through xdg-desktop-portal.
 - "Scripts" has the user's Nautilus scripts, from `~/.local/share/nautilus/scripts`. It is only there if that folder has any that can be run. They get the same arguments and `NAUTILUS_SCRIPT_…` variables as in Nautilus, except `NAUTILUS_SCRIPT_WINDOW_GEOMETRY`.
@@ -210,6 +210,7 @@ install -Dm644 crates/grackle/data/se.cissikatt.grackle.svg -t ~/.local/share/ic
 | `packaging/` | the daemon's systemd unit and excludes, and the licences of the libraries |
 | `docs/protocol.md` | how a client talks to the daemon |
 | `docs/install.md` | how to install the daemon |
+| `docs/shortcuts.md` | the keys, compared with Everything 1.5 |
 | `docs/preferences.md` | the preferences, with Everything's names for them |
 | `docs/insights.md` | what was learned about the desktops, GPUI and the libraries |
 | `DIVERGENCE.md` | how the daemon differs from Kestrel's, and how to take over fixes |
