@@ -206,6 +206,7 @@ install -Dm644 crates/grackle/data/se.cissikatt.grackle.svg -t ~/.local/share/ic
 | `packaging/` | the daemon's systemd unit and excludes, and the licences of the libraries |
 | `docs/protocol.md` | how a client talks to the daemon |
 | `docs/install.md` | how to install the daemon |
+| `docs/preferences.md` | the preferences, with Everything's names for them |
 | `docs/insights.md` | what was learned about the desktops, GPUI and the libraries |
 | `DIVERGENCE.md` | how the daemon differs from Kestrel's, and how to take over fixes |
 | `progress.md` | what has been done so far, and why |

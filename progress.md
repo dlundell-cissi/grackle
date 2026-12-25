@@ -231,6 +231,10 @@ What has been done, oldest first. The newest step goes at the end.
 
 46. **Sorting by path** goes by the Path column, then by name. It compared whole paths and put all folders before all files, so the column wasn't in order, and the files in `/data` came after every folder on the disk. Folders still come first within each folder. This is in the daemon too.
 
+47. **A list of the preferences**, `docs/preferences.md`, as the basis for the Preferences window. It has the ten that Grackle uses today, each with Everything's name, what it does, and where it is saved. No code changed.
+   - Where Everything has no name, or other values, the document says so instead of making one up. Five have a direct match, two have one with other values, and three have none.
+   - It ends with what to decide before the window, such as whether `keep_history` gets Everything's name.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

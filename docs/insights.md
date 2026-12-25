@@ -8,6 +8,10 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **GPUI comes through gpui-kit only**, as `gpui_kit::*`. A direct dependency on `gpui` could get another version.
 - **`freedesktop-icons` reads the installed themes only once**, so a program that uses it can't follow a change. That is why Grackle has its own search for icons (`icons.rs`).
 
+## Everything's names
+
+- **Everything's setting names are on two pages.** The forum's list for 1.5 has only the new settings, so older ones such as `single_click_open` and `search_history_enabled` are missing there. `font` and `font_size` are only in the forum's list. A name is missing only if neither page has it.
+
 ## The desktop's settings
 
 - **KDE's portal doesn't tell when the icon theme changes, or what a click does**, though it knows both. KDE's own programs learn it from D-Bus signals: `iconChanged` of `org.kde.KIconLoader`, and `notifyChange` of `org.kde.KGlobalSettings`. Grackle listens to those, and then asks the portal again.
