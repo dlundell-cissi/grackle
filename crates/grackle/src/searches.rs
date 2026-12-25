@@ -5,8 +5,6 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
-/// The first byte of the file, for a later version that has to convert it.
-const VERSION: u8 = 1;
 const MAX: usize = 10;
 
 pub struct Searches {
@@ -96,11 +94,11 @@ fn add(list: &mut Vec<String>, query: &str) {
 /// search in files. It is no encryption: who can read the file can turn them back.
 fn encode(list: &[String]) -> Vec<u8> {
     let json = serde_json::json!(list).to_string();
-    [VERSION].into_iter().chain(json.bytes().map(|b| !b)).collect()
+    json.bytes().map(|b| !b).collect()
 }
 
 fn decode(bytes: &[u8]) -> Option<Vec<String>> {
-    let json: Vec<u8> = bytes.strip_prefix(&[VERSION])?.iter().map(|b| !b).collect();
+    let json: Vec<u8> = bytes.iter().map(|b| !b).collect();
     let saved: Vec<String> = serde_json::from_slice(&json).ok()?;
     let mut list = Vec::new();
     for query in saved.iter().rev() {
@@ -146,7 +144,7 @@ mod tests {
         b.record("fifth");
         assert_eq!(open().list(), ["fifth"]);
 
-        for broken in [&b""[..], b"\x01", b"\x01[\"a\"]", b"\x02x"] {
+        for broken in [&b""[..], b"\x01", b"[\"a\"]"] {
             fs::write(&path, broken).unwrap();
             let mut searches = open();
             assert_eq!(searches.list(), [""; 0]);

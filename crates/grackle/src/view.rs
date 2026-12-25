@@ -1041,7 +1041,7 @@ impl SearchView {
     }
 
     fn open_recent(&mut self, list: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        if cx.global::<Settings>().keep_history && !list.is_empty() {
+        if cx.global::<Settings>().search_history_enabled && !list.is_empty() {
             self.focus_handle(cx).focus(window, cx);
             self.recent = Some(Recent {
                 list,
@@ -1102,7 +1102,7 @@ impl SearchView {
 
     /// What is in the entry was a search, not only the start of one: remember it.
     fn record(&self, cx: &mut App) {
-        if cx.global::<Settings>().keep_history && !self.cleared {
+        if cx.global::<Settings>().search_history_enabled && !self.cleared {
             let query = self.input.read(cx).text(cx);
             cx.global_mut::<Store>().record(&query);
         }
@@ -1899,7 +1899,7 @@ impl SearchView {
                     let button = icon_button("clear", "clear.svg", "Clear the search", look, cx);
                     d.child(button.on_click(cx.listener(|this, _, w, cx| this.clear(w, cx))))
                 })
-                .when(cx.global::<Settings>().keep_history, |d| {
+                .when(cx.global::<Settings>().search_history_enabled, |d| {
                     let look = Look {
                         size: size(px(24.), px(sizes.high(ENTRY_H))),
                         icon: 16.,
@@ -2500,9 +2500,9 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             theme::apply(&theme::System::default(), cx);
-            assert!(!Settings::default().keep_history);
+            assert!(!Settings::default().search_history_enabled);
             cx.set_global(Settings::default());
-            cx.global_mut::<Settings>().keep_history = true; // for the tests of it
+            cx.global_mut::<Settings>().search_history_enabled = true; // for the tests of it
             cx.set_global(History::default());
             cx.set_global(store);
             crate::input::bind_keys(cx);
@@ -2580,7 +2580,7 @@ mod tests {
         // switched off, nothing is saved
         cx.update(|_, cx| {
             cx.global_mut::<Store>().record("kept");
-            cx.global_mut::<Settings>().keep_history = false;
+            cx.global_mut::<Settings>().search_history_enabled = false;
         });
         keys("alt-d", cx);
         cx.simulate_input("private");
@@ -2588,7 +2588,7 @@ mod tests {
         assert_eq!((text(cx).as_str(), saved()), ("private", vec!["kept".to_string()]));
 
         // closing saves the search and the size
-        cx.update(|_, cx| cx.global_mut::<Settings>().keep_history = true);
+        cx.update(|_, cx| cx.global_mut::<Settings>().search_history_enabled = true);
         keys("tab", cx);
         cx.simulate_input(" last ");
         keys("escape", cx);
@@ -2696,7 +2696,7 @@ mod tests {
         assert_eq!(open(cx), None);
         cx.update(|_, cx| {
             cx.global_mut::<Store>().record("kept");
-            cx.global_mut::<Settings>().keep_history = false;
+            cx.global_mut::<Settings>().search_history_enabled = false;
         });
         keys("alt-down", cx);
         assert_eq!(open(cx), None);
@@ -3356,30 +3356,34 @@ mod tests {
     #[gpui_kit::test]
     fn choosing_icons(cx: &mut TestAppContext) {
         let file = TempFile::new("icons");
+        let config = file.0.with_file_name("config.toml");
         set_up(file.store(), cx);
+        cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
         let (view, cx) = open_view("few".into(), cx);
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         let now = |keys: &str, cx: &mut VisualTestContext| {
             cx.simulate_keystrokes(keys);
             cx.run_until_parked();
             let shown = cx.update(|window, cx| (window.has_active_dialog(cx), icons::current(cx).to_string()));
-            (shown.0, shown.1, file.store().state().icon_theme.clone())
+            (shown.0, shown.1, Settings::open(Some(config.clone())).icon_theme)
         };
-        let is = |open: bool, shown: &str, saved: &str| (open, shown.to_string(), saved.to_string());
-        assert_eq!(now("alt-i", cx), is(true, "Default", "Default"));
-        assert_eq!(now("down", cx), is(true, "System", "Default"));
-        assert_eq!(now("escape", cx), is(false, "Default", "Default"));
-        assert_eq!(now("alt-i down enter", cx), is(false, "System", "System"));
-        assert_eq!(now("alt-i home enter", cx), is(false, "Default", "Default"));
+        let is = |open: bool, shown: &str, saved: Option<&str>| (open, shown.to_string(), saved.map(String::from));
+        assert_eq!(now("alt-i", cx), is(true, "Default", None));
+        assert_eq!(now("down", cx), is(true, "System", None));
+        assert_eq!(now("escape", cx), is(false, "Default", None));
+        assert_eq!(now("alt-i down enter", cx), is(false, "System", Some("System")));
+        assert_eq!(now("alt-i home enter", cx), is(false, "Default", None));
         // the theme for the colours is another matter
-        assert_eq!(file.store().state().theme, "System");
+        assert_eq!(Settings::open(Some(config.clone())).theme, None);
         view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
     }
 
     #[gpui_kit::test]
     fn choosing_a_theme(cx: &mut TestAppContext) {
         let file = TempFile::new("theme");
+        let config = file.0.with_file_name("config.toml");
         set_up(file.store(), cx);
+        cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
         let (view, cx) = open_view("few".into(), cx);
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         let keys = |keys: &str, cx: &mut VisualTestContext| {
@@ -3388,26 +3392,26 @@ mod tests {
         };
         let now = |cx: &mut VisualTestContext| {
             let shown = cx.update(|window, cx| (window.has_active_dialog(cx), theme::current(cx).to_string()));
-            (shown.0, shown.1, file.store().state().theme.clone())
+            (shown.0, shown.1, Settings::open(Some(config.clone())).theme)
         };
-        let is = |open: bool, shown: &str, saved: &str| (open, shown.to_string(), saved.to_string());
+        let is = |open: bool, shown: &str, saved: Option<&str>| (open, shown.to_string(), saved.map(String::from));
         keys("alt-t", cx);
-        assert_eq!(now(cx), is(true, "System", "System"));
+        assert_eq!(now(cx), is(true, "System", None));
         // it is shown at once, but only Enter keeps it
         keys("up down", cx);
-        assert_eq!(now(cx), is(true, "gpui-kit", "System"));
+        assert_eq!(now(cx), is(true, "gpui-kit", None));
         keys("escape", cx);
-        assert_eq!(now(cx), is(false, "System", "System"));
+        assert_eq!(now(cx), is(false, "System", None));
         keys("alt-t end", cx);
         let last = theme::names().last().unwrap().to_string();
-        assert_eq!(now(cx), is(true, &last, "System"));
+        assert_eq!(now(cx), is(true, &last, None));
         keys("home down enter", cx);
-        assert_eq!(now(cx), is(false, "gpui-kit", "gpui-kit"));
+        assert_eq!(now(cx), is(false, "gpui-kit", Some("gpui-kit")));
         // the next time it begins with that one, and the entry has the keyboard again
         keys("alt-t down", cx);
         assert_eq!(now(cx).1, theme::names()[2]);
         keys("escape", cx);
-        assert_eq!(now(cx), is(false, "gpui-kit", "gpui-kit"));
+        assert_eq!(now(cx), is(false, "gpui-kit", Some("gpui-kit")));
         view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
         // a window that closes meanwhile keeps nothing
         keys("alt-t down", cx);

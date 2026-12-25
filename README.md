@@ -105,6 +105,8 @@ Grackle looks like the desktop. That is the theme System: on KDE it has the colo
 
 `gpui-kit` has the colours of the [library](https://github.com/longbridge/gpui-kit) that draws the window, light or dark like the desktop. The rest come from the same project, except Dracula, which comes from [Dracula for Zed](https://github.com/dracula/zed). The font is chosen on its own, see below. Where the colours of a theme are hard to read, Grackle makes them a little stronger.
 
+The choice is `theme = "Dracula"`, for example, in the same [settings file](#font) as the font. Without it, it is System.
+
 The title bar follows the theme only where Grackle draws it itself, as on GNOME.
 
 ## High contrast
@@ -123,6 +125,8 @@ Files and folders have an icon for their kind. Alt+I shows a list to choose from
 
 Default has the icons of [Lucide](https://lucide.dev), with the colours that [rustyfiles](https://github.com/gelenmedya/rustyfiles) gives them. They are also used where the desktop has no icon theme, and for a file that the theme has no icon for. The icon depends on the name of the file only, so a program without an ending gets the one for unknown files.
 
+The choice is `icon_theme` in the same [settings file](#font) as the font, with the name of the theme's folder, such as `"breeze"`, or `"System"`. Without it, it is Default.
+
 ## Font
 
 The font and its size are the desktop's, and change with them. On GNOME that includes Large Text. Alt+F opens a dialog with two lists to choose others. Each choice is shown in the window at once; Enter keeps it, and Esc goes back. Tab, Left and Right go from one list to the other, and typing goes to the font or the size that begins with it. System, at the top of both lists, is the desktop's.
@@ -134,7 +138,7 @@ font = "Noto Sans"
 font_size = 11
 ```
 
-The size is in points, as in the settings of GNOME and KDE, while Everything has pixels. What isn't in the file is the desktop's. Grackle reads the file when it starts, and leaves everything else in it as it is, with the comments. A file that isn't valid TOML is renamed to `config.broken.toml`; Grackle then uses the defaults, and a dialog tells about it. If the font isn't installed, the desktop's is used.
+The size is in points, as in the settings of GNOME and KDE, while Everything has pixels. A font or size that isn't in the file is the desktop's. Grackle reads the file when it starts, and leaves everything else in it as it is, with the comments. A file that isn't valid TOML is renamed to `config.broken.toml`; Grackle then uses the defaults, and a dialog tells about it. If the font isn't installed, the desktop's is used.
 
 ## Sizes
 
@@ -154,11 +158,11 @@ The daemon lists every file once, under its real path. If `~/Documents` is a lin
 
 ## Search history and window
 
-Grackle remembers the size of its window, and the columns with their widths, in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is. A `state.toml` that Grackle can't understand is renamed to `state.broken.toml`, and Grackle never deletes that one. If it is from an older version, there can be searches in it.
+Grackle remembers the size of its window, and the columns with their widths, in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is. A `state.toml` that Grackle can't understand is renamed to `state.broken.toml`, and Grackle never deletes that one.
 
-It can also remember the last 10 searches, in the file `history` beside that one. This is off by default, because searches can be private, and there is no option for it yet: `keep_history` in `crates/grackle/src/settings.rs` switches it on when Grackle is built.
+It can also remember the last 10 searches, in the file `history` beside that one. This is off by default, because searches can be private, and there is no option for it yet: `search_history_enabled` in `crates/grackle/src/settings.rs` switches it on when Grackle is built.
 
-While the history is off, Grackle deletes that file when it starts. Searches that an older version saved in `state.toml` are removed too.
+While the history is off, Grackle deletes that file when it starts.
 
 With the history on:
 

@@ -4,7 +4,6 @@
 use crate::icons;
 use crate::question;
 use crate::settings::Settings;
-use crate::state::Store;
 use crate::theme::{self, SYSTEM};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -39,7 +38,7 @@ pub fn themes(window: &mut Window, cx: &mut App) {
         system_name: |cx| theme::system_name(cx).into(),
         current: theme::current(cx),
         show: theme::choose,
-        keep: |name, cx| cx.global_mut::<Store>().change(|s| s.theme = name),
+        keep: |name, cx| cx.global_mut::<Settings>().set_theme(name),
     };
     open(choice, window, cx);
 }
@@ -58,7 +57,7 @@ pub fn icons(window: &mut Window, cx: &mut App) {
         system_name: icons::system_name,
         current: icons::current(cx),
         show: icons::choose,
-        keep: |id, cx| cx.global_mut::<Store>().change(|s| s.icon_theme = id),
+        keep: |id, cx| cx.global_mut::<Settings>().set_icon_theme(id),
     };
     open(choice, window, cx);
 }

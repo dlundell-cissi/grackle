@@ -68,7 +68,7 @@ fn main() {
         cx.set_global(settings::Settings::open(settings::path()));
         cx.set_global(undo::History::default());
         let mut store = state::Store::open(state::path());
-        if !cx.global::<settings::Settings>().keep_history {
+        if !cx.global::<settings::Settings>().search_history_enabled {
             store.delete_history();
         }
         cx.set_global(store);
@@ -76,11 +76,11 @@ fn main() {
         view::bind_keys(cx);
         menu::bind_keys(cx);
         icons::init(cx);
-        let icon_theme = cx.global::<state::Store>().state().icon_theme.clone();
-        icons::choose(&icon_theme, cx);
-        let chosen = cx.global::<state::Store>().state().theme.clone();
         let settings = cx.global::<settings::Settings>();
+        let icon_theme = settings.icon_theme.clone().unwrap_or(icons::BUILT_IN.into());
+        let chosen = settings.theme.clone().unwrap_or(theme::SYSTEM.into());
         let (font, high_contrast) = (settings.font.clone(), settings.high_contrast);
+        icons::choose(&icon_theme, cx);
         let theme = theme::follow_system(&chosen, font, high_contrast, cx);
         cx.spawn(async move |cx| {
             theme.await;

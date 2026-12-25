@@ -8,18 +8,18 @@ The names come from voidtools' [INI page](https://www.voidtools.com/support/ever
 
 | Preference | Everything's name | Name in Grackle | Default | Where it is today |
 |---|---|---|---|---|
-| [Theme](#theme) | `theme`, with other values | `theme` | `"System"` | `state.toml`, Alt+T |
-| [Icon theme](#icon-theme) | none | `icon_theme` | `"Default"` | `state.toml`, Alt+I |
+| [Theme](#theme) | `theme`, with other values | `theme` | `"System"` | `config.toml`, Alt+T |
+| [Icon theme](#icon-theme) | none | `icon_theme` | `"Default"` | `config.toml`, Alt+I |
 | [Font](#font) | `font` | `font` | the desktop's | `config.toml`, Alt+F |
 | [Font size](#font-size) | `font_size`, in pixels | `font_size`, in points | the desktop's | `config.toml`, Alt+F |
 | [High contrast](#high-contrast) | none | `high_contrast` | the desktop's | `config.toml`, Alt+C |
 | [Open with a single click](#open-with-a-single-click) | `single_click_open` | `single_click_open` | `0` | only in the code |
 | [Folders first](#folders-first) | `folders_first` | `folders_first` | `0` | only in the code |
 | [Natural sort](#natural-sort) | none | `natural_sort` | `true` | only in the code |
-| [Search history](#search-history) | `search_history_enabled` | `keep_history` | `false` | only in the code |
+| [Search history](#search-history) | `search_history_enabled` | `search_history_enabled` | `false` | only in the code |
 | [Esc closes the window](#esc-closes-the-window) | `esc_action`, with other values | `esc_closes` | `true` | only in the code |
 
-"Only in the code" means a value in `crates/grackle/src/settings.rs`: it isn't read from a file, and changing it takes a new build. `config.toml` is in `$XDG_CONFIG_HOME/grackle`, and `state.toml` in `$XDG_STATE_HOME/grackle`.
+"Only in the code" means a value in `crates/grackle/src/settings.rs`: it isn't read from a file, and changing it takes a new build. `config.toml` is in `$XDG_CONFIG_HOME/grackle`, by default `~/.config/grackle`. A preference that has its default there isn't in the file, except where someone wrote it.
 
 ## Appearance
 
@@ -92,7 +92,7 @@ The pages have no name for it.
 
 Remembers the last 10 searches, for the list at the search entry. It is off by default, because searches can be private; it is off by default in Everything too.
 
-Turning it off has to delete the searches that were saved. Today that happens when Grackle starts, so the window has to call `Store::delete_history` itself. Everything's name is `search_history_enabled`, with 1 for on and 0 for off.
+Turning it off has to delete the searches that were saved. Today that happens when Grackle starts, so the window has to call `Store::delete_history` itself. Everything has 1 for on and 0 for off.
 
 ### Esc closes the window
 
@@ -100,9 +100,9 @@ With `true`, Esc closes the window. With `false`, it clears the search. In both 
 
 The closest name in Everything is `esc_action`, which says what Esc does: 0 nothing, 1 "cancel action", the default. It has no value for clearing the search, and Grackle has none for doing nothing.
 
-## To decide before the window
+## Decided
 
-1. **Two names differ from Everything's.** `keep_history` could become `search_history_enabled`. That is easy now, because it isn't in any file yet. `esc_closes` could become `esc_action`, but then it needs values of Grackle's own.
-2. **Three have no name in Everything**: `icon_theme`, `high_contrast` and `natural_sort`. They can keep the names they have.
-3. **The theme and the icon theme are in `state.toml`**, which isn't meant to be edited. As preferences they belong in `config.toml`; the choices that users have already made would have to move along.
-4. **On and off** are `true` and `false` in Grackle, and 1 and 0 in Everything.
+1. **Everything's name wins where it means the same**, so the search history is `search_history_enabled`. `esc_closes` keeps its own name, because the values of `esc_action` mean something else.
+2. **`icon_theme`, `high_contrast` and `natural_sort` keep their names**, since Everything has none for them.
+3. **All preferences belong in `config.toml`**, also the themes.
+4. **On and off are `true` and `false`**, as is usual in TOML, and not 1 and 0 as in Everything.

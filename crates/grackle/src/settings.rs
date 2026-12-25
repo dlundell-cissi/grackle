@@ -1,8 +1,9 @@
-//! What the user can choose. The font and the contrast have dialogs and are in the settings file; a
-//! Preferences dialog will change the rest, which are always the defaults until then.
+//! What the user can choose. The themes, the font and the contrast have dialogs and are in the settings
+//! file; a Preferences dialog will change the rest, which are always the defaults until then.
 
+use crate::icons::BUILT_IN;
 use crate::state;
-use crate::theme::Font;
+use crate::theme::{Font, SYSTEM};
 use gpui_kit::Global;
 use std::fs;
 use std::io::ErrorKind;
@@ -14,7 +15,7 @@ pub struct Settings {
     pub esc_closes: bool,
     /// Remember the last searches. Off to begin with, because they can be private. When it is off, all that
     /// were saved are deleted (`Store::delete_history`), at the latest at the next start.
-    pub keep_history: bool,
+    pub search_history_enabled: bool,
     /// When folders come before files, with Everything's numbers: 0 when ascending, 1 always, 2 never,
     /// 3 when descending.
     pub folders_first: u8,
@@ -22,6 +23,11 @@ pub struct Settings {
     pub natural_sort: bool,
     /// What opens a file, with Everything's numbers: 0 as on the desktop, 1 a single click, 2 a double click.
     pub single_click_open: u8,
+    /// `theme` in the file, by its name. None is `SYSTEM`, and isn't there.
+    pub theme: Option<String>,
+    /// `icon_theme` in the file: the folder name of the icon theme, or one of the names in icons.rs. None is
+    /// `BUILT_IN`, and isn't there.
+    pub icon_theme: Option<String>,
     /// `font` and `font_size` in the file. The names are Everything's, but the size is in points, as in
     /// the desktop's own settings.
     pub font: Font,
@@ -44,14 +50,16 @@ impl Settings {
     pub fn open(path: Option<PathBuf>) -> Settings {
         let mut problem = None;
         let file = path.as_deref().and_then(|p| read(p, &mut problem)).unwrap_or_default();
-        let bad = |key| eprintln!("grackle: \"{key}\" in the settings is not usable, using the desktop's");
-        let family = file.get(FONT).and_then(|v| {
-            let family = v.as_str();
-            if family.is_none() {
-                bad(FONT);
-            }
-            family.filter(|f| !f.is_empty()).map(String::from)
-        });
+        let bad = |key| eprintln!("grackle: \"{key}\" in the settings is not usable, using the default");
+        let text = |key| {
+            file.get(key).and_then(|v| {
+                let text = v.as_str();
+                if text.is_none() {
+                    bad(key);
+                }
+                text.filter(|t| !t.is_empty()).map(String::from)
+            })
+        };
         let size = file.get(FONT_SIZE).and_then(|v| {
             let size = v.as_float().or(v.as_integer().map(|n| n as f64)).filter(|n| (1. ..=100.).contains(n));
             if size.is_none() {
@@ -67,12 +75,26 @@ impl Settings {
             on
         });
         Settings {
-            font: Font { family, size },
+            theme: text(THEME),
+            icon_theme: text(ICON_THEME),
+            font: Font { family: text(FONT), size },
             high_contrast,
             path,
             problem,
             ..Settings::default()
         }
+    }
+
+    /// Change the theme and save it.
+    pub fn set_theme(&mut self, name: String) {
+        self.theme = Some(name).filter(|n| n != SYSTEM);
+        self.save([(THEME, self.theme.as_deref().map(Value::from))]);
+    }
+
+    /// Change the icon theme and save it.
+    pub fn set_icon_theme(&mut self, id: String) {
+        self.icon_theme = Some(id).filter(|i| i != BUILT_IN);
+        self.save([(ICON_THEME, self.icon_theme.as_deref().map(Value::from))]);
     }
 
     /// Change the font and save it.
@@ -130,10 +152,12 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             esc_closes: true,
-            keep_history: false,
+            search_history_enabled: false,
             folders_first: 0,
             natural_sort: true,
             single_click_open: 0,
+            theme: None,
+            icon_theme: None,
             font: Font::default(),
             high_contrast: None,
             path: None,
@@ -144,6 +168,8 @@ impl Default for Settings {
 
 impl Global for Settings {}
 
+const THEME: &str = "theme";
+const ICON_THEME: &str = "icon_theme";
 const FONT: &str = "font";
 const FONT_SIZE: &str = "font_size";
 const HIGH_CONTRAST: &str = "high_contrast";
@@ -295,6 +321,30 @@ mod tests {
         }
         fs::write(&real, "high_contrast = 1\n").unwrap();
         assert_eq!(open().high_contrast, None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn themes() {
+        let dir = std::env::temp_dir().join(format!("grackle-theme-settings-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        let open = || Settings::open(Some(path.clone()));
+        let text = || fs::read_to_string(&path).unwrap();
+        let some = |s: &str| Some(s.to_string());
+
+        open().set_theme("Dracula".into());
+        open().set_icon_theme("breeze".into());
+        assert_eq!((open().theme, open().icon_theme), (some("Dracula"), some("breeze")));
+        assert_eq!(text(), "theme = \"Dracula\"\nicon_theme = \"breeze\"\n");
+        // System is the default for one, but not for the other
+        open().set_theme(SYSTEM.into());
+        open().set_icon_theme(SYSTEM.into());
+        assert_eq!(text(), "icon_theme = \"System\"\n");
+        open().set_icon_theme(BUILT_IN.into());
+        assert_eq!(text(), "");
+        fs::write(&path, "theme = 3\nicon_theme = \"\"\n").unwrap();
+        assert_eq!((open().theme, open().icon_theme), (None, None));
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -1,11 +1,9 @@
-//! What Grackle remembers between runs: the window, the columns and the themes, and in
+//! What Grackle remembers between runs: the window and the columns, and in
 //! searches.rs the last searches. It isn't meant to be edited;
 //! what the user can choose is in settings.rs.
 
 use crate::columns::{Column, Columns, MIN_WIDTH, Widths};
-use crate::icons::BUILT_IN;
 use crate::searches::Searches;
-use crate::theme::SYSTEM;
 use gpui_kit::Global;
 use std::fmt::Display;
 use std::fs;
@@ -13,9 +11,6 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
-
-/// For a later version that has to convert the file.
-const VERSION: i64 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -25,10 +20,6 @@ pub struct State {
     pub position: Option<(f32, f32)>,
     pub columns: Columns,
     pub widths: Widths,
-    /// The name of the theme.
-    pub theme: String,
-    /// The folder name of the icon theme, or one of the names in icons.rs.
-    pub icon_theme: String,
 }
 
 impl Default for State {
@@ -39,28 +30,19 @@ impl Default for State {
             position: None,
             columns: Columns::default(),
             widths: Widths::default(),
-            theme: SYSTEM.into(),
-            icon_theme: BUILT_IN.into(),
         }
     }
 }
 
 impl State {
     /// Reads each key on its own: a bad one gets its default and a warning. An error means that the text
-    /// isn't TOML at all. Neither quotes the file, because it may be an older one, and the log is no place for
-    /// searches.
+    /// isn't TOML at all.
     fn parse(text: &str, warn: &mut dyn FnMut(&str)) -> Result<State, String> {
         let table: Table = text.parse().map_err(|e: toml::de::Error| {
             let line = e.span().map_or(1, |s| text[..s.start].matches('\n').count() + 1);
             format!("line {line}: {}", e.message())
         })?;
         let mut state = State::default();
-
-        match table.get("version").map(Value::as_integer) {
-            None | Some(Some(VERSION)) => {}
-            Some(Some(_)) => warn("it is from another version of Grackle"),
-            Some(None) => warn("\"version\" is not a number"),
-        }
 
         match table.get("columns") {
             None => {}
@@ -72,18 +54,6 @@ impl State {
                 state.columns = list.iter().filter_map(column).collect();
             }
             Some(_) => warn("\"columns\" is not a list"),
-        }
-
-        match table.get("theme").map(Value::as_str) {
-            None => {}
-            Some(Some(theme)) => state.theme = theme.into(),
-            Some(None) => warn("\"theme\" is not text"),
-        }
-
-        match table.get("icon_theme").map(Value::as_str) {
-            None => {}
-            Some(Some(theme)) => state.icon_theme = theme.into(),
-            Some(None) => warn("\"icon_theme\" is not text"),
         }
 
         let none = Table::new();
@@ -131,12 +101,10 @@ impl State {
         let widths = Column::ALL.into_iter().filter_map(|c| Some((c.key().to_string(), number(self.widths.get(c)?))));
         let rest = Table::from_iter([
             ("columns".to_string(), Value::from(columns)),
-            ("icon_theme".to_string(), Value::from(self.icon_theme.clone())),
-            ("theme".to_string(), Value::from(self.theme.clone())),
             ("widths".to_string(), Table::from_iter(widths).into()),
             ("window".to_string(), window.into()),
         ]);
-        format!("version = {VERSION}\n{rest}")
+        rest.to_string()
     }
 }
 
@@ -154,14 +122,7 @@ impl Store {
     pub fn open(path: Option<PathBuf>) -> Store {
         let state = path.as_deref().and_then(|p| read(p).ok()).unwrap_or_default();
         let searches = Searches::open(path.as_ref().map(|p| p.with_file_name("history")));
-        // the searches used to be in the same file: saving it again leaves them out
-        let text = path.as_deref().and_then(|p| fs::read_to_string(p).ok());
-        let old = text.is_some_and(|t| t.parse::<Table>().is_ok_and(|t| t.contains_key("history")));
-        let mut store = Store { path, state, searches };
-        if old {
-            store.change(|_| {});
-        }
-        store
+        Store { path, state, searches }
     }
 
     pub fn state(&self) -> &State {
@@ -308,13 +269,11 @@ pub mod tests {
         store.change(|s| (s.width, s.height, s.position) = (1200., 700., Some((-30., 40.))));
         store.change(|s| s.columns = [Column::Type, Column::Created].into_iter().collect());
         store.change(|s| s.widths.set(Column::Path, Some(321.)));
-        store.change(|s| s.theme = "Dracula".into());
-        store.change(|s| s.icon_theme = "breeze".into());
         assert_eq!(file.store().state(), store.state());
         assert_eq!(store.state().position, Some((-30., 40.)));
 
         let text = fs::read_to_string(&file.0).unwrap();
-        assert_eq!(text.parse::<Table>().unwrap()["version"].as_integer(), Some(1));
+        assert!(text.parse::<Table>().is_ok());
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(fs::metadata(&file.0).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read_dir(file.0.parent().unwrap()).unwrap().count(), 1, "a temporary file is left");
@@ -329,7 +288,7 @@ pub mod tests {
 
     #[test]
     fn corrupt_file() {
-        for (name, content) in [("corrupt", &b"version = 1\nhistory = [\"a"[..]), ("binary", b"\xff\xfe\0")] {
+        for (name, content) in [("corrupt", &b"history = [\"a"[..]), ("binary", b"\xff\xfe\0")] {
             let file = TempFile::with(name, content);
             let mut store = file.store();
             assert_eq!(store.state(), &State::default());
@@ -348,8 +307,8 @@ pub mod tests {
             );
             assert_eq!(fs::read(&aside).unwrap(), content);
         }
-        let error = State::parse("history = [\"secret\", oops]", &mut |_| {}).unwrap_err();
-        assert!(error.starts_with("line 1: ") && !error.contains("secret"), "{error}");
+        let error = State::parse("columns = []\nwidth = [1, oops]", &mut |_| {}).unwrap_err();
+        assert!(error.starts_with("line 2: "), "{error}");
     }
 
     #[test]
@@ -364,7 +323,7 @@ pub mod tests {
 
     #[test]
     fn one_bad_value() {
-        let good = "version = 1\ncolumns = [\"type\"]\nlater = true\n[window]\nwidth = 800\nheight = 500.5\nx = 1\ny = 2\n";
+        let good = "columns = [\"type\"]\nlater = true\n[window]\nwidth = 800\nheight = 500.5\nx = 1\ny = 2\n";
         let (all, warnings) = parse(good);
         assert_eq!((all.width, all.height, all.position), (800., 500.5, Some((1., 2.))));
         assert_eq!(warnings, [""; 0], "unknown keys are ignored");
@@ -405,14 +364,11 @@ pub mod tests {
                 },
             ),
             ("[\"type\"]", "[\"type\", \"colour\", 3]", all.clone()),
-            ("version = 1", "version = \"one\"", all.clone()),
-            ("version = 1", "theme = 3", all.clone()),
-            ("version = 1", "icon_theme = 3", all.clone()),
         ] {
             let (state, warnings) = parse(&good.replace(from, to));
             assert_eq!((state, warnings.len()), (expected, 1), "{to}");
         }
-        assert_eq!(parse("window = 1\ntheme = \"a\"").0.theme, "a");
+        assert_eq!(parse("window = 1\ncolumns = []").0.columns, [].into_iter().collect());
     }
 
     #[test]
@@ -427,19 +383,10 @@ pub mod tests {
     fn two_windows() {
         let file = TempFile::new("two");
         let (mut a, mut b) = (file.store(), file.store());
-        a.change(|s| s.theme = "a".into());
+        a.change(|s| s.widths.set(Column::Path, Some(321.)));
         b.change(|s| s.height = 500.);
         a.change(|s| s.width = 700.);
-        assert_eq!((a.state().theme.as_str(), a.state().height), ("a", 500.));
+        assert_eq!((a.state().widths.get(Column::Path), a.state().height), (Some(321.), 500.));
         assert_eq!(file.store().state(), a.state());
-    }
-
-    #[test]
-    fn searches_leave_an_older_file() {
-        let file = TempFile::with("older", "version = 1\nhistory = [\"secret\"]\ntheme = \"Dracula\"\n");
-        let store = file.store();
-        assert_eq!((store.state().theme.as_str(), store.history().len()), ("Dracula", 0));
-        let text = fs::read_to_string(&file.0).unwrap();
-        assert!(!text.contains("secret") && !text.contains("history") && text.contains("Dracula"), "{text}");
     }
 }

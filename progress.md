@@ -235,6 +235,11 @@ What has been done, oldest first. The newest step goes at the end.
    - Where Everything has no name, or other values, the document says so instead of making one up. Five have a direct match, two have one with other values, and three have none.
    - It ends with what to decide before the window, such as whether `keep_history` gets Everything's name.
 
+48. **The settings are ready for the Preferences window.** `keep_history` is now `search_history_enabled`, as in Everything; it is still only in the code. The theme and the icon theme are in `config.toml` with the font, and no longer in `state.toml`, which isn't meant to be edited.
+   - Nothing in the window takes older files into account any more, since nobody else uses Grackle yet. A theme that was chosen before has to be chosen again, searches in an old `state.toml` are no longer cleaned out, and `state.toml` and `history` have no version number.
+   - The defaults, System for the theme and Default for the icons, aren't written to the file, as with the font.
+   - `docs/preferences.md` has the decisions.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.
