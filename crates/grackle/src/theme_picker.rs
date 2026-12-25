@@ -127,7 +127,11 @@ impl Render for Picker {
                 .when(chosen, |d| d.bg(c.row_focused))
                 .when(!chosen, |d| d.hover(|s| s.bg(c.row_hover)))
                 .on_click(cx.listener(move |this, _, _, cx| this.show(ix, cx)))
-                .child(this.names[ix].clone())
+                .child(match this.names[ix].as_ref() {
+                    // it can change while the dialog is open
+                    theme::SYSTEM => format!("{} ({})", theme::SYSTEM, theme::system_name(cx)).into(),
+                    _ => this.names[ix].clone(),
+                })
         };
         let c = theme::colors(cx);
         let list = uniform_list(

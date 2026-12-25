@@ -177,6 +177,12 @@ What has been done, oldest first. The newest step goes at the end.
    - The font is the first thing in a settings file, `$XDG_CONFIG_HOME/grackle/config.toml`. It is TOML, like `state.toml`; the names `font` and `font_size` are those of Everything 1.5. What is System isn't in the file. Everything counts pixels; Grackle counts points, because the desktops do. Saving changes only these two and keeps comments (`toml_edit`, which was in the build already), and a link to a file elsewhere stays a link.
    - A `config.toml` with a mistake is renamed to `config.broken.toml`, as with the state, and Grackle starts with the defaults. An older broken file isn't replaced; the new one gets a number, because the user wrote it. gpui-kit's alert dialog tells what is wrong, in which line, and the new name. A value that can't be used, such as a size of -3, only gets its default and a line in the log.
    - Tried in nested sessions, KDE on X11 and GNOME on Wayland, with a small settings portal in place of the desktop's own.
+37. **The System theme has the desktop's own colours.** Before, only light or dark and the accent colour came from the desktop, and the rest was made up.
+   - On KDE they are those of the colour scheme, which its portal tells. They change live when another scheme is chosen. A scheme counts as dark if its lists are, whatever else the desktop says. Without a chosen scheme they are Breeze's.
+   - GNOME doesn't tell its colours, so libadwaita's are in the code, light and dark, with the accent colour from the portal. Other desktops with GNOME's settings get them too, because GTK programs look like that there.
+   - Without either, System is the same as `gpui-kit`. The list on Alt+T shows it: System (KDE), System (GNOME) or System (gpui-kit).
+   - All themes now go through the same few main colours (`Palette`), and what is hard to read is made stronger, also in a colour scheme.
+   - Tried in nested sessions: KDE on X11 with its real portal and four settings of the scheme, GNOME on Wayland with a small portal in place of its own, and without a portal.
 
 ## Later
 

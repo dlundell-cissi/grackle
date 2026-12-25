@@ -8,7 +8,7 @@ The window needs the daemon, `grackle-indexd`, to be installed and running: see 
 cargo run --release -p grackle
 ```
 
-Grackle follows the desktop's light or dark style, accent colour, font and font size through xdg-desktop-portal, also while it is running. Without a portal it is dark with a blue accent.
+Grackle has the colours of KDE's colour scheme or of GNOME, and the desktop's font and font size. They come through xdg-desktop-portal, also while it is running. Without a portal it has the dark colours of gpui-kit.
 
 ## Keys
 
@@ -99,7 +99,7 @@ Folders come before files when the order is ascending, like in Everything, and n
 
 ## Themes
 
-Grackle looks like the desktop: light or dark, with its accent colour. That is the theme System. Alt+T shows a list with others. Each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
+Grackle looks like the desktop. That is the theme System: on KDE it has the colour scheme, and on GNOME the light or dark colours of GNOME's own programs with the accent colour. Where the desktop has the settings of neither, System is the same as `gpui-kit`. The list says which one it is. Alt+T shows a list with others. Each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
 
 `gpui-kit` has the colours of the [library](https://github.com/longbridge/gpui-kit) that draws the window, light or dark like the desktop. The rest come from the same project, except Dracula, which comes from [Dracula for Zed](https://github.com/dracula/zed). The font is chosen on its own, see below. Where the colours of a theme are hard to read, Grackle makes them a little stronger.
 
