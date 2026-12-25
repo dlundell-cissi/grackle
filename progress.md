@@ -215,6 +215,22 @@ What has been done, oldest first. The newest step goes at the end.
    - Checked by counting the different pictures of a window while a dialog opens: 8 or 9 normally, and 2 with reduced motion, before and after. Tried in nested sessions, KDE with its real portal and GNOME with a small portal in place of its own, also with the setting changed while Grackle ran.
    - Middle-click paste and a double click on the title bar don't follow the desktop, also as decided.
 
+44. **A link to a folder is a folder**, in searches and in the results. `~/Downloads` as a link had a file's icon and stood among the files, and searching through it showed the real paths.
+   - The daemon tells that a link leads to a folder, so the icon, the date, the order, `folder:` and `file:` are all right. It follows links in its index and with the rights of the user who asks, never on the disk as root. This needs the new daemon; the saved index is made anew once.
+   - What is behind a link is shown under the path that was typed. If the real path is in the search too, that one is shown.
+   - `/home/me/Downloads` without a slash at the end finds what is in there as well, as it does for other folders. It has to be the whole name.
+   - The question before deleting folders says that links go without what they lead to.
+   - A test with a second user makes links to folders that the user can't read, and asks in every way for what is in there. It found that `empty:` told whether a closed folder has anything in it, which it always did, also without links. Fixed.
+   - Links that go round end, and each file has one row. Rows behind `loop -> ..` showed the real paths; now they are as typed.
+   - The window looked up links on the disk, so one to a network share that doesn't answer would have stopped the search. It no longer touches shares, and what the index knows of one that is away is found through a link too. Tried with a mount that never answers.
+   - Not done: sorting by path goes by the real paths, and a search for `/home/me/` doesn't go into the links in there.
+   - Tried in nested sessions, KDE and GNOME, both on Wayland.
+
+45. **A path that begins with `/` counts from the root.** `/data/` also found everything in `/home/me/data/`, so a small folder at the root drowned in the results. In Everything, `C:\` in front does the same. `data/` or `*/data/*` finds the folder anywhere. This is in the daemon, so it needs a new one.
+   - `/bin/` is a link to `/usr/bin` on many systems, and now shows its files under `/bin/`.
+
+46. **Sorting by path** goes by the Path column, then by name. It compared whole paths and put all folders before all files, so the column wasn't in order, and the files in `/data` came after every folder on the disk. Folders still come first within each folder. This is in the daemon too.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

@@ -20,7 +20,7 @@ impl Question {
             _ => format!("Delete {} items permanently?", text::thousands(paths.len() as u64)),
         };
         let detail = if folders {
-            "Folders are deleted with everything in them. This can't be undone."
+            "Folders are deleted with everything in them, but links without what they lead to. This can't be undone."
         } else {
             "This can't be undone."
         };

@@ -1,6 +1,7 @@
 //! The columns of the results: which there are, which are shown, and what the daemon can't tell about
 //! a file.
 
+use crate::links;
 use crate::theme::Sizes;
 use grackle_index::Sort;
 use std::path::Path;
@@ -170,10 +171,14 @@ pub struct Dates {
 }
 
 impl Dates {
-    /// Asks the disk, which can take long on a network share. Of a link it is the link's own dates, as
-    /// the daemon does it too.
+    /// Asks the disk, which can take long on a network share. Of a link it is the link's own dates,
+    /// unless it leads to a folder, as the daemon does it too.
     pub fn read(path: &Path) -> Dates {
-        let Ok(meta) = path.symlink_metadata() else { return Dates::default() };
+        // where a link leads to a share that doesn't answer, the other rows would wait for it
+        let folder = (!links::is_remote(path)).then(|| path.metadata().ok()).flatten().filter(|m| m.is_dir());
+        let Some(meta) = folder.or_else(|| path.symlink_metadata().ok()) else {
+            return Dates::default();
+        };
         let seconds = |time: std::io::Result<SystemTime>| match time.map(|t| t.duration_since(UNIX_EPOCH)) {
             Ok(Ok(after)) => after.as_secs() as i64,
             Ok(Err(before)) => -(before.duration().as_secs_f64().ceil() as i64),
@@ -232,7 +237,17 @@ mod tests {
             file.set_times(std::fs::FileTimes::new().set_accessed(accessed)).unwrap();
             assert_eq!(Dates::read(&path).accessed, seconds);
         }
+        let link = path.with_extension("link");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_ne!(Dates::read(&link).accessed, -5, "a link to a file");
         std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let at = UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        let folder = std::fs::File::open(&path).unwrap();
+        folder.set_times(std::fs::FileTimes::new().set_accessed(at)).unwrap();
+        assert_eq!(Dates::read(&link).accessed, 1000, "a link to a folder");
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::remove_file(&link).unwrap();
         assert_eq!(Dates::read(&path), Dates::default());
     }
 }

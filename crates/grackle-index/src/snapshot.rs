@@ -12,7 +12,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 const MAGIC: &[u8; 8] = b"GRCKIDX\0";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 struct W<T: Write>(T);
 
@@ -118,6 +118,11 @@ pub fn save(ix: &Index, path: &Path) -> io::Result<()> {
             w.u32(a.id)?;
         }
     }
+    w.u64(ix.links.len() as u64)?;
+    for (&id, link) in &ix.links {
+        w.u32(id)?;
+        w.bytes(link)?;
+    }
     w.u64(ix.gone as u64)?;
     w.0.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     std::fs::rename(&tmp, path)
@@ -190,6 +195,11 @@ pub fn load(path: &Path) -> io::Result<Index> {
         }
         acls.insert(id, v.into_boxed_slice());
     }
+    let nlinks = r.u64()?;
+    let mut links = std::collections::HashMap::new();
+    for _ in 0..nlinks.min(n) {
+        links.insert(r.u32()?, r.bytes(libc::PATH_MAX as u64)?.into_boxed_slice());
+    }
     let gone = r.u64()? as usize;
 
     // every link and offset must point inside the index, or searches would panic later
@@ -204,11 +214,16 @@ pub fn load(path: &Path) -> io::Result<Index> {
     if roots.len() as u64 != nroots || roots.iter().any(|&x| x as u64 >= n) || acls.keys().any(|&x| x as u64 >= n) {
         return Err(bad("root or ACL out of range"));
     }
+    // `Index::folder` starts at the folder that a link is in
+    if links.keys().any(|&x| entries.get(x as usize).is_none_or(|e| e.parent == NO_PARENT)) {
+        return Err(bad("link out of range"));
+    }
     Ok(Index {
         entries,
         names,
         lower,
         acls,
+        links,
         roots,
         gone,
         epoch: 0,

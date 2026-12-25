@@ -88,7 +88,7 @@ pub enum Sort {
 pub struct Order {
     pub sort: Sort,
     pub desc: bool,
-    /// Folders come before everything else, also when descending.
+    /// Folders come before everything else, also when descending. By path, this holds in each folder.
     pub folders_first: bool,
     /// Numbers in names count as numbers: 3, 20, 100.
     pub natural: bool,
@@ -98,6 +98,31 @@ impl Order {
     fn text(&self, a: &[u8], b: &[u8]) -> std::cmp::Ordering {
         if self.natural { natural(a, b) } else { a.cmp(b) }
     }
+
+    /// Folder by folder, so that `/a/b` comes before `/a-b`.
+    fn path(&self, a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+        let (mut a, mut b) = (a.split(|&c| c == b'/'), b.split(|&c| c == b'/'));
+        loop {
+            let order = match (a.next(), b.next()) {
+                (Some(a), Some(b)) => self.text(a, b),
+                (None, None) => return std::cmp::Ordering::Equal,
+                (a, b) => return a.is_some().cmp(&b.is_some()),
+            };
+            if order.is_ne() {
+                return order;
+            }
+        }
+    }
+}
+
+/// Where the folders of some hits come when sorted by path, so that sorting the hits only compares
+/// numbers and names. Empty for every other order.
+#[derive(Default)]
+struct Places {
+    /// By folder.
+    folders: Vec<u32>,
+    /// A root has no folder in the index: by the root itself.
+    roots: std::collections::HashMap<u32, u32>,
 }
 
 /// Like `cmp`, but digits that follow each other are one number, however long it is.
@@ -204,6 +229,9 @@ fn above(root: &Path, cred: &Cred) -> (bool, bool) {
 /// every other search waiting too.
 const BLOCK: usize = 128 << 10;
 
+/// How many links one path can go through, as in the kernel. It also ends those that go round.
+const MAX_LINKS: usize = 40;
+
 /// Start the threads that searches run on, while there is certainly room for them.
 pub fn start_threads() {
     let _ = rayon::ThreadPoolBuilder::new().build_global();
@@ -272,7 +300,7 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
             let viewer = cred.map(|c| ix.viewer(c));
             hits.extend(
                 found.into_iter()
-                    .filter(|&(i, bits)| ix.shows(i, viewer.as_ref()) && q.matches(&ix, i, Some(bits)) == Some(true))
+                    .filter(|&(i, bits)| ix.shows(i, viewer.as_ref()) && q.matches(&ix, i, viewer.as_ref(), Some(bits)) == Some(true))
                     .map(|(i, _)| i),
             );
         }
@@ -288,6 +316,8 @@ pub struct Index {
     lower: Vec<u8>,
     /// Directories that carry a POSIX ACL (rare): their entries, for the permission filter.
     pub acls: std::collections::HashMap<u32, Box<[AclEntry]>>,
+    /// Where the symbolic links say they lead, as it is written in them.
+    pub links: std::collections::HashMap<u32, Box<[u8]>>,
     roots: Vec<u32>,
     pub gone: usize,
     /// Changes when the whole index is replaced; entry ids from an older epoch are meaningless.
@@ -396,6 +426,7 @@ impl Index {
         while let Some(x) = stack.pop() {
             stack.extend(self.children(x));
             self.entries[x as usize].kind = Kind::Gone;
+            self.links.remove(&x);
             self.gone += 1;
         }
     }
@@ -466,9 +497,73 @@ impl Index {
         }
     }
 
+    /// May the viewer know what is in this folder? That it has nothing in it is an answer too.
+    pub(crate) fn lists(&self, dir: u32, viewer: Option<&Viewer>) -> bool {
+        let e = &self.entries[dir as usize];
+        viewer.is_none_or(|v| v.cred.uid == 0 || v.cred.can((e.mode, e.uid, e.gid), self.acls.get(&dir).map(|a| &a[..]), 4))
+    }
+
     /// Still there, and visible (to anyone, without a viewer)?
     pub fn shows(&self, i: u32, viewer: Option<&Viewer>) -> bool {
         self.entries[i as usize].kind != Kind::Gone && viewer.is_none_or(|v| self.visible(i, v))
+    }
+
+    /// The folder that `i` is, or that it leads to if it is a link. Links are followed in the index,
+    /// not on the disk, where the daemon would look with root's eyes. If there is anything on the way
+    /// that the viewer can't see, the answer is the same as if it weren't there.
+    pub fn folder(&self, i: u32, viewer: Option<&Viewer>) -> Option<u32> {
+        let kind = |i: u32| self.entries[i as usize].kind;
+        match kind(i) {
+            Kind::Dir => return Some(i),
+            Kind::Symlink => {}
+            _ => return None,
+        }
+        let find_root = |path: &[u8]| self.root_id(Path::new(OsStr::from_bytes(path)));
+        // where the search is: its path, and its entry if there is one. Above a root there may be none.
+        let parent = self.entries[i as usize].parent;
+        let (mut path, mut at) = (self.path(parent), Some(parent));
+        let mut todo: Vec<&[u8]> = Vec::new(); // the next one is at the end
+        let mut link = Some(i);
+        for _ in 0..=MAX_LINKS {
+            let Some(l) = link.take() else {
+                return at.filter(|&d| kind(d) == Kind::Dir && self.shows(d, viewer));
+            };
+            let target = self.links.get(&l)?;
+            if target.starts_with(b"/") {
+                path = b"/".to_vec();
+                at = find_root(&path);
+            }
+            todo.extend(target.split(|&b| b == b'/').rev().filter(|p| !p.is_empty() && *p != b"."));
+            while let Some(part) = todo.pop() {
+                if part == b".." {
+                    at.filter(|&d| kind(d) == Kind::Dir && self.shows(d, viewer))?;
+                    path.truncate(memchr::memrchr(b'/', &path)?.max(1));
+                    at = self.lookup(Path::new(OsStr::from_bytes(&path)));
+                    continue;
+                }
+                let (before, len) = (at, path.len());
+                if !path.ends_with(b"/") {
+                    path.push(b'/');
+                }
+                path.extend_from_slice(part);
+                at = find_root(&path).or_else(|| self.child(before?, part));
+                if let Some(l) = at.filter(|&l| kind(l) == Kind::Symlink) {
+                    if !self.shows(l, viewer) {
+                        return None;
+                    }
+                    path.truncate(len);
+                    (at, link) = (before, Some(l));
+                    break;
+                }
+            }
+        }
+        None
+    }
+
+    /// `folder` for the links among `hits` that lead to one.
+    fn folders(&self, hits: &[u32], viewer: Option<&Viewer>) -> std::collections::HashMap<u32, u32> {
+        let links = hits.par_iter().filter(|&&i| self.entries[i as usize].kind == Kind::Symlink);
+        links.filter_map(|&i| Some((i, self.folder(i, viewer)?))).collect()
     }
 
     /// The entries of a block that match, and those that depend on what is in the file.
@@ -480,7 +575,7 @@ impl Index {
                 if cancel.load(std::sync::atomic::Ordering::Relaxed) || self.entries[i as usize].kind == Kind::Gone {
                     return None;
                 }
-                let sure = q.matches(self, i, None);
+                let sure = q.matches(self, i, viewer.as_ref(), None);
                 (sure != Some(false) && self.shows(i, viewer.as_ref())).then_some((i, sure.is_some()))
             })
             .partition(|&(_, sure)| sure);
@@ -532,6 +627,9 @@ impl Index {
             (d.atime, d.btime) = (e.atime, e.btime);
             if let Some(a) = src.acls.get(&s) {
                 self.acls.insert(id, a.clone());
+            }
+            if let Some(l) = src.links.get(&s) {
+                self.links.insert(id, l.clone());
             }
             stack.extend(src.children(s).map(|c| (c, id)));
         }
@@ -606,33 +704,24 @@ impl Index {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return (Vec::new(), 0);
         }
-        self.rank(hits, q, &Order { sort, desc, ..Default::default() }, top)
+        self.rank(hits, q, &Order { sort, desc, ..Default::default() }, cred, top)
     }
 
     /// Put the hits of `filter` in order, as `search_top` promises.
-    pub fn rank(&self, mut hits: Vec<u32>, q: &Query, order: &Order, top: Option<usize>) -> (Vec<u32>, usize) {
-        let Order { sort, desc, .. } = *order;
-        let cmp = self.order(q, order);
+    pub fn rank(&self, mut hits: Vec<u32>, q: &Query, order: &Order, cred: Option<&Cred>, top: Option<usize>) -> (Vec<u32>, usize) {
+        let links = self.links_for(order, &hits, cred);
+        let places = self.places(order, &hits);
+        let cmp = self.order(q, order, &links, &places);
         match top {
-            // ponytail: Path keys allocate per comparison, and dupes regroup everything; both keep the full sort
-            Some(k) if k < hits.len() && sort != Sort::Path && q.dupe.is_none() => {
+            // dupes regroup everything, which needs the full sort
+            Some(k) if k < hits.len() && q.dupe.is_none() => {
                 hits.select_nth_unstable_by(k, &cmp);
                 hits[..k].par_sort_unstable_by(&cmp);
                 return (hits, k);
             }
             _ => {}
         }
-        if sort == Sort::Path {
-            let group = |i: u32| (!self.boosted(q, i), order.folders_first && self.entries[i as usize].kind != Kind::Dir);
-            let mut keyed: Vec<_> = hits.par_iter().map(|&i| (group(i), self.lpath(i), i)).collect();
-            keyed.par_sort_unstable_by(|a, b| {
-                let base = order.text(&a.1, &b.1).then(a.2.cmp(&b.2));
-                a.0.cmp(&b.0).then(if desc { base.reverse() } else { base })
-            });
-            hits = keyed.into_iter().map(|(_, _, i)| i).collect();
-        } else {
-            hits.par_sort_unstable_by(&cmp);
-        }
+        hits.par_sort_unstable_by(&cmp);
         if let Some(d) = q.dupe {
             hits = self.dupes(hits, d);
         }
@@ -641,8 +730,55 @@ impl Index {
     }
 
     /// Finish the order `search_top` left partial: pass the unsorted tail.
-    pub fn sort_rest(&self, tail: &mut [u32], q: &Query, order: &Order) {
-        tail.par_sort_unstable_by(self.order(q, order));
+    pub fn sort_rest(&self, tail: &mut [u32], q: &Query, order: &Order, cred: Option<&Cred>) {
+        let links = self.links_for(order, tail, cred);
+        let places = self.places(order, tail);
+        tail.par_sort_unstable_by(self.order(q, order, &links, &places));
+    }
+
+    fn places(&self, order: &Order, hits: &[u32]) -> Places {
+        let mut places = Places::default();
+        if order.sort != Sort::Path {
+            return places;
+        }
+        places.folders = vec![0; self.entries.len()];
+        // each folder once, and each root
+        let mut paths = Vec::new();
+        for &i in hits {
+            let parent = self.entries[i as usize].parent;
+            if parent == NO_PARENT {
+                let path = self.lname(i);
+                paths.push((path[..memchr::memrchr(b'/', path).unwrap_or(0)].to_vec(), i, true));
+            } else if std::mem::replace(&mut places.folders[parent as usize], 1) == 0 {
+                paths.push((Vec::new(), parent, false));
+            }
+        }
+        paths.par_iter_mut().filter(|p| !p.2).for_each(|p| {
+            p.0 = self.lpath(p.1);
+            // `/` has one part, like the others have one for each folder
+            if p.0 == b"/" {
+                p.0.clear();
+            }
+        });
+        paths.par_sort_unstable_by(|a, b| order.path(&a.0, &b.0));
+        let mut place = 0;
+        for (n, (path, i, root)) in paths.iter().enumerate() {
+            place += u32::from(n > 0 && paths[n - 1].0 != *path);
+            if *root {
+                places.roots.insert(*i, place);
+            } else {
+                places.folders[*i as usize] = place;
+            }
+        }
+        places
+    }
+
+    /// The links that have to be sorted as folders, if `order` makes a difference between the two.
+    fn links_for(&self, order: &Order, hits: &[u32], cred: Option<&Cred>) -> std::collections::HashMap<u32, u32> {
+        if !order.folders_first && matches!(order.sort, Sort::Name | Sort::Path) {
+            return Default::default();
+        }
+        self.folders(hits, cred.map(|c| self.viewer(c)).as_ref())
     }
 
     /// Typed a type (`.deb`, `excel`): those rank first, each part keeping the chosen order.
@@ -651,19 +787,41 @@ impl Index {
     }
 
     /// Result order as one total comparator, so a partial sort and a full one agree.
-    fn order<'a>(&'a self, q: &'a Query, order: &'a Order) -> impl Fn(&u32, &u32) -> std::cmp::Ordering + Sync + 'a {
-        let file = |i: u32| self.entries[i as usize].kind != Kind::Dir;
+    /// `links` lead to folders, and count as those.
+    fn order<'a>(
+        &'a self,
+        q: &'a Query,
+        order: &'a Order,
+        links: &'a std::collections::HashMap<u32, u32>,
+        places: &'a Places,
+    ) -> impl Fn(&u32, &u32) -> std::cmp::Ordering + Sync + 'a {
+        let real = |i: u32| if self.entries[i as usize].kind == Kind::Symlink { *links.get(&i).unwrap_or(&i) } else { i };
+        let entry = move |i: u32| &self.entries[real(i) as usize];
+        let ext = move |i: u32| if real(i) == i { self.ext(i) } else { None };
+        let file = move |i: u32| entry(i).kind != Kind::Dir;
+        let place = move |i: u32| match self.entries[i as usize].parent {
+            _ if order.sort != Sort::Path => 0,
+            NO_PARENT => places.roots[&i],
+            parent => places.folders[parent as usize],
+        };
+        // a root's name is its whole path
+        let name = move |i: u32| {
+            let name = self.lname(i);
+            if self.entries[i as usize].parent == NO_PARENT { &name[memchr::memrchr(b'/', name).map_or(0, |at| at + 1)..] } else { name }
+        };
         move |&a, &b| {
             let base = match order.sort {
                 Sort::Name => order.text(self.lname(a), self.lname(b)),
-                Sort::Size => self.entries[a as usize].size.cmp(&self.entries[b as usize].size),
-                Sort::Mtime => self.entries[a as usize].mtime.cmp(&self.entries[b as usize].mtime),
-                Sort::Ext => self.ext(a).cmp(&self.ext(b)).then_with(|| order.text(self.lname(a), self.lname(b))),
-                Sort::Path => order.text(&self.lpath(a), &self.lpath(b)),
+                Sort::Size => entry(a).size.cmp(&entry(b).size),
+                Sort::Mtime => entry(a).mtime.cmp(&entry(b).mtime),
+                Sort::Ext => ext(a).cmp(&ext(b)).then_with(|| order.text(self.lname(a), self.lname(b))),
+                Sort::Path => order.text(name(a), name(b)),
             }
             .then(a.cmp(&b));
             let folders = if order.folders_first { file(a).cmp(&file(b)) } else { std::cmp::Ordering::Equal };
-            self.boosted(q, b).cmp(&self.boosted(q, a)).then(folders).then(if order.desc { base.reverse() } else { base })
+            let place = place(a).cmp(&place(b));
+            let turn = |o: std::cmp::Ordering| if order.desc { o.reverse() } else { o };
+            self.boosted(q, b).cmp(&self.boosted(q, a)).then(turn(place)).then(folders).then(turn(base))
         }
     }
 

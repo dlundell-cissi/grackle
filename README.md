@@ -97,7 +97,7 @@ A right click on the column headers opens a menu to show or hide columns: Path, 
 - Name and Path share the width that the others leave. In a narrow window the others shrink before those two get too small.
 - A column that was made wider or narrower keeps that width, and so do the ones to its left. If the columns get too wide for the window, there is a scroll bar below them. A double click on the edge gives the column the width that fits again.
 
-Folders come before files when the order is ascending, like in Everything, and numbers in names count as numbers: `3.mp3`, `20.mp3`, `100.mp3`. The search service has to be as new as the window for this. `folders_first` and `natural_sort` in `crates/grackle/src/settings.rs` change it, until there are options.
+Folders come before files when the order is ascending, like in Everything. Sorted by path, the results go folder by folder, and this holds in each of them. Numbers in names also count as numbers: `3.mp3`, `20.mp3`, `100.mp3`. The search service has to be as new as the window for this. `folders_first` and `natural_sort` in `crates/grackle/src/settings.rs` change it, until there are options.
 
 ## Themes
 
@@ -142,9 +142,15 @@ Sizes are decimal: 1 KB is 1000 bytes, 1 MB is 1000 KB, and so on. This goes for
 
 The daemon itself counts in 1024s, so Grackle turns the units into bytes before it sends a search. The named sizes, such as `size:large`, are the daemon's own and still binary.
 
+## Paths
+
+A word with a `/` in it is looked for in the whole path. If it begins with `/`, the path has to begin with it: `/data/` finds what is in the folder `data` at the root, and not in `/home/me/data/`. `/home/me/Doc` finds everything that begins like that, `Documents` as well as `Docs-old`. To find a folder anywhere, leave out the first slash, as in `data/`, or write `*/data/*`.
+
 ## Linked folders
 
-The daemon lists every file once, under its real path. If `~/Documents` is a link to another folder, `path:/home/me/Documents/` also finds what is in that folder. For this, Grackle adds the real path before it sends a search. The results show the real paths. It works for whole folders in an absolute path, also with `under:` and `parent:`, but not in a `regex:`.
+A link to a folder is treated as a folder. It has a folder's icon and date, is sorted with the folders, and is found with `folder:` and not with `file:`. That needs a folder that is in the index and that you can see; other links are shown as files.
+
+The daemon lists every file once, under its real path. If `~/Documents` is a link to another folder, `/home/me/Documents` and `/home/me/Documents/` also find what is in that folder, and the results show it as `/home/me/Documents/…`. For this, Grackle adds the real path before it sends a search. It works for absolute paths, also with `path:`, `under:` and `parent:`, but not in a `regex:`. Only links in the path you type count: a search for `/home/me/` doesn't go into the links in there. Links on a network share itself aren't followed, so that a share that doesn't answer can't stop a search. Sorting by path goes by the real paths.
 
 ## Search history and window
 

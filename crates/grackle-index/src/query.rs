@@ -2,7 +2,8 @@
 //! Everything-style query language.
 //!
 //! `a b` AND, `a|b` OR (binds tighter than AND), `!a` NOT, `"a b"` literal with spaces.
-//! Wildcards `*` `?` match the whole name. A term containing `/` matches the full path.
+//! Wildcards `*` `?` match the whole name. A term containing `/` matches the full path,
+//! from its start if the term begins with `/`.
 //! Modifiers: `case:` `nocase:` `regex:` `path:` `file:` `folder:` `ext:a;b` `size:` `dm:`,
 //! macros `audio:` `video:` `pic:` `doc:` `zip:` `exe:` `diagram:` `cad:` `gis:` `data:` `cert:` `lib:` `code:` `font:`, `parent:/dir` (direct
 //! children), `under:/dir` (everything below), `depth:2` `depth:<3`, `empty:` (empty folders),
@@ -13,7 +14,7 @@
 //! Ranges: `size:>1gb` `size:1mb..10mb` `size:empty|tiny|small|medium|large|huge|gigantic`,
 //! `dm:today|yesterday|thisweek|thismonth|thisyear|last<N><day|week|month|year>s|2026|2026-10|2026-10-25`.
 
-use crate::{Index, Kind};
+use crate::{Index, Kind, Viewer};
 use jiff::civil::Date;
 use jiff::tz::{AmbiguousOffset, TimeZone};
 use jiff::{ToSpan, ZonedDateTime};
@@ -120,18 +121,21 @@ enum Leaf {
 #[allow(clippy::large_enum_variant)]
 enum Pat {
     Sub(Finder<'static>, bool),
+    /// A path from the root on.
+    Start(Vec<u8>, bool),
     Glob(Vec<u8>, bool),
     Re(Regex),
 }
 
 impl Pat {
     fn case(&self) -> bool {
-        !matches!(self, Pat::Sub(_, false) | Pat::Glob(_, false))
+        !matches!(self, Pat::Sub(_, false) | Pat::Start(_, false) | Pat::Glob(_, false))
     }
 
     fn is_match(&self, s: &[u8]) -> bool {
         match self {
             Pat::Sub(f, _) => f.find(s).is_some(),
+            Pat::Start(p, _) => s.starts_with(p),
             Pat::Glob(p, _) => glob(p, s),
             Pat::Re(r) => r.is_match(s),
         }
@@ -164,8 +168,8 @@ impl Query {
 
     /// `read`: which of `contents` are in the file, one bit each. None = not read yet; the answer is
     /// then None too if it depends on that.
-    pub(crate) fn matches(&self, ix: &Index, i: u32, read: Option<u64>) -> Option<bool> {
-        eval(&self.root, ix, i, read)
+    pub(crate) fn matches(&self, ix: &Index, i: u32, viewer: Option<&Viewer>, read: Option<u64>) -> Option<bool> {
+        eval(&self.root, ix, i, viewer, read)
     }
 }
 
@@ -242,12 +246,12 @@ fn cost(n: &Node) -> u8 {
     }
 }
 
-fn eval(n: &Node, ix: &Index, i: u32, read: Option<u64>) -> Option<bool> {
+fn eval(n: &Node, ix: &Index, i: u32, viewer: Option<&Viewer>, read: Option<u64>) -> Option<bool> {
     // the first child that says `stop` decides; else an unknown one leaves it open
     let first = |v: &[Node], stop: bool| {
         let mut all = Some(!stop);
         for n in v {
-            match eval(n, ix, i, read) {
+            match eval(n, ix, i, viewer, read) {
                 Some(b) if b == stop => return Some(stop),
                 Some(_) => {}
                 None => all = None,
@@ -258,27 +262,33 @@ fn eval(n: &Node, ix: &Index, i: u32, read: Option<u64>) -> Option<bool> {
     match n {
         Node::All(v) => first(v, false),
         Node::Any(v) => first(v, true),
-        Node::Not(n) => eval(n, ix, i, read).map(|b| !b),
+        Node::Not(n) => eval(n, ix, i, viewer, read).map(|b| !b),
         Node::Leaf(l) => {
             let e = &ix.entries[i as usize];
+            // a link to a folder counts as that folder, with its dates
+            let folder = || ix.folder(i, viewer);
+            let dated = || folder().map_or(e, |f| &ix.entries[f as usize]);
             Some(match l {
                 Leaf::Name(p) => p.is_match(if p.case() { ix.name(i) } else { ix.lname(i) }),
                 Leaf::Path(p) => p.is_match(&if p.case() { ix.path(i) } else { ix.lpath(i) }),
-                Leaf::Ext(list) => ix.ext(i).is_some_and(|x| list.iter().any(|l| l == x)),
-                Leaf::Size(lo, hi) => e.kind != Kind::Dir && (*lo..*hi).contains(&(e.size as i64)),
-                Leaf::Mtime(lo, hi) => (*lo..*hi).contains(&e.mtime),
-                Leaf::Created(lo, hi) => e.btime != 0 && (*lo..*hi).contains(&e.btime),
-                Leaf::Accessed(lo, hi) => (*lo..*hi).contains(&e.atime),
+                Leaf::Ext(list) => ix.ext(i).is_some_and(|x| list.iter().any(|l| l == x)) && folder().is_none(),
+                Leaf::Size(lo, hi) => (*lo..*hi).contains(&(e.size as i64)) && folder().is_none(),
+                Leaf::Mtime(lo, hi) => (*lo..*hi).contains(&dated().mtime),
+                Leaf::Created(lo, hi) => {
+                    let btime = dated().btime;
+                    btime != 0 && (*lo..*hi).contains(&btime)
+                }
+                Leaf::Accessed(lo, hi) => (*lo..*hi).contains(&dated().atime),
                 Leaf::Len(lo, hi) => {
                     let n = ix.name(i);
                     let chars = std::str::from_utf8(n).map_or(n.len(), |s| s.chars().count());
                     (*lo..*hi).contains(&(chars as i64))
                 }
-                Leaf::Folder(want) => (e.kind == Kind::Dir) == *want,
+                Leaf::Folder(want) => folder().is_some() == *want,
                 Leaf::Parent(p) => e.parent != crate::NO_PARENT && ix.lpath(e.parent) == *p,
                 Leaf::Under(p) => ix.lpath(i).starts_with(p),
                 Leaf::Depth(lo, hi) => (*lo..*hi).contains(&(ix.depth(i) as i64)),
-                Leaf::EmptyDir => e.kind == Kind::Dir && ix.children(i).next().is_none(),
+                Leaf::EmptyDir => folder().is_some_and(|f| ix.lists(f, viewer) && ix.children(f).next().is_none()),
                 Leaf::Content(n) => {
                     if e.kind != Kind::File || e.size > CONTENT_MAX {
                         false
@@ -541,6 +551,8 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
             let p = if case { t.to_string() } else { t.to_lowercase() };
             if p.contains(['*', '?']) {
                 Pat::Glob(p.into_bytes(), case)
+            } else if p.starts_with('/') {
+                Pat::Start(p.into_bytes(), case)
             } else {
                 Pat::Sub(Finder::new(p.as_bytes()).into_owned(), case)
             }
@@ -783,6 +795,15 @@ mod tests {
         assert_eq!(names(&ix, "").len(), ix.len());
         assert_eq!(names(&ix, "parent:/home/alex file:"), ["my file.txt", "notes.txt", "Photo.JPG"]);
         assert_eq!(names(&ix, "under:/home/alex/ ext:rs"), ["main.rs"]);
+        // a slash in front is the root
+        assert_eq!(names(&ix, "/home/alex/proj"), ["main.rs", "proj"]);
+        assert_eq!(names(&ix, "/HOME/alex/pr file:"), ["main.rs"]);
+        for q in ["/alex", "/alex/", "path:/alex/", "case:/Home", "!/ho /home", "/proj/*", "\"/alex/my file\""] {
+            assert_eq!(names(&ix, q).len(), 0, "{q}");
+        }
+        assert_eq!(names(&ix, "alex/proj/").len(), 1);
+        assert_eq!(names(&ix, "*/proj/*"), ["main.rs"], "anywhere");
+        assert_eq!(names(&ix, "/").len(), ix.len());
         assert_eq!(names(&ix, "under:/home/al").len(), 0, "under: is a folder, not a prefix");
         assert_eq!(names(&ix, "parent:/").len(), 2);
         assert_eq!(names(&ix, "notes ext:"), ["notes.txt"], "empty value is ignored, not match-nothing");
@@ -964,13 +985,13 @@ mod tests {
         let none = std::sync::atomic::AtomicBool::new(false);
         for qs in ["", ".txt", "excel"] {
             let q = Query::parse(qs).unwrap();
-            for sort in [Sort::Name, Sort::Size, Sort::Mtime, Sort::Ext] {
+            for sort in [Sort::Name, Sort::Path, Sort::Size, Sort::Mtime, Sort::Ext] {
                 for desc in [false, true] {
                     let full = ix.search(&q, sort, desc, None);
                     for top in 0..full.len() {
                         let (mut hits, sorted) = ix.search_top(&q, sort, desc, None, Some(top), &none);
                         assert_eq!(hits[..sorted], full[..sorted], "{qs:?} {sort:?} {desc} top {top}");
-                        ix.sort_rest(&mut hits[sorted..], &q, &Order { sort, desc, ..Default::default() });
+                        ix.sort_rest(&mut hits[sorted..], &q, &Order { sort, desc, ..Default::default() }, None);
                         assert_eq!(hits, full, "{qs:?} {sort:?} {desc} top {top} rest");
                     }
                 }
@@ -978,6 +999,48 @@ mod tests {
         }
         let (hits, _) = ix.search_top(&Query::parse("").unwrap(), Sort::Name, false, None, None, &std::sync::atomic::AtomicBool::new(true));
         assert!(hits.is_empty(), "cancelled");
+    }
+
+    /// By the folder that a hit is in, then by name, with folders first in each folder.
+    #[test]
+    fn sorting_by_path() {
+        let mut ix = Index::default();
+        let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
+        let dir = |ix: &mut Index, parent, name: &str| ix.push(parent, name.as_bytes(), Kind::Dir, 0, 0, 0o755, 0, 0);
+        let file = |ix: &mut Index, parent, name: &str| ix.push(parent, name.as_bytes(), Kind::File, 0, 0, 0o644, 0, 0);
+        let home = dir(&mut ix, root, "home");
+        let me = dir(&mut ix, home, "me");
+        let old = dir(&mut ix, home, "me-old");
+        let data = dir(&mut ix, root, "Data");
+        let sub = dir(&mut ix, me, "sub");
+        for (parent, name) in [(sub, "s"), (old, "o"), (me, "10"), (me, "9"), (data, "d2"), (data, "d1"), (root, "a")] {
+            file(&mut ix, parent, name);
+        }
+        // a disk with an index of its own
+        let disk = ix.push(NO_PARENT, b"/home/disk", Kind::Dir, 0, 0, 0o755, 0, 0);
+        file(&mut ix, disk, "f");
+        let q = Query::parse("").unwrap();
+        let all: Vec<u32> = (0..ix.len() as u32).collect();
+        let sorted = |desc, folders_first| {
+            let order = Order { sort: Sort::Path, desc, folders_first, natural: true };
+            let (hits, _) = ix.rank(all.clone(), &q, &order, None, None);
+            for top in 1..all.len() {
+                let (mut part, n) = ix.rank(all.clone(), &q, &order, None, Some(top));
+                ix.sort_rest(&mut part[n..], &q, &order, None);
+                assert_eq!(part, hits, "{order:?} top {top}");
+            }
+            hits.into_iter().map(|i| String::from_utf8_lossy(&ix.path(i)).into_owned()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(
+            sorted(false, true),
+            "/ /Data /home /a /Data/d1 /Data/d2 /home/disk /home/me /home/me-old /home/disk/f \
+             /home/me/sub /home/me/9 /home/me/10 /home/me/sub/s /home/me-old/o"
+        );
+        assert_eq!(
+            sorted(true, false),
+            "/home/me-old/o /home/me/sub/s /home/me/sub /home/me/10 /home/me/9 /home/disk/f \
+             /home/me-old /home/me /home/disk /Data/d2 /Data/d1 /home /Data /a /"
+        );
     }
 
     #[test]
@@ -993,11 +1056,11 @@ mod tests {
         let q = Query::parse("").unwrap();
         let all: Vec<u32> = (1..ix.len() as u32).collect();
         let sorted = |order: Order| {
-            let (hits, _) = ix.rank(all.clone(), &q, &order, None);
+            let (hits, _) = ix.rank(all.clone(), &q, &order, None, None);
             // a partial sort must agree
             for top in [1, 4, 8] {
-                let (mut part, n) = ix.rank(all.clone(), &q, &order, Some(top));
-                ix.sort_rest(&mut part[n..], &q, &order);
+                let (mut part, n) = ix.rank(all.clone(), &q, &order, None, Some(top));
+                ix.sort_rest(&mut part[n..], &q, &order, None);
                 assert_eq!(part, hits, "{order:?} top {top}");
             }
             hits.into_iter().map(|i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect::<Vec<_>>()

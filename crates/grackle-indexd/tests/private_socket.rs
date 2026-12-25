@@ -426,6 +426,114 @@ fn root_only_files_never_match() {
     assert_eq!(names(&d.search("content:needle")), "group.txt open.txt secret.txt");
 }
 
+/// A user makes links to folders that they can't read. Nothing they can ask tells more than the disk
+/// does: not what is in there, and where the way there is closed, not even that it exists.
+#[test]
+fn links_open_no_folders() {
+    use std::os::unix::fs::{PermissionsExt, chown, symlink};
+    if !in_namespace("links_open_no_folders") {
+        return;
+    }
+    let f = Folder::new("links", &[]);
+    let dir = f.0.join("files");
+    let at = |path: &str| dir.join(path);
+    let mode = |path: &str, mode: u32| std::fs::set_permissions(at(path), std::fs::Permissions::from_mode(mode)).unwrap();
+    for folder in ["mine", "open/inside", "locked/deep", "vault/hidden/deep", "other", "bare"] {
+        std::fs::create_dir_all(at(folder)).unwrap();
+    }
+    for file in ["open/inside/treasure-0", "locked/treasure-1", "locked/deep/treasure-2", "vault/hidden/treasure-3", "vault/hidden/deep/treasure-4"] {
+        std::fs::write(at(file), "treasure").unwrap();
+    }
+    for (target, link) in [
+        ("open", "mine/to-open"),
+        ("locked", "mine/to-locked"),
+        ("locked/deep", "mine/to-deep"),
+        ("vault/hidden", "mine/to-hidden"),
+        ("vault/absent", "mine/to-absent"), // as long as the one before
+        ("vault/hidden/../../open", "mine/by-hidden"),
+        ("vault/absent/../../open", "mine/by-absent"),
+        ("mine/to-hidden", "mine/to-to-hidden"),
+        ("mine/to-hidden/deep", "mine/to-hidden-deep"),
+        ("vault/way", "mine/to-way"),
+        ("bare", "mine/to-bare"),
+        ("open", "vault/way"),
+        ("open", "other/to-open"),
+    ] {
+        symlink(at(target), at(link)).unwrap();
+    }
+    chown(at("mine"), Some(USER), Some(USER)).unwrap();
+    // closed itself; closed above; a folder whose names can't be listed
+    for folder in ["locked", "vault", "bare"] {
+        mode(folder, 0o700);
+    }
+    mode("other", 0o711);
+
+    let d = Daemon::start_as_service(&f.0, &[]);
+    d.search("open");
+    let root = dir.to_str().unwrap();
+    let ask_as_user = |q: &str, sort: &str| {
+        let line = serde_json::json!({"q": q.replace('~', root), "sort": sort, "folders_first": true, "limit": 100}).to_string();
+        let r = ask(&connect_as_user(&d.sock), &line).unwrap();
+        assert_eq!(r.error, None, "{q}");
+        assert_eq!(r.total, r.hits.len(), "{q}: the total tells of hidden ones");
+        r
+    };
+    let paths = |q: &str| {
+        let mut v: Vec<_> = ask_as_user(q, "name").hits.into_iter().map(|h| h.path.replace(root, "~")).collect();
+        v.sort();
+        v.join(" ")
+    };
+    // root sees them, so they are in the index
+    assert_eq!(d.search("treasure").len(), 5);
+    for q in ["treasure", "content:treasure", "file: treasure", "regex:treasure-[0-9]", "~/ treasure"] {
+        assert_eq!(paths(q), "~/open/inside/treasure-0", "{q}");
+    }
+    // by the link, by where it leads, and both, as the window asks
+    for (link, target) in [
+        ("to-locked", "locked"),
+        ("to-deep", "locked/deep"),
+        ("to-hidden", "vault/hidden"),
+        ("to-to-hidden", "vault/hidden"),
+        ("to-hidden-deep", "vault/hidden/deep"),
+        ("to-bare", "bare"),
+    ] {
+        for q in [
+            format!("~/mine/{link}/"),
+            format!("~/{target}/"),
+            format!("<\"path:~/mine/{link}/\"|\"path:~/{target}/\">"),
+            format!("under:~/mine/{link}"),
+            format!("under:~/{target}"),
+            format!("parent:~/mine/{link}"),
+            format!("parent:~/{target}"),
+        ] {
+            let r = ask_as_user(&q, "name");
+            assert_eq!((r.total, r.bytes), (0, 0), "{q}");
+        }
+    }
+    // what can be read is still found
+    assert_eq!(paths("under:~/open treasure"), "~/open/inside/treasure-0");
+    // `ls` shows that these are folders, but not where they are closed above
+    assert_eq!(paths("folder: under:~/mine"), "~/mine/to-bare ~/mine/to-locked ~/mine/to-open");
+    // hidden and absent give the same answer, whatever is asked
+    for (hidden, absent) in [("to-hidden", "to-absent"), ("by-hidden", "by-absent")] {
+        for filter in ["", "folder:", "file:", "empty:", "!empty:", "size:>0", "size:<9999", "dm:today", "dc:today", "da:today"] {
+            let hit = |name: &str| {
+                let r = ask_as_user(&format!("{filter} under:~/mine {name}"), "mtime");
+                let h: Vec<_> = r.hits.iter().filter(|h| h.path.ends_with(&format!("/{name}"))).map(|h| (h.dir, h.size)).collect();
+                assert!(h.iter().all(|h| !h.0), "{filter} {name}");
+                (h, r.bytes)
+            };
+            assert_eq!(hit(hidden), hit(absent), "{filter}");
+        }
+    }
+    // a link in a closed folder is no way either, and one in a folder that can't be listed has no name
+    assert_eq!(paths("to-way folder:"), "");
+    assert_eq!(paths("under:~/other"), "");
+    // not even that nothing is in there
+    assert_eq!(paths("empty:"), "");
+    assert_eq!(names(&d.search("empty: bare")), "bare to-bare", "root may know");
+}
+
 /// More hits than are written at a time, and than fit in the socket: whole, in order, and not in
 /// the way of others while they aren't read.
 #[test]

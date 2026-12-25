@@ -125,6 +125,8 @@ pub struct Meta {
     gid: u32,
     /// Directories only (files' ACLs are read when `content:` needs them).
     acl: Option<Box<[AclEntry]>>,
+    /// Symbolic links only: what they say.
+    link: Option<Box<[u8]>>,
 }
 
 impl From<&Metadata> for Meta {
@@ -139,6 +141,7 @@ impl From<&Metadata> for Meta {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_secs() as i64),
             acl: None,
+            link: None,
             mode: m.mode(),
             uid: m.uid(),
             gid: m.gid(),
@@ -170,6 +173,10 @@ fn update(ix: &mut Index, id: u32, m: &Meta) {
     match &m.acl {
         Some(a) => ix.acls.insert(id, a.clone()),
         None => ix.acls.remove(&id),
+    };
+    match &m.link {
+        Some(l) => ix.links.insert(id, l.clone()),
+        None => ix.links.remove(&id),
     };
 }
 
@@ -211,10 +218,17 @@ pub fn read_acl(p: &Path) -> Option<Box<[AclEntry]>> {
     Some(v.into())
 }
 
+/// Only what the link says. Nothing is looked up there.
+fn read_link(path: &Path) -> Option<Box<[u8]>> {
+    std::fs::read_link(path).ok().map(|l| l.into_os_string().into_encoded_bytes().into())
+}
+
 fn meta_of(m: &Metadata, path: &Path) -> Meta {
     let mut meta: Meta = m.into();
     if m.is_dir() {
         meta.acl = read_acl(path);
+    } else if m.is_symlink() {
+        meta.link = read_link(path);
     }
     meta
 }
@@ -293,7 +307,11 @@ fn list_dir(base: &Base, path: PathBuf, id: u32, dev: u64, excludes: &[PathBuf],
         if m.is_dir() && (m.dev() != dev || excluded(&path.join(e.file_name()), excludes)) {
             continue;
         }
-        items.push((e.file_name(), kind(m.file_type()), (&m).into()));
+        let mut meta: Meta = (&m).into();
+        if m.is_symlink() {
+            meta.link = read_link(&e.path()); // through the open folder too
+        }
+        items.push((e.file_name(), kind(m.file_type()), meta));
     }
     Listing { id, path, meta: Some(meta), items }
 }
@@ -652,6 +670,126 @@ mod tests {
         fs::set_permissions(d.join("a"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         let l = list_dir(&base, d.join("a"), 1, fs::metadata(&d).unwrap().dev(), &[], true);
         assert_eq!(l.meta.unwrap().mode & 0o777, 0o700);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// They are followed in the index, and only as far as the viewer can see.
+    #[test]
+    fn links_to_folders() {
+        use std::os::unix::fs::symlink;
+        let d = std::env::temp_dir().join(format!("grackle-links-to-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for dir in ["real/deep", "private/inside", "disk/files", "empty"] {
+            fs::create_dir_all(d.join(dir)).unwrap();
+        }
+        fs::write(d.join("real/file.txt"), "x").unwrap();
+        for (target, link) in [
+            ("real", "a-link"),
+            ("a-link/deep", "b-through"),
+            ("a-link", "c-again"),
+            ("./real//deep/../", "d-dots"),
+            ("empty", "e.d"),
+            ("real/file.txt", "f-file"),
+            ("missing", "g-broken"),
+            ("missing/../real", "h-broken"),
+            ("j-round", "i-round"),
+            ("i-round", "j-round"),
+            ("private/inside", "k-private"),
+            ("private/inside/../../real", "l-private"),
+            ("private/nothing/../../real", "m-private"),
+            ("private/link", "n-private"),
+        ] {
+            symlink(target, d.join(link)).unwrap();
+        }
+        symlink("../real", d.join("private/link")).unwrap();
+        symlink(d.join("real"), d.join("o-absolute")).unwrap();
+        symlink(d.join("disk/files"), d.join("p-disk")).unwrap();
+        fs::set_permissions(d.join("private"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+
+        // two disks, one of them in a folder of the other
+        let mut ix = Index::default();
+        scan(&mut ix, &d, &[d.join("disk/files")]).unwrap();
+        scan(&mut ix, &d.join("disk/files"), &[]).unwrap();
+        let me = fs::metadata(&d).unwrap().uid();
+        let find = |ix: &Index, q: &str, uid: u32| {
+            let cred = crate::Cred { uid, gids: vec![uid] };
+            let hits = ix.search(&Query::parse(q).unwrap(), Sort::Name, false, Some(&cred));
+            let letter = |&i: &u32| (ix.entries[i as usize].kind == Kind::Symlink).then(|| ix.name(i)[0] as char);
+            hits.iter().filter_map(letter).collect::<String>()
+        };
+        assert_eq!(find(&ix, "folder:", me), "abcdekllnop", "the second l is private/link");
+        assert_eq!(find(&ix, "folder:", 4242), "abcdeop", "nothing tells what is in private");
+        assert_eq!(find(&ix, "file:", me), "fghijm");
+        assert_eq!(find(&ix, "empty:", me), "bekp");
+        assert_eq!(find(&ix, "ext:d", me), "", "a folder has no extension");
+        assert_eq!(find(&ix, "size:>0", me), "fghijm", "and no size");
+        // another folder takes the place of the one that was there
+        fs::remove_dir(d.join("empty")).unwrap();
+        reconcile(&mut ix, &d.join("empty"), false, &[]);
+        assert_eq!(find(&ix, "folder: e.d", me), "");
+        fs::create_dir(d.join("empty")).unwrap();
+        reconcile(&mut ix, &d.join("empty"), true, &[]);
+        assert_eq!(find(&ix, "folder: e.d", me), "e");
+        // the saved index has them too
+        let file = d.join("index.bin");
+        crate::snapshot::save(&ix, &file).unwrap();
+        assert_eq!(find(&crate::snapshot::load(&file).unwrap(), "folder: -", me), "abcdklnop");
+
+        // in the results they are among the folders, with a folder's date
+        let old = fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000));
+        fs::File::open(d.join("empty")).unwrap().set_times(old).unwrap();
+        reconcile(&mut ix, &d.join("empty"), false, &[]);
+        let q = Query::parse("e.d|f-file|file.txt|deep").unwrap();
+        let sorted = |sort, folders_first| {
+            let order = crate::Order { sort, folders_first, ..Default::default() };
+            let (hits, _) = ix.rank(ix.search(&q, Sort::Name, false, None), &q, &order, None, None);
+            hits.iter().map(|&i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(sorted(Sort::Name, false), "deep e.d f-file file.txt");
+        assert_eq!(sorted(Sort::Path, true), "e.d f-file deep file.txt");
+        assert!(sorted(Sort::Mtime, false).starts_with("e.d "));
+        assert_eq!(find(&ix, "dm:<1971", me), "e");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Links into another disk and into a share, which stay folders while the share is away.
+    #[test]
+    fn links_to_other_disks_and_shares() {
+        use std::os::unix::fs::symlink;
+        let d = std::env::temp_dir().join(format!("grackle-links-share-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for dir in ["home", "disk/Music", "nas/Photos/2026"] {
+            fs::create_dir_all(d.join(dir)).unwrap();
+        }
+        for (target, link) in [
+            ("disk", "a-root"),
+            ("disk/Music", "b-inside"),
+            ("nas/Photos", "c-share"),
+            ("nas/Photos/2026/../../Photos", "d-dots"),
+            ("nas/Videos", "e-missing"),
+            ("other/Photos", "f-not-indexed"),
+        ] {
+            symlink(d.join(target), d.join("home").join(link)).unwrap();
+        }
+        symlink("../../../home/b-inside", d.join("nas/Photos/2026/g-back")).unwrap();
+        let mut ix = Index::default();
+        scan(&mut ix, &d.join("home"), &[]).unwrap();
+        scan(&mut ix, &d.join("disk"), &[]).unwrap();
+        let folders = |ix: &Index| {
+            let hits = ix.search(&Query::parse("folder: -").unwrap(), Sort::Name, false, None);
+            let links = hits.iter().filter(|&&i| ix.entries[i as usize].kind == Kind::Symlink);
+            links.map(|&i| ix.name(i)[0] as char).collect::<String>()
+        };
+        assert_eq!(folders(&ix), "ab", "the share was never listed");
+        let mut share = Index::default();
+        scan_share(&mut share, &d.join("nas"), &[]).unwrap();
+        ix.graft(&share, share.root_id(&d.join("nas")).unwrap());
+        // offline: nothing of it is on the disk, and nobody looks there
+        fs::remove_dir_all(d.join("nas")).unwrap();
+        assert_eq!(folders(&ix), "abcdg");
+        // unplugged, and taken out of fstab
+        assert!(ix.remove_root(&d.join("disk")) && ix.remove_root(&d.join("nas")));
+        assert_eq!(folders(&ix), "");
         fs::remove_dir_all(&d).unwrap();
     }
 

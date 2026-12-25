@@ -81,10 +81,12 @@ impl Conn {
     }
 
     /// Sizes in `req` are decimal, and `req` stays as it was typed; only what is sent has them in
-    /// bytes. After `Error::Down`, drop the connection.
+    /// bytes. Files behind a linked folder come back with the path that was typed. After
+    /// `Error::Down`, drop the connection.
     pub fn ask(&mut self, req: &Request, progress: &Progress) -> Result<Response, Error> {
+        let (q, links) = links::add_real_paths(&units::sizes_to_bytes(&req.q));
         let req = Request {
-            q: links::add_real_paths(&units::sizes_to_bytes(&req.q)),
+            q,
             progress: true,
             ..req.clone()
         };
@@ -94,14 +96,17 @@ impl Conn {
             progress.set(p.progress);
             reply = self.read_line().map_err(|_| Error::Down)?;
         }
-        let resp: Response = serde_json::from_slice(&reply).map_err(|e| Error::Query(format!("Unexpected answer from the search service: {e}")))?;
+        let mut resp: Response = serde_json::from_slice(&reply).map_err(|e| Error::Query(format!("Unexpected answer from the search service: {e}")))?;
         // `error` is set while indexing too, so this check comes first
         if resp.indexing {
             return Err(Error::Indexing);
         }
         match resp.error {
             Some(e) => Err(Error::Query(e)),
-            None => Ok(resp),
+            None => {
+                resp.hits.iter_mut().for_each(|h| links.as_typed(&mut h.path));
+                Ok(resp)
+            }
         }
     }
 
@@ -169,6 +174,11 @@ pub mod tests {
 
     impl Daemon {
         pub fn start(name: &str, files: &[(&str, usize)]) -> Daemon {
+            Self::start_with(name, files, |_| {})
+        }
+
+        /// `prepare` gets the folder before it is indexed.
+        pub fn start_with(name: &str, files: &[(&str, usize)], prepare: impl FnOnce(&Path)) -> Daemon {
             // cargo only offers a binary's path to tests in its own package, so ask for it
             let mut build = Command::new(env!("CARGO"));
             build.args(["build", "--quiet", "--locked", "-p", "grackle-indexd", "--message-format=json"]);
@@ -191,6 +201,7 @@ pub mod tests {
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, vec![b'x'; *size]).unwrap();
             }
+            prepare(&dir.join("files"));
             let child = Command::new(exe)
                 .arg("--no-watch")
                 .env("GRACKLE_ROOT", dir.join("files"))

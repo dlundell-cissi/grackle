@@ -47,6 +47,7 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
   - It is killed when the search is done or cancelled. The search keeps its slot until the process is gone. If the daemon isn't allowed to kill it, the closed pipes make it end by itself.
   - When root itself asks, the helper stays root, with only the capability to read every file.
 - **The index is let go** between blocks of entries, and while files are read or a reply is sent. A slow search or client no longer keeps the others waiting. `search_with` became `filter` and `rank` for this.
+- **`empty:`** only finds folders that the user can list. Kestrel's also tells of a folder that is closed to the user whether there is anything in it.
 - **Limits** on the length and nesting of a query, on `regex:` and `content:` terms, on years, and on searches at once per user (`slots.rs`). They are listed in [docs/protocol.md](docs/protocol.md#connection-limits).
 - **Replies** are written in parts of 1,000 hits, and a client that doesn't read is hung up on (the time limit was only tried by hand).
 - **Without a free thread**, a connection is refused, or a search answers that it is too busy. The daemon used to end (only tried by hand).
@@ -58,6 +59,12 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
 
 - **Folders first and natural sort**: the request fields `folders_first` and `natural`. The sort order and direction became one `Order`, which `rank`, `sort_rest` and the key of a page take. Without the two fields the order is Kestrel's. With them, sorting 2.4 million files by name took 134 ms instead of 118.
 
+- **Links to folders** count as folders: in `dir`, the filters and the sort order. The index has the text of every symbolic link for that (`Index::links`), and `Index::folder` follows it in the index. Asking the disk would be easier, but the daemon would do that as root, and tell any user whether a hidden folder exists. `matches`, `rank` and `sort_rest` need to know who asks because of this. On 2.65 million files, everything with folders first took 256 ms instead of 178, `file:` 299 instead of 173, and `lib` 33 instead of 27. Sorting by name without folders first costs no more.
+
+- **A path that begins with `/` counts from the root.** In Kestrel, `/me/` also finds everything in `/home/me/`.
+
+- **Sorting by path goes by the folder, then by the name.** Kestrel compares whole paths, which mixes the files of a folder with those of its subfolders, and with folders first it put every folder on the disk before the first file. The folders are sorted once (`Index::places`), so this is also faster.
+
 ## Removed from the daemon
 
 - **The HTTP interface** (`--http`, `http.rs`). It was a network service in a root process, and the systemd unit blocked it anyway.
@@ -66,7 +73,7 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
 - **Best Match**: the sort order `relevance`, the request field `prefer` and the example `rank.rs`. Grackle's window never asked for them. A typed file type, such as `.deb` or `excel`, still comes first in every order.
 - **The status of network shares**: the request and response field `shares`. Nothing in Grackle showed it, and the log says the same. The shares are still indexed.
 - **Colour tags**: `tag:`, and reading the `user.chimera.tags` attribute of every file. Grackle can't set tags, so it only found those from Kestrel.
-- The saved index has version 2, because it no longer holds tags. An index from before is ignored and made anew.
+- The saved index has version 3: it no longer holds tags, and has the text of links. An index from before is ignored and made anew.
 
 ## Left out
 

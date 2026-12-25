@@ -617,7 +617,7 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, 
     }
     // scrolled past the sorted head: finish the sort once
     if want.is_none_or(|w| w > found.sorted) && found.sorted < found.hits.len() {
-        ix.sort_rest(&mut found.hits[found.sorted..], &found.q, &req.order());
+        ix.sort_rest(&mut found.hits[found.sorted..], &found.q, &req.order(), Some(cred));
         found.sorted = found.hits.len();
     }
     // only the first request of a query shows the total size; page fetches skip the pass
@@ -647,12 +647,14 @@ fn send_hits(out: &mut impl Write, ix: &RwLock<Index>, found: &Found, req: &Requ
                 if std::mem::replace(&mut comma, true) {
                     buf.push(b',');
                 }
-                let e = &ix.entries[i as usize];
+                // a link to a folder is shown as that folder, but where the link is
+                let folder = ix.folder(i, Some(&viewer));
+                let e = &ix.entries[folder.unwrap_or(i) as usize];
                 let hit = Hit {
                     path: String::from_utf8_lossy(&ix.path(i)).into_owned(),
                     size: e.size,
                     mtime: e.mtime,
-                    dir: e.kind == Kind::Dir,
+                    dir: folder.is_some(),
                 };
                 serde_json::to_writer(&mut buf, &hit)?;
             }
@@ -790,7 +792,7 @@ fn search_unless_hung_up(
             if ix.epoch != epoch {
                 continue;
             }
-            let (hits, sorted) = ix.rank(hits, &q, &req.order(), top);
+            let (hits, sorted) = ix.rank(hits, &q, &req.order(), Some(cred), top);
             remember_hits(cred, &req.q, &ix, &hits);
             break (key, hits, sorted);
         };

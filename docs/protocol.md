@@ -80,7 +80,7 @@ At a connection limit, `connect()` still succeeds and the daemon closes the sock
 | `q` | string | **required** | The query, see [Query language](#query-language). An empty string matches everything. |
 | `sort` | string | `"name"` | `name`, `path`, `size`, `mtime` or `ext`. Lowercase only. |
 | `desc` | bool | `false` | Reverse the order. |
-| `folders_first` | bool | `false` | Folders before everything else, also with `desc`. |
+| `folders_first` | bool | `false` | Folders before everything else, also with `desc`. With `path`, this holds within each folder. |
 | `natural` | bool | `false` | Numbers in names and paths count as numbers: 3, 20, 100. |
 | `offset` | integer ≥ 0 | `0` | Hits to skip. |
 | `limit` | integer ≥ 0 or `null` | `null` | Most hits to return. `null` returns all of them; `0` returns only the totals. |
@@ -94,6 +94,7 @@ Unknown fields are ignored. Only `limit` accepts `null`. A wrong type, a negativ
 ### Sort order
 
 - `name`, `path` and `ext` compare lowercased text by its bytes. This is not locale collation: `item10` sorts before `item2`, and `ä` sorts after `z`.
+- `path` goes by the folder that a hit is in, then by its name. A folder comes right before its subfolders: `/a`, `/a/b`, `/a-b`.
 - If the query contains a typed file type such as `.deb` or `excel`, files of that type come first in every sort order, also with `desc`.
 - A `dupe:` query is ordered by duplicate group. `sort` then only decides the order inside a group.
 
@@ -118,13 +119,14 @@ Treat a missing field as its empty value, and ignore fields you don't know.
 | Field | Type | Meaning |
 |---|---|---|
 | `path` | string | Absolute path. |
-| `size` | integer | Apparent size in bytes. For a folder this is the folder's own inode size (often 4096), not its contents. For a symlink it is the length of the link. |
-| `mtime` | integer | Modification time, Unix seconds. Show `0` as unknown. |
-| `dir` | bool | `true` for a folder. |
+| `size` | integer | Apparent size in bytes. For a folder this is the folder's own inode size (often 4096), not its contents. For a symlink it is the length of the link, or if it leads to a folder, that folder's size. |
+| `mtime` | integer | Modification time, Unix seconds. Show `0` as unknown. For a symlink to a folder it is the folder's. |
+| `dir` | bool | `true` for a folder, and for a symlink that leads to one, see below. |
 
 What to watch for:
 
-- **`dir: false` doesn't mean regular file.** It also covers symlinks, sockets, pipes and devices. Use `lstat` if it matters.
+- **`dir: false` doesn't mean regular file.** It also covers symlinks to files, sockets, pipes and devices. Use `lstat` if it matters.
+- **`dir: true` can be a symlink.** One that leads to a folder counts as that folder in `folder:`, `file:`, `size:`, `ext:`, `empty:`, the dates and the sort order. `path` is where the link is. The daemon follows links in its index, not on the disk, and only through what the user can see. A link to a folder that isn't indexed has `dir: false`.
 - **Names that aren't valid UTF-8 are damaged in transit.** Bad bytes become U+FFFD (`�`), and the resulting path can't be opened. Show such a hit, but expect opening it to fail.
 - **A hit is a snapshot.** The file may be gone, or unreadable, by the time the user clicks it.
 - **Names are untrusted text.** They can contain newlines and control characters. Escape them for display, and pass paths as arguments, never through a shell.
@@ -200,7 +202,8 @@ The daemon parses `q`. A client normally passes the user's text through unchange
 | `<a b>\|c` | `<` and `>` group terms |
 | `"a b"` | a literal space |
 | `*.rs`, `img?.png` | wildcards, against the **whole** name |
-| `src/main` | the full path, because the term contains `/` |
+| `src/main` | anywhere in the full path, because the term contains `/` |
+| `/home/me/Doc` | the full path from its start, because the term begins with `/`. This also holds after `path:`. `*/src/*` finds a folder anywhere |
 
 Plain terms match anywhere in the name and ignore case, including outside ASCII (`É` matches `é`).
 
@@ -220,7 +223,7 @@ Bare `pdf`, `word`, `excel`, `spreadsheet`, `powerpoint` and `presentation` also
 | `parent:/dir` | directly inside this folder |
 | `under:/dir` | anywhere below this folder, not the folder itself; ignores case |
 | `depth:2`, `len:<9` | folder depth; name length in characters |
-| `empty:` | empty folders |
+| `empty:` | empty folders, of those that the user can list |
 | `content:text` | file contents; **slow**, see [Searching in files](#searching-in-files) |
 | `dupe:`, `sizedupe:`, `namesizedupe:` | same name, same size, or both |
 | `audio:` `video:` `pic:` `doc:` `zip:` `exe:` `lib:` `code:` `font:` `diagram:` `cad:` `gis:` `data:` `cert:` | files of that kind; the extensions are in `macro_exts` in `query.rs` |
@@ -232,7 +235,7 @@ Dates are `today`, `yesterday`, `thisweek`, `thismonth`, `thisyear`, `last7days`
 Details that surprise people:
 
 - Units in `size:` are binary, but a plain number is bytes. Grackle shows decimal sizes, so it sends `size:>1mb` as `size:>1000000` (`src/units.rs`).
-- Paths are real paths. Nothing is found below a symbolic link, so a client has to look up where it leads. Grackle sends `path:/home/me/link/` as `<"path:/home/me/link/"|"path:/real/">`, and only the real path in `under:` and `parent:` (`crates/grackle/src/links.rs`).
+- Paths are real paths. Nothing is found below a symbolic link, so a client has to look up where it leads. Grackle sends `path:/home/me/link/` as `<"path:/home/me/link/"|"path:/real/">`, and only the real path in `under:` and `parent:`. In the hits it puts the typed path back in place of the real one (`crates/grackle/src/links.rs`).
 - A modifier with no value yet (`ext:`, `size:`) is ignored, so results don't vanish while typing. An unknown one (`foo:bar`) is literal text.
 - Quotes only protect spaces and `|<>`. `"!a"` still negates, and `"ext:pdf"` is still a modifier.
 - Quote a regex that contains `|`, spaces, or `<` or `>`: `"regex:^(a|b)"`.

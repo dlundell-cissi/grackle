@@ -35,6 +35,13 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **The round boxes of a `RadioGroup` only take the arrow keys while one of them has the focus.** In a dialog, `picker.rs` has the focus itself and moves the choice. The check mark in a chosen box needs an icon that Grackle doesn't have, so the box is just filled.
 - **Keys of gpui-kit's components win over Grackle's**, unless they are bound for the component by name, as in `SearchInput > Input`.
 
+## Links
+
+- **The daemon must not follow a link on the disk.** It is root, so the answer would tell a user about folders that they can't see. It follows links in its index, with the permissions of the one who asks. Something hidden on the way has to give the same answer as something that isn't there, also before a `..`.
+- **The index has nothing below a link**, so the window's paths and the daemon's differ there. `links.rs` turns one into the other in both directions, and everything else in the window only sees the typed ones. The trash and pasting look up the real path themselves.
+- **Any look at a network share can hang for good**, `lstat` and `canonicalize` too, and the thread with it. `links.rs` reads the mounts first and stops at a share. A share that hangs can be made without root: `unshare --user --map-root-user --mount`, and a FUSE mount that nobody answers.
+- **A link can lead to a folder that it is in**, such as `loop -> ..`. The typed path then starts with the real one, and rows that are already under the typed path must stay as they are.
+
 ## Trying it out
 
 - **`cargo test` and `cargo clippy` don't rebuild the program.** Run `cargo build --workspace` before trying the window, or an old one is tested.
