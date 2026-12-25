@@ -45,6 +45,7 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **gpui-kit follows the desktop's reduced motion by itself**, since `gpui_kit::init`, also when it changes. Its dialogs then don't slide. Nothing in Grackle does that, so an animation of our own has to ask `cx.reduce_motion()`. `set_reduce_motion_preference` could overrule the desktop.
 - **The round boxes of a `RadioGroup` only take the arrow keys while one of them has the focus.** In a dialog, `picker.rs` has the focus itself and moves the choice. The check mark in a chosen box needs an icon that Grackle doesn't have, so the box is just filled.
 - **Keys of gpui-kit's components win over Grackle's**, unless they are bound for the component by name, as in `SearchInput > Input`.
+- **gpui-kit's `TitleBar` doesn't fit Grackle** (1.1.0). It is 34 pixels high, with square buttons and the title to the left, unlike GNOME's. It can carry Grackle's look, and was tried so, but then its buttons, height, padding, line and background all have to be overruled, to save some 20 lines for the mouse. So `frame.rs` keeps its own.
 
 ## Links
 
@@ -68,4 +69,5 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **`cargo test` and `cargo clippy` don't rebuild the program.** Run `cargo build --workspace` before trying the window, or an old one is tested.
 - **A nested session needs its own `XDG_RUNTIME_DIR` and D-Bus**, set outside `dbus-run-session`. Otherwise helpers write into the real session.
 - **In nested GNOME, the overview has the keyboard at the start**, and keys don't reach the window until it is hidden and `global.stage.set_key_focus(null)` was called.
+- **In nested GNOME, `Main.overview.hide()` does nothing while the shell is still starting.** Ask for `Main.overview.visible` until it is false. The mouse can be driven through `org.gnome.Shell.Eval`, with a virtual pointer from Clutter's `create_virtual_device`.
 - **A small stand-in for the settings portal is enough to try live changes, but it can hide faults.** Only KDE's real portal showed that no signal comes for the icon theme.

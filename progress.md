@@ -295,6 +295,8 @@ What has been done, oldest first. The newest step goes at the end.
    - `under:` and `parent:` missed the disks that are mounted in a folder: `under:/mnt` found nothing on them, and `under:/` nothing at all. That came from Kestrel, and is fixed.
    - This is in the daemon, so it needs a new package, with the window.
 
+57. **The title bar stays Grackle's own.** Daniel asked if gpui-kit's `TitleBar` could replace it where the desktop has none. It was tried and taken out again; `docs/insights.md` says why.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.
