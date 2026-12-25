@@ -23,12 +23,12 @@ raw-window-handle = "0.6"
 rustix = { version = "1", features = ["fs", "process", "stdio"] }
 url = "2"
 wl-clipboard-rs = "0.9"
-freedesktop-icons = "0.4"
 # the versions GPUI uses, because they share its connection
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 x11rb = { version = "0.13", features = ["randr"] }
+gpui-icons = "0.11"
 
 [dev-dependencies]
 gpui-kit = { version = "1.1", default-features = false, features = ["test-support"] }

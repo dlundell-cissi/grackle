@@ -1,9 +1,11 @@
 //! Colours and font. They follow the desktop's settings through xdg-desktop-portal: KDE tells its colour
 //! scheme, and for GNOME they are those of its own programs. Or the colours come from a theme for gpui-kit.
 
+use crate::icons;
 use ashpd::desktop::settings::{ColorScheme, Settings};
+use ashpd::zbus;
 use futures::channel::{mpsc, oneshot};
-use futures::{StreamExt, future, pin_mut};
+use futures::{StreamExt, future, pin_mut, stream};
 use gpui_kit::component as kit;
 use gpui_kit::{App, Div, Global, Hsla, Rgba, SharedString, Styled, Task, px, rgb};
 use std::rc::Rc;
@@ -62,6 +64,9 @@ pub fn names() -> Vec<SharedString> {
 const GNOME: (&str, &str) = ("org.gnome.desktop.interface", "font-name");
 const KDE: (&str, &str) = ("org.kde.kdeglobals.General", "font");
 
+const GNOME_ICONS: (&str, &str) = ("org.gnome.desktop.interface", "icon-theme");
+const KDE_ICONS: (&str, &str) = ("org.kde.kdeglobals.Icons", "Theme");
+
 /// GNOME's "Large Text" and its finer steps.
 const GNOME_SCALE: (&str, &str) = ("org.gnome.desktop.interface", "text-scaling-factor");
 
@@ -77,6 +82,8 @@ pub struct System {
     pub font: Option<String>,
     /// Makes all text larger, whatever its size in points.
     pub text_scale: f32,
+    /// The folder name of the icon theme.
+    pub icons: Option<String>,
 }
 
 impl Default for System {
@@ -86,6 +93,7 @@ impl Default for System {
             desktop: Desktop::Unknown,
             font: None,
             text_scale: 1.,
+            icons: None,
         }
     }
 }
@@ -486,7 +494,9 @@ fn restyle(name: SharedString, chosen: Font, system: System, cx: &mut App) {
         system,
     };
     apply_to_kit(&theme, cx);
+    let icons = theme.system.icons.clone();
     cx.set_global(theme);
+    icons::restyle(icons, cx);
     cx.refresh_windows();
 }
 
@@ -611,19 +621,40 @@ pub fn follow_system(name: &str, font: Font, cx: &mut App) -> Task<()> {
 async fn listen(tx: mpsc::UnboundedSender<System>) -> ashpd::Result<()> {
     let settings = Settings::new().await?;
     // subscribe before reading, or a change in between is lost
-    let changes = settings.receive_setting_changed().await?;
-    pin_mut!(changes);
-    let _ = tx.unbounded_send(read(&settings).await);
-    while let Some(change) = changes.next().await {
+    let changes = settings.receive_setting_changed().await?.filter(|change| {
         let key = (change.namespace(), change.key());
         // KDE names only one of the settings that changed
-        let ours =
-            key.0.starts_with(KDE_ALL) || [GNOME, GNOME_SCALE].contains(&key) || matches!(key, ("org.freedesktop.appearance", "color-scheme" | "accent-color"));
-        if ours && tx.unbounded_send(read(&settings).await).is_err() {
+        future::ready(
+            key.0.starts_with(KDE_ALL)
+                || [GNOME, GNOME_SCALE, GNOME_ICONS].contains(&key)
+                || matches!(key, ("org.freedesktop.appearance", "color-scheme" | "accent-color")),
+        )
+    });
+    let icons = kde_icon_changes()
+        .await
+        .inspect_err(|e| eprintln!("grackle: can't follow KDE's icon theme: {e}"));
+    let icons = stream::iter(icons.ok()).flatten();
+    let changes = stream::select(changes.map(|_| ()), icons.map(|_| ()));
+    pin_mut!(changes);
+    let _ = tx.unbounded_send(read(&settings).await);
+    while changes.next().await.is_some() {
+        if tx.unbounded_send(read(&settings).await).is_err() {
             break;
         }
     }
     Ok(())
+}
+
+/// KDE's portal has the name of the icon theme, but doesn't tell when it changes. KDE's programs learn it
+/// from this signal.
+async fn kde_icon_changes() -> zbus::Result<zbus::MessageStream> {
+    let bus = zbus::Connection::session().await?;
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.kde.KIconLoader")?
+        .member("iconChanged")?
+        .build();
+    zbus::MessageStream::for_match_rule(rule, &bus, None).await
 }
 
 /// Desktops leave out settings they don't have, and those get the default.
@@ -655,10 +686,16 @@ async fn read(settings: &Settings) -> System {
         Desktop::Kde(_) => (kde_value(KDE.0, KDE.1).or(gnome_font), None),
         _ => (gnome_font, settings.read::<f64>(GNOME_SCALE.0, GNOME_SCALE.1).await.ok()),
     };
+    let icons = match desktop {
+        // KDE leaves out its default
+        Desktop::Kde(_) => Some(kde_value(KDE_ICONS.0, KDE_ICONS.1).unwrap_or("breeze".into())),
+        _ => settings.read::<String>(GNOME_ICONS.0, GNOME_ICONS.1).await.ok(),
+    };
     System {
         dark,
         desktop,
         font,
+        icons,
         text_scale: text_scale.map(|s| s as f32).filter(|s| (0.5..=3.).contains(s)).unwrap_or(default.text_scale),
     }
 }

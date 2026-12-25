@@ -3,7 +3,7 @@ Third-party software compiled into Grackle
 
 Grackle itself is MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE); see ATTRIBUTION.md for the
 parts that come from other projects. Below: every Rust crate (and the C FreeType) built into
-the grackle, grackle-cli and grackle-indexd binaries, 508 crates in all, with their licence texts.
+the grackle, grackle-cli and grackle-indexd binaries, 504 crates in all, with their licence texts.
 
 No licence file shipped in the crate (licence per its Cargo.toml):
   accesskit 0.24.1 (MIT OR Apache-2.0), https://github.com/AccessKit/accesskit
@@ -153,7 +153,6 @@ uuid 1.29.3 (Apache-2.0 OR MIT)
 waker-fn 1.2.0 (Apache-2.0 OR MIT)
 weezl 0.1.12 (MIT OR Apache-2.0)
 wl-clipboard-rs 0.9.5 (MIT OR Apache-2.0)
-xdg 2.5.2 (Apache-2.0 OR MIT)
 xml5ever 0.18.1 (MIT OR Apache-2.0)
 yazi 0.2.2 (Apache-2.0 OR MIT)
 zed-font-kit 0.3.0 (MIT OR Apache-2.0)
@@ -2952,7 +2951,6 @@ num-traits 0.2.19 (MIT OR Apache-2.0)
 regex 1.13.1 (MIT OR Apache-2.0)
 regex-automata 0.4.18 (MIT OR Apache-2.0)
 regex-syntax 0.8.11 (MIT OR Apache-2.0)
-xdg 2.5.2 (Apache-2.0 OR MIT)
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014 The Rust Project Developers
@@ -3995,9 +3993,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-dirs 5.0.1 (MIT OR Apache-2.0)
 dirs 6.0.0 (MIT OR Apache-2.0)
-dirs-sys 0.4.1 (MIT OR Apache-2.0)
 dirs-sys 0.5.0 (MIT OR Apache-2.0)
 ------------------------------------------------------------------------------
 
@@ -4177,9 +4173,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 
 ------------------------------------------------------------------------------
-dirs 5.0.1 (MIT OR Apache-2.0)
 dirs 6.0.0 (MIT OR Apache-2.0)
-dirs-sys 0.4.1 (MIT OR Apache-2.0)
 dirs-sys 0.5.0 (MIT OR Apache-2.0)
 ------------------------------------------------------------------------------
 
@@ -5630,32 +5624,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-
-------------------------------------------------------------------------------
-freedesktop-icons 0.4.0 (MIT)
-------------------------------------------------------------------------------
-
-MIT License
-
-Copyright (c) 2022 Paul Delafosse
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 
 ------------------------------------------------------------------------------
 freetype-sys 0.20.1 (MIT)
@@ -7172,6 +7140,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ------------------------------------------------------------------------------
+gpui-icons 0.11.0 (MIT AND ISC)
 gpui-kit-assets 1.1.0 (Apache-2.0)
 ------------------------------------------------------------------------------
 
@@ -7895,18 +7864,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-
-------------------------------------------------------------------------------
-ini_core 0.2.0 (MIT)
-------------------------------------------------------------------------------
-
-Copyright (c) 2020-2021 Casper <CasualX@users.noreply.github.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 inotify 0.11.5 (ISC)

@@ -1,6 +1,7 @@
 //! What the desktop does with a file for Grackle. The errors are for the status bar.
 
 use crate::clipboard::file_uri;
+use crate::icons::IconTheme;
 use ashpd::desktop::ResponseError;
 use ashpd::desktop::open_uri::OpenFileRequest;
 use ashpd::{WindowIdentifier, zbus};
@@ -98,7 +99,7 @@ pub struct Program {
 const MAX_PROGRAMS: usize = 15;
 
 /// The programs that can open `path`, the default one first. Blocks for a moment.
-pub fn programs(path: &Path) -> Vec<Program> {
+pub fn programs(path: &Path, icons: &IconTheme) -> Vec<Program> {
     let gio = |args: &[&std::ffi::OsStr]| {
         // it translates its headings
         let out = Command::new("gio").args(args).env("LC_ALL", "C.UTF-8").output().ok()?;
@@ -112,8 +113,7 @@ pub fn programs(path: &Path) -> Vec<Program> {
         return Vec::new();
     };
     let ids = gio(&["mime".as_ref(), kind.as_ref()]).map_or(Vec::new(), |out| program_ids(&out));
-    let theme = icon_theme();
-    ids.iter().filter_map(|id| program(id, theme.as_deref())).take(MAX_PROGRAMS).collect()
+    ids.iter().filter_map(|id| program(id, icons)).take(MAX_PROGRAMS).collect()
 }
 
 /// From the output of `gio mime`.
@@ -131,7 +131,7 @@ fn program_ids(out: &str) -> Vec<String> {
 }
 
 /// `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`.
-fn data_dirs() -> Vec<PathBuf> {
+pub fn data_dirs() -> Vec<PathBuf> {
     let dirs = std::env::var_os("XDG_DATA_DIRS").filter(|d| !d.is_empty());
     let dirs = dirs.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     data_home().into_iter().chain(std::env::split_paths(&dirs)).collect()
@@ -142,7 +142,7 @@ pub fn data_home() -> Option<PathBuf> {
     set.or_else(|| Some(std::env::home_dir()?.join(".local/share")))
 }
 
-fn program(id: &str, theme: Option<&str>) -> Option<Program> {
+fn program(id: &str, icons: &IconTheme) -> Option<Program> {
     // "foo-bar.desktop" can also be foo/bar.desktop
     let names = [id.to_string(), id.replacen('-', "/", 1)];
     let entry = data_dirs()
@@ -153,7 +153,10 @@ fn program(id: &str, theme: Option<&str>) -> Option<Program> {
     let keys = desktop_entry(&text);
     Some(Program {
         name: keys.get("Name")?.to_string(),
-        icon: keys.get("Icon").and_then(|name| icon(name, theme)),
+        icon: keys.get("Icon").and_then(|name| match name.starts_with('/') {
+            true => Some(name.into()),
+            false => icons.program(name),
+        }),
         bus_name: (keys.get("DBusActivatable") == Some(&"true")).then(|| id.trim_end_matches(".desktop").to_string()),
         entry,
     })
@@ -170,37 +173,6 @@ fn desktop_entry(text: &str) -> HashMap<&str, &str> {
         .filter_map(|l| l.split_once('='))
         .map(|(key, value)| (key.trim(), value.trim()))
         .collect()
-}
-
-fn icon(name: &str, theme: Option<&str>) -> Option<PathBuf> {
-    if name.starts_with('/') {
-        return Some(name.into());
-    }
-    // twice the size in the menu, for screens with a high resolution
-    let find = |theme| freedesktop_icons::lookup(name).with_size(32).with_theme(theme).find();
-    let path = theme.and_then(find).or_else(|| find("hicolor"))?;
-    // GPUI can't draw the old xpm files
-    path.extension().is_some_and(|e| e == "svg" || e == "png").then_some(path)
-}
-
-/// The name of the desktop's icon theme.
-fn icon_theme() -> Option<String> {
-    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|d| d == "KDE"));
-    if kde {
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| Some(std::env::home_dir()?.join(".config")))?;
-        let text = std::fs::read_to_string(config.join("kdeglobals")).unwrap_or_default();
-        let theme = text.lines().skip_while(|l| l.trim() != "[Icons]").skip(1).take_while(|l| !l.starts_with('['));
-        // KDE doesn't write down its default
-        return Some(theme.filter_map(|l| l.strip_prefix("Theme=")).next().unwrap_or("breeze").to_string());
-    }
-    let out = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "icon-theme"])
-        .output()
-        .ok()?;
-    let theme = String::from_utf8(out.stdout).ok()?;
-    Some(theme.trim().trim_matches('\'').to_string()).filter(|t| !t.is_empty())
 }
 
 /// Open `path` in `program`.

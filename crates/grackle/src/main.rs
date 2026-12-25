@@ -8,9 +8,11 @@ mod columns;
 mod files;
 mod font_picker;
 mod frame;
+mod icons;
 mod input;
 mod links;
 mod menu;
+mod picker;
 mod place;
 mod question;
 mod settings;
@@ -18,11 +20,11 @@ mod state;
 mod table;
 mod text;
 mod theme;
-mod theme_picker;
 mod undo;
 mod units;
 mod view;
 
+use gpui_icons::LucideAssetSource;
 use gpui_kit::{
     AnyWindowHandle, App, AssetSource, Entity, Focusable, SharedString, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, prelude::*,
 };
@@ -30,9 +32,7 @@ use std::borrow::Cow;
 
 struct Assets;
 
-const ASSETS: [(&str, &[u8]); 11] = [
-    ("folder.svg", include_bytes!("../assets/folder.svg")),
-    ("file.svg", include_bytes!("../assets/file.svg")),
+const ASSETS: [(&str, &[u8]); 9] = [
     ("minimize.svg", include_bytes!("../assets/minimize.svg")),
     ("maximize.svg", include_bytes!("../assets/maximize.svg")),
     ("restore.svg", include_bytes!("../assets/restore.svg")),
@@ -46,7 +46,8 @@ const ASSETS: [(&str, &[u8]); 11] = [
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        Ok(ASSETS.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes)))
+        let own = ASSETS.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes));
+        own.map_or_else(|| LucideAssetSource.load(path), |bytes| Ok(Some(bytes)))
     }
 
     fn list(&self, _: &str) -> gpui_kit::Result<Vec<SharedString>> {
@@ -69,6 +70,9 @@ fn main() {
         input::bind_keys(cx);
         view::bind_keys(cx);
         menu::bind_keys(cx);
+        icons::init(cx);
+        let icon_theme = cx.global::<state::Store>().state().icon_theme.clone();
+        icons::choose(&icon_theme, cx);
         let chosen = cx.global::<state::Store>().state().theme.clone();
         let theme = theme::follow_system(&chosen, cx.global::<settings::Settings>().font.clone(), cx);
         cx.spawn(async move |cx| {

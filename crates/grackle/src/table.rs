@@ -72,9 +72,10 @@ impl TableDelegate for Rows {
         tr.unwrap_or_else(|_| div().id(ix))
     }
 
-    fn render_td(&mut self, row: usize, ix: usize, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
+    fn render_td(&mut self, row: usize, ix: usize, window: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
         let (row, column) = (self.first + row, self.columns[ix]);
-        let cell = self.view.read_with(cx, |view, cx| view.render_cell(row, column, cx));
+        let scale = window.scale_factor();
+        let cell = self.view.read_with(cx, |view, cx| view.render_cell(row, column, scale, cx));
         cell.ok().flatten().unwrap_or_else(div)
     }
 

@@ -6,6 +6,7 @@
 
 use crate::columns::{Column, Columns};
 use crate::files::{self, Program, Script};
+use crate::icons;
 use crate::input::Edit;
 use crate::theme::{self, Sizes};
 use gpui_kit::{
@@ -368,7 +369,8 @@ fn popup_options(panel: Size<Pixels>, options: PopupOptions) -> WindowOptions {
 impl Menu {
     /// For the file `path`, one of `count` selected ones.
     pub fn new(at: Point<Pixels>, path: PathBuf, count: usize, cx: &mut Context<Self>) -> Self {
-        let programs = cx.background_executor().spawn(async move { files::programs(&path) });
+        let icons = icons::for_programs(cx);
+        let programs = cx.background_executor().spawn(async move { files::programs(&path, &icons) });
         let load = cx.spawn(async move |this, cx| {
             let programs = programs.await;
             this.update(cx, |this, cx| {

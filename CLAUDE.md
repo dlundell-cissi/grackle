@@ -3,6 +3,7 @@
 A file search for Linux in Rust: a window with GPUI, and a daemon derived from Kestrel. README.md describes what it does and how the folder is laid out.
 
 - Always keep `progress.md` up to date: with every change, add what was done and why, in the same commit.
+- Write important insights into `docs/insights.md`, in the same commit: pitfalls, and how the desktops, GPUI and the libraries behave where the code alone doesn't tell. That includes the insights you give in chat, if they will matter later. Read it before work on the window, and correct what is no longer true.
 - The repository is public. Keep real searches, private file names and personal paths out of the code, tests and documents.
 - Try Grackle with a temporary `XDG_STATE_HOME`, so that the user's own state isn't touched.
 - Before a change is done, run `cargo fmt -p grackle -p grackle-cli`, `cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo deny check`.

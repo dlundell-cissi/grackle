@@ -51,6 +51,35 @@ The files in `crates/grackle/data/themes/`, which are compiled into the window:
   > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   > SOFTWARE.
 
+## Icons for files
+
+- The icons themselves are from [Lucide](https://lucide.dev), through the crate [gpui-icons](https://github.com/karyalabs/gpui-icons). ISC License, and MIT for the crate and for the icons that come from Feather. The texts are with those of the other crates, see below.
+- Which icon and colour each kind of file has, and the endings of each kind (`Kind` in `crates/grackle/src/icons.rs`), come from [rustyfiles](https://github.com/gelenmedya/rustyfiles), commit `fa601d2`, with a few endings added:
+
+  > MIT License
+  >
+  > Copyright (c) 2026 Özer Güzel (gelenmedya)
+  >
+  > Permission is hereby granted, free of charge, to any person obtaining a copy
+  > of this software and associated documentation files (the "Software"), to deal
+  > in the Software without restriction, including without limitation the rights
+  > to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  > copies of the Software, and to permit persons to whom the Software is
+  > furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all
+  > copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  > IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  > FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  > AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  > SOFTWARE.
+
+Icon themes that are installed on the computer are only read, and are not part of Grackle.
+
 ## Libraries in the binaries
 
 Nothing third-party is bundled in this repository's files. The compiled programs contain Rust crates from crates.io. [packaging/THIRD-PARTY-LICENSES.txt](packaging/THIRD-PARTY-LICENSES.txt) has the licence texts of all of them, and has to accompany the binaries if they are given to others. Write it again after a change of dependencies: `python3 scripts/third-party-licenses.py`.

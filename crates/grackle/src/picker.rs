@@ -1,7 +1,8 @@
-//! The dialog to choose a theme, on Alt+T. A theme is shown as soon as it is reached.
+//! The dialogs to choose a theme, on Alt+T, and an icon theme, on Alt+I. Each is shown as soon as it is reached.
 
-use crate::state::Store;
-use crate::theme;
+use crate::icons;
+use crate::state::{State, Store};
+use crate::theme::{self, SYSTEM};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::DialogFooter;
@@ -10,8 +11,52 @@ use gpui_kit::{App, Context, FocusHandle, KeyDownEvent, ScrollStrategy, SharedSt
 const ROW_H: f32 = 26.;
 const ROWS: usize = 12;
 
+/// What the dialog is about.
+struct Choice {
+    title: &'static str,
+    /// What is saved, and what the list shows. System has a name added to it.
+    items: Vec<(SharedString, SharedString)>,
+    /// How many items at the top have a line below them.
+    lines: usize,
+    system_name: fn(&App) -> String,
+    current: SharedString,
+    show: fn(&str, &mut App),
+    keep: fn(&mut State, String),
+}
+
+pub fn themes(window: &mut Window, cx: &mut App) {
+    let choice = Choice {
+        title: "Theme",
+        items: theme::names().into_iter().map(|n| (n.clone(), n)).collect(),
+        lines: 0,
+        system_name: |cx| theme::system_name(cx).into(),
+        current: theme::current(cx),
+        show: theme::choose,
+        keep: |state, name| state.theme = name,
+    };
+    open(choice, window, cx);
+}
+
+pub fn icons(window: &mut Window, cx: &mut App) {
+    // the disk is only read when the dialog really opens
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let own = [icons::BUILT_IN, SYSTEM].map(|n| (n.into(), n.into()));
+    let choice = Choice {
+        title: "Icons",
+        items: own.into_iter().chain(icons::installed().into_iter().map(|i| (i.id, i.name))).collect(),
+        lines: 2,
+        system_name: icons::system_name,
+        current: icons::current(cx),
+        show: icons::choose,
+        keep: |state, id| state.icon_theme = id,
+    };
+    open(choice, window, cx);
+}
+
 struct Picker {
-    names: Vec<SharedString>,
+    choice: Choice,
     at: usize,
     /// What to go back to, until one is kept.
     before: Option<SharedString>,
@@ -19,20 +64,21 @@ struct Picker {
     scroll: UniformListScrollHandle,
 }
 
-/// Enter keeps the theme and Escape goes back to the one from before.
-pub fn open(window: &mut Window, cx: &mut App) {
+/// Enter keeps the one that is shown, and Escape goes back to the one from before.
+fn open(choice: Choice, window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
         return;
     }
+    let title = choice.title;
     let picker = cx.new(|cx| {
         // also when the window closes with the dialog open
         cx.on_release(|this: &mut Picker, cx| this.go_back(cx)).detach();
-        let (names, before) = (theme::names(), theme::current(cx));
-        let at = names.iter().position(|n| *n == before).unwrap_or(0);
+        let before = choice.current.clone();
+        let at = choice.items.iter().position(|(id, _)| *id == before).unwrap_or(0);
         let scroll = UniformListScrollHandle::new();
         scroll.scroll_to_item(at, ScrollStrategy::Center);
         Picker {
-            names,
+            choice,
             at,
             before: Some(before),
             focus: cx.focus_handle(),
@@ -51,7 +97,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
             window.close_dialog(cx);
         });
         dialog
-            .title("Theme")
+            .title(title)
             .w(px(theme::sizes(cx).wide(340.)))
             // the results behind it show what a theme looks like, so they aren't dimmed
             .overlay(false)
@@ -74,14 +120,14 @@ pub fn open(window: &mut Window, cx: &mut App) {
 impl Picker {
     fn go_back(&mut self, cx: &mut App) {
         if let Some(before) = self.before.take() {
-            theme::choose(&before, cx);
+            (self.choice.show)(&before, cx);
         }
     }
 
     fn keep(&mut self, cx: &mut App) {
         if self.before.take().is_some() {
-            let name = self.names[self.at].to_string();
-            cx.global_mut::<Store>().change(|s| s.theme = name);
+            let (id, keep) = (self.choice.items[self.at].0.to_string(), self.choice.keep);
+            cx.global_mut::<Store>().change(|s| keep(s, id));
         }
     }
 
@@ -90,12 +136,13 @@ impl Picker {
         if self.before.is_some() && ix != self.at {
             self.at = ix;
             self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
-            theme::choose(&self.names[ix], cx);
+            (self.choice.show)(&self.choice.items[ix].0, cx);
+            cx.notify();
         }
     }
 
     fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let last = self.names.len() - 1;
+        let last = self.choice.items.len() - 1;
         let ix = match e.keystroke.key.as_str() {
             _ if e.keystroke.modifiers.modified() => return,
             "up" => self.at.saturating_sub(1),
@@ -124,19 +171,20 @@ impl Render for Picker {
                 .flex()
                 .items_center()
                 .text_color(c.text)
+                .when(ix < this.choice.lines, |d| d.border_b_1().border_color(c.border))
                 .when(chosen, |d| d.bg(c.row_focused))
                 .when(!chosen, |d| d.hover(|s| s.bg(c.row_hover)))
                 .on_click(cx.listener(move |this, _, _, cx| this.show(ix, cx)))
-                .child(match this.names[ix].as_ref() {
+                .child(match &this.choice.items[ix] {
                     // it can change while the dialog is open
-                    theme::SYSTEM => format!("{} ({})", theme::SYSTEM, theme::system_name(cx)).into(),
-                    _ => this.names[ix].clone(),
+                    (id, name) if id == SYSTEM => format!("{name} ({})", (this.choice.system_name)(cx)).into(),
+                    (_, name) => name.clone(),
                 })
         };
         let c = theme::colors(cx);
         let list = uniform_list(
-            "themes",
-            self.names.len(),
+            "choices",
+            self.choice.items.len(),
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| range.map(|ix| row(this, ix, cx)).collect::<Vec<_>>()),
         );
         div()

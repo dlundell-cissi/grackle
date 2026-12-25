@@ -8,8 +8,10 @@ use crate::columns::{Column, Columns, Dates, Widths};
 use crate::files;
 use crate::font_picker;
 use crate::frame;
+use crate::icons;
 use crate::input::{Edit, SearchInput};
 use crate::menu::{self, Command, Done, Menu, Run, close_popup};
+use crate::picker;
 use crate::place;
 use crate::question::Question;
 use crate::settings::Settings;
@@ -17,7 +19,6 @@ use crate::state::Store;
 use crate::table::{ListScroll, Rows};
 use crate::text;
 use crate::theme;
-use crate::theme_picker;
 use crate::undo::{self, Change, Direction, History, Steps};
 use ashpd::WindowIdentifier;
 use gpui_kit::component::input::InputEvent;
@@ -29,7 +30,7 @@ use gpui_kit::{
     Action, AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight,
     HighlightStyle, HitboxBehavior, Hsla, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, ScrollHandle,
     SharedString, Stateful, StyledText, Subscription, Task, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError,
-    prelude::*, px, relative, size, svg,
+    prelude::*, px, relative, size,
 };
 use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
@@ -86,6 +87,7 @@ actions!(
         Quit,
         ClearHistory,
         ChooseTheme,
+        ChooseIcons,
         ChooseFont,
         FinishRename,
         CancelRename,
@@ -146,6 +148,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f5", Refresh, c),
         KeyBinding::new("f11", Fullscreen, c),
         KeyBinding::new("alt-t", ChooseTheme, c),
+        KeyBinding::new("alt-i", ChooseIcons, c),
         KeyBinding::new("alt-f", ChooseFont, c),
         KeyBinding::new("ctrl-n", NewWindow, c),
         KeyBinding::new("escape", Escape, c),
@@ -2063,7 +2066,7 @@ impl SearchView {
             }))
     }
 
-    pub fn render_cell(&self, ix: usize, column: Column, cx: &App) -> Option<Div> {
+    pub fn render_cell(&self, ix: usize, column: Column, scale: f32, cx: &App) -> Option<Div> {
         let r = self.results.as_ref()?;
         let hit = r.hit(ix)?;
         let cell = div().size_full().px(px(8.)).flex().items_center();
@@ -2073,8 +2076,7 @@ impl SearchView {
         let content = match column {
             Column::Name => {
                 let c = theme::colors(cx);
-                let (icon, tint) = if hit.dir { ("folder.svg", c.folder) } else { ("file.svg", c.file) };
-                let icon = svg().path(icon).size(px(theme::sizes(cx).wide(16.))).flex_none().text_color(tint);
+                let icon = icons::icon(&hit.path, hit.dir, theme::sizes(cx).wide(16.), scale, cx);
                 let name = match self.renaming.as_ref().filter(|r| r.path == hit.path) {
                     Some(renaming) => part()
                         .h(px(theme::sizes(cx).high(ROW_H) - 4.))
@@ -2369,7 +2371,8 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &PreviousSelected, w, cx| this.find_marked(false, w, cx)))
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
             .on_action(|_: &Fullscreen, w, _| w.toggle_fullscreen())
-            .on_action(|_: &ChooseTheme, window, cx| theme_picker::open(window, cx))
+            .on_action(|_: &ChooseTheme, window, cx| picker::themes(window, cx))
+            .on_action(|_: &ChooseIcons, window, cx| picker::icons(window, cx))
             .on_action(|_: &ChooseFont, window, cx| font_picker::open(window, cx))
             .on_action(|_: &NewWindow, _, cx| crate::open_another_window(cx))
             .on_action(|_: &CloseWindow, w, _| w.remove_window())
@@ -3260,6 +3263,29 @@ mod tests {
         // the largest first: the folders have no size and don't go in front
         view.update(cx, |v, cx| v.sort_by(Column::Size, cx));
         assert_eq!(asked(cx), (false, true, true));
+    }
+
+    #[gpui_kit::test]
+    fn choosing_icons(cx: &mut TestAppContext) {
+        let file = TempFile::new("icons");
+        set_up(file.store(), cx);
+        let (view, cx) = open_view("few".into(), cx);
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        let now = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            let shown = cx.update(|window, cx| (window.has_active_dialog(cx), icons::current(cx).to_string()));
+            (shown.0, shown.1, file.store().state().icon_theme.clone())
+        };
+        let is = |open: bool, shown: &str, saved: &str| (open, shown.to_string(), saved.to_string());
+        assert_eq!(now("alt-i", cx), is(true, "Default", "Default"));
+        assert_eq!(now("down", cx), is(true, "System", "Default"));
+        assert_eq!(now("escape", cx), is(false, "Default", "Default"));
+        assert_eq!(now("alt-i down enter", cx), is(false, "System", "System"));
+        assert_eq!(now("alt-i home enter", cx), is(false, "Default", "Default"));
+        // the theme for the colours is another matter
+        assert_eq!(file.store().state().theme, "System");
+        view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
     }
 
     #[gpui_kit::test]

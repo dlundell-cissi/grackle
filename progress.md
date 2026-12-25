@@ -183,6 +183,16 @@ What has been done, oldest first. The newest step goes at the end.
    - Without either, System is the same as `gpui-kit`. The list on Alt+T shows it: System (KDE), System (GNOME) or System (gpui-kit).
    - All themes now go through the same few main colours (`Palette`), and what is hard to read is made stronger, also in a colour scheme.
    - Tried in nested sessions: KDE on X11 with its real portal and four settings of the scheme, GNOME on Wayland with a small portal in place of its own, and without a portal.
+38. **Icon themes** (`icons.rs`, `picker.rs`). Until now there was one icon for folders and one for files.
+   - A new installation starts with Default, Grackle's own icons. System is the icon theme of KDE or GNOME. Alt+I lists Default, System and all installed themes, with lines between the three. The choice is `icon_theme` in `state.toml`, next to `theme`. The dialog is the one for themes, which now takes either list.
+   - Default has the icons and colours of rustyfiles, as asked for. It is also what System is without a desktop's theme. The icons are Lucide's, from the crate `gpui-icons`, which is made for the same GPUI as gpui-kit.
+   - KDE's portal knows the icon theme but doesn't tell when it changes. Grackle listens to the signal `iconChanged` of KDE's own programs instead, and then asks the portal again.
+   - The type of a file comes from its name, with the desktop's list (`/usr/share/mime`). Opening the files to find out would be too slow for a list.
+   - KDE's icons name the colours of the colour scheme. Grackle puts its own in, or Breeze's folders would be black on a dark theme.
+   - The search for icons is Grackle's own, and `freedesktop-icons` is gone: it reads the themes only once, so it can't follow a change, and it doesn't tell a theme's folder from its name. The menu Open With uses the same search.
+   - An icon is drawn once for each kind, size and look. Finding those for 16 kinds took 0.2 to 15 ms, depending on the theme.
+   - Tried in nested sessions: KDE on X11 with its real portal, GNOME on Wayland with a small portal in place of its own, and without a desktop's settings.
+39. **A file for insights**, `docs/insights.md`, as asked for. It has what would cost time to find out again, such as that `gpui-icons` is bound to one version of GPUI. `CLAUDE.md` says to keep it up to date. The first entries are from the work so far.
 
 ## Later
 

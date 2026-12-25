@@ -1,0 +1,38 @@
+# Insights
+
+What was learned while building Grackle that the code alone doesn't tell, and that would cost time to find out again. `progress.md` says what was done and when; this file is sorted by subject. An entry that is no longer true is corrected or removed.
+
+## Dependencies
+
+- **`gpui-icons` asks for exactly GPUI 0.3.0** (`gpui = "=0.3.0"`). When gpui-kit moves to a newer GPUI, `gpui-icons` has to follow first. Otherwise the build has two GPUIs, and the types of one don't fit the other. The same goes for `ashpd`, `x11rb` and the `wayland-*` crates, which have the versions that GPUI uses. `cargo tree -p grackle -d` shows what is there twice.
+- **GPUI comes through gpui-kit only**, as `gpui_kit::*`. A direct dependency on `gpui` could get another version.
+- **`freedesktop-icons` reads the installed themes only once**, so a program that uses it can't follow a change. That is why Grackle has its own search for icons (`icons.rs`).
+
+## The desktop's settings
+
+- **KDE's portal doesn't tell when the icon theme changes**, though it knows the theme. KDE's own programs learn it from the D-Bus signal `iconChanged` of `org.kde.KIconLoader`. Grackle listens to that, and then asks the portal again.
+- **For a new colour scheme, KDE's portal names only one setting**, `ColorScheme`, and not the colours. So any change in `org.kde.kdeglobals` makes Grackle read everything again.
+- **KDE leaves out what the user never chose.** Then the defaults have to be known: Breeze's colours and its icons.
+- **GNOME tells light or dark and the accent colour, but no other colours.** The rest are libadwaita's, copied into `theme.rs`, and need an update when GNOME changes them.
+- **GNOME's settings can be there on KDE too, but out of date.** KDE's go first.
+- **Fonts are in points on the desktops and in pixels in GPUI.** 1 point is 96/72 pixels.
+- **KDE's SVG icons name colours of the colour scheme** in a style sheet with the id `current-color-scheme`. A program has to put its own colours in, or Breeze's folders are black on a dark theme.
+- **Adwaita is marked as hidden** in its `index.theme`, though it is GNOME's default. A list of icon themes that leaves out all hidden ones lacks it.
+
+## GPUI and gpui-kit
+
+- **A button is pressed when Enter comes up**, not when it goes down. `simulate_keystrokes` in a test only sends the key down, so the test has to send a `KeyUpEvent` as well.
+- **A dialog of gpui-kit gives the focus back only after it has faded out.** Keys pressed until then are lost. Grackle calls `close_dialog` itself, and returns `false` from `on_ok`.
+- **Settings are read before there is a window.** What the user has to know about them is kept in `Settings`, and the first window shows it.
+- **SVG images are drawn at their own size, times two, and then scaled.** A large icon in a small place looks rough, so `icons.rs` draws each one at the size it is shown in.
+- **An element's `on_mouse_move` stops at its edge**, also during a drag. A drag has to listen on the window.
+- **`cx.notify()` in an `on_blur` listener does nothing**, because the listener runs during the drawing. `cx.defer_in` works.
+- **Positions are 32-bit numbers of pixels**, too coarse for a list of millions of rows. Grackle keeps the position in the list itself.
+- **Keys of gpui-kit's components win over Grackle's**, unless they are bound for the component by name, as in `SearchInput > Input`.
+
+## Trying it out
+
+- **`cargo test` and `cargo clippy` don't rebuild the program.** Run `cargo build --workspace` before trying the window, or an old one is tested.
+- **A nested session needs its own `XDG_RUNTIME_DIR` and D-Bus**, set outside `dbus-run-session`. Otherwise helpers write into the real session.
+- **In nested GNOME, the overview has the keyboard at the start**, and keys don't reach the window until it is hidden and `global.stage.set_key_focus(null)` was called.
+- **A small stand-in for the settings portal is enough to try live changes, but it can hide faults.** Only KDE's real portal showed that no signal comes for the icon theme.

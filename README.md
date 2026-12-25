@@ -26,6 +26,7 @@ In both:
 | F5 | searches again |
 | F11 | switches full screen on or off |
 | Alt+T | chooses a [theme](#themes) |
+| Alt+I | chooses an [icon theme](#icons) |
 | Alt+F | chooses a [font](#font) and its size |
 | Ctrl+N | opens another window |
 | Ctrl+Shift+Delete | clears the search history |
@@ -105,6 +106,12 @@ Grackle looks like the desktop. That is the theme System: on KDE it has the colo
 
 The title bar follows the theme only where Grackle draws it itself, as on GNOME.
 
+## Icons
+
+Files and folders have an icon for their kind. Alt+I shows a list to choose from: Default, which are Grackle's own icons; System, which is the icon theme of KDE or GNOME and changes with it; and all installed icon themes, those of the system and your own in `~/.local/share/icons` and `~/.icons`. Like with the themes, each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
+
+Default has the icons of [Lucide](https://lucide.dev), with the colours that [rustyfiles](https://github.com/gelenmedya/rustyfiles) gives them. They are also used where the desktop has no icon theme, and for a file that the theme has no icon for. The icon depends on the name of the file only, so a program without an ending gets the one for unknown files.
+
 ## Font
 
 The font and its size are the desktop's, and change with them. On GNOME that includes Large Text. Alt+F opens a dialog with two lists to choose others. Each choice is shown in the window at once; Enter keeps it, and Esc goes back. Tab, Left and Right go from one list to the other, and typing goes to the font or the size that begins with it. System, at the top of both lists, is the desktop's.
@@ -177,6 +184,7 @@ install -Dm644 crates/grackle/data/se.cissikatt.grackle.svg -t ~/.local/share/ic
 | `packaging/` | the daemon's systemd unit and excludes, and the licences of the libraries |
 | `docs/protocol.md` | how a client talks to the daemon |
 | `docs/install.md` | how to install the daemon |
+| `docs/insights.md` | what was learned about the desktops, GPUI and the libraries |
 | `DIVERGENCE.md` | how the daemon differs from Kestrel's, and how to take over fixes |
 | `progress.md` | what has been done so far, and why |
 | `everything/` | reference screenshots, not in git |
