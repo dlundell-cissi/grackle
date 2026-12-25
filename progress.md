@@ -282,6 +282,12 @@ What has been done, oldest first. The newest step goes at the end.
 54. **The package is checked with `namcap`** after each build, if that is installed. Otherwise the script says that it is missing, and how to get it. Daniel asked for it. What `namcap` finds is only shown and doesn't stop the build, because some of its warnings are wrong: it says that seven dependencies may not be needed, but it can't see programs that Grackle runs, such as `gio`, or libraries that are loaded while it runs, such as Vulkan.
    - It found two mistakes in the PKGBUILD, which are fixed: a file named through `$startdir`, and no maintainer.
 
+55. **A linked folder is searched without a leading slash too.** `me/Downloads/` found nothing in the folder that `/home/me/Downloads` leads to, and `me/Downloads` only the link itself, because the window can only look up a path from the root. Now the daemon finds the links that fit, in its index and with the rights of the user who asks.
+   - The files are shown as `/home/me/Downloads/…`, and sorting by path goes by that.
+   - Links that lead up to a folder that they are in are left out. Wine makes such links to the home folder, and `Downloads/` found everything in there.
+   - The test with a second user now also asks for closed folders in this way.
+   - This is in the daemon, so it needs a new package.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

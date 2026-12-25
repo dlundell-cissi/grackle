@@ -1,7 +1,8 @@
 //! Paths through linked folders. The index has every file once, under its real path, so where
 //! `~/Documents` is a link, nothing is found with `path:/home/me/Documents/`. The real path is added
 //! just before a query is sent, and the results get the path that was typed. The window does this,
-//! because the daemon would look with root's eyes.
+//! because the daemon would look with root's eyes. For a path that doesn't begin at the root, the
+//! daemon does all this with the links in its index (`through.rs`).
 
 use crate::units::{PREFIXES, terms};
 use grackle_index::query::MAX_QUERY;
@@ -284,6 +285,7 @@ mod tests {
         assert_eq!(find("parent:~/Docs/"), "~/Docs/deep/ ~/Docs/plan.txt");
         assert_eq!(find("~/Docs"), "~/Docs/deep/ ~/Docs/ ~/Docs/deep/note.txt ~/Docs/plan.txt");
         assert_eq!(find("~/Again/deep/"), "~/Again/deep/note.txt", "a link to a link");
+        assert_eq!(find("again/deep/"), "~/Again/deep/note.txt", "the daemon does these");
         assert_eq!(find("~/disk/Docs/"), inside.replace("/Docs", "/disk/Docs"), "the real path was typed");
         assert_eq!(find("~/disk/Docs/|~/Docs/"), inside.replace("/Docs", "/disk/Docs"), "both were");
         assert_eq!(find("~/disk/../Docs/ plan"), "~/disk/Docs/plan.txt", "not as typed");

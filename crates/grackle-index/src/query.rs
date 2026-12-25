@@ -15,12 +15,14 @@
 //! Ranges: `size:>1gb` `size:1mb..10mb` `size:empty|tiny|small|medium|large|huge|gigantic`,
 //! `dm:today|yesterday|thisweek|thismonth|thisyear|last<N><day|week|month|year>s|2026|2026-10|2026-10-25`.
 
+use crate::through::Through;
 use crate::{Index, Kind, Viewer, base_letters, without_diacritics};
 use jiff::civil::Date;
 use jiff::tz::{AmbiguousOffset, TimeZone};
 use jiff::{ToSpan, ZonedDateTime};
 use memchr::memmem::Finder;
 use regex::bytes::{Regex, RegexBuilder};
+use std::borrow::Cow;
 
 /// How plain terms match, unless a term says otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,6 +101,7 @@ struct Found {
     dupe: Option<Dupe>,
     contents: Vec<Text>,
     regexes: usize,
+    paths: usize,
 }
 
 // built once per query, a handful of nodes: boxing the big variants would only add indirection
@@ -113,7 +116,8 @@ enum Node {
 enum Leaf {
     /// The flag: without diacritics, which the pattern then doesn't have either.
     Name(Pat, bool),
-    Path(Pat, bool),
+    /// And which path of the query it is.
+    Path(Pat, bool, usize),
     Ext(Vec<Vec<u8>>),
     Size(i64, i64),
     Mtime(i64, i64),
@@ -154,6 +158,64 @@ impl Pat {
             Pat::Re(r) => r.is_match(s),
         }
     }
+
+    fn is_match_in(&self, path: &[u8], fold: bool) -> bool {
+        if fold { self.is_match(&without_diacritics(path)) } else { self.is_match(path) }
+    }
+
+    /// Does it name a folder, or only a part of a name, as `path:x` does?
+    fn is_path(&self) -> bool {
+        match self {
+            Pat::Sub(f, _) => f.needle().contains(&b'/'),
+            Pat::Start(..) => true,
+            Pat::Glob(p, _) => p.contains(&b'/'),
+            Pat::Re(_) => false,
+        }
+    }
+
+    fn typed(&self, fold: bool) -> Option<Typed<'_>> {
+        let (text, glob) = match self {
+            Pat::Sub(f, _) => (f.needle(), false),
+            Pat::Glob(p, _) if p.starts_with(b"*") => (&p[p.iter().position(|&c| c != b'*').unwrap_or(p.len())..], true),
+            _ => return None,
+        };
+        let plain = if glob { text.iter().position(|c| b"*?".contains(c)).unwrap_or(text.len()) } else { text.len() };
+        Some(Typed { text, plain, glob, case: self.case(), fold })
+    }
+}
+
+/// A path as it was typed, that can begin anywhere.
+pub(crate) struct Typed<'a> {
+    pub text: &'a [u8],
+    /// How much of it comes before the first wildcard.
+    pub plain: usize,
+    glob: bool,
+    pub case: bool,
+    /// Without diacritics.
+    pub fold: bool,
+}
+
+impl Typed<'_> {
+    /// Is `rest` of a path what is `left` of this one?
+    pub fn fits(&self, left: &[u8], rest: &[u8]) -> bool {
+        if self.glob { glob(left, rest) } else { rest.starts_with(left) }
+    }
+
+    pub fn compared<'a>(&self, name: &'a [u8]) -> Cow<'a, [u8]> {
+        if self.fold { without_diacritics(name) } else { Cow::Borrowed(name) }
+    }
+}
+
+impl Node {
+    /// Each path in it, with its number, and whether it is one to find and not to leave out.
+    fn paths<'a>(&'a self, wanted: bool, each: &mut impl FnMut(&'a Pat, bool, usize, bool)) {
+        match self {
+            Node::All(v) | Node::Any(v) => v.iter().for_each(|n| n.paths(wanted, each)),
+            Node::Not(n) => n.paths(!wanted, each),
+            Node::Leaf(Leaf::Path(p, fold, n)) => each(p, *fold, *n, wanted),
+            Node::Leaf(_) => {}
+        }
+    }
 }
 
 impl Query {
@@ -188,8 +250,44 @@ impl Query {
 
     /// `read`: which of `contents` are in the file, one bit each. None = not read yet; the answer is
     /// then None too if it depends on that.
-    pub(crate) fn matches(&self, ix: &Index, i: u32, viewer: Option<&Viewer>, read: Option<u64>) -> Option<bool> {
-        eval(&self.root, ix, i, viewer, read)
+    pub(crate) fn matches(&self, ix: &Index, i: u32, viewer: Option<&Viewer>, through: &Through, read: Option<u64>) -> Option<bool> {
+        eval(&self.root, ix, i, viewer, through, read)
+    }
+
+    /// The paths in it that can begin anywhere, in the order of their numbers. None for the others.
+    pub(crate) fn typed(&self) -> Vec<Option<Typed<'_>>> {
+        let mut paths = Vec::new();
+        self.root.paths(true, &mut |p, fold, n, _| {
+            if paths.len() <= n {
+                paths.resize_with(n + 1, || None);
+            }
+            paths[n] = p.typed(fold);
+        });
+        paths
+    }
+
+    /// The path to show for a hit: through the link that was typed, unless its real one was typed too.
+    pub fn shown(&self, ix: &Index, i: u32, through: &Through) -> Vec<u8> {
+        self.through_link(ix, i, through).unwrap_or_else(|| ix.path(i))
+    }
+
+    pub(crate) fn through_link(&self, ix: &Index, i: u32, through: &Through) -> Option<Vec<u8>> {
+        if through.is_empty() {
+            return None;
+        }
+        let (mut way, mut real) = (None, false);
+        self.root.paths(true, &mut |p, fold, n, wanted| {
+            if !wanted {
+                return;
+            }
+            let path = if p.case() { ix.path(i) } else { ix.lpath(i) };
+            if p.is_path() && p.is_match_in(&path, fold) {
+                real = true;
+            } else if way.is_none() && let Some(typed) = p.typed(fold) {
+                way = through.way(ix, n, &typed, i, &path);
+            }
+        });
+        way.filter(|_| !real).map(|w| w.show(&ix.path(i)))
     }
 }
 
@@ -266,12 +364,12 @@ fn cost(n: &Node) -> u8 {
     }
 }
 
-fn eval(n: &Node, ix: &Index, i: u32, viewer: Option<&Viewer>, read: Option<u64>) -> Option<bool> {
+fn eval(n: &Node, ix: &Index, i: u32, viewer: Option<&Viewer>, through: &Through, read: Option<u64>) -> Option<bool> {
     // the first child that says `stop` decides; else an unknown one leaves it open
     let first = |v: &[Node], stop: bool| {
         let mut all = Some(!stop);
         for n in v {
-            match eval(n, ix, i, viewer, read) {
+            match eval(n, ix, i, viewer, through, read) {
                 Some(b) if b == stop => return Some(stop),
                 Some(_) => {}
                 None => all = None,
@@ -282,7 +380,7 @@ fn eval(n: &Node, ix: &Index, i: u32, viewer: Option<&Viewer>, read: Option<u64>
     match n {
         Node::All(v) => first(v, false),
         Node::Any(v) => first(v, true),
-        Node::Not(n) => eval(n, ix, i, viewer, read).map(|b| !b),
+        Node::Not(n) => eval(n, ix, i, viewer, through, read).map(|b| !b),
         Node::Leaf(l) => {
             let e = &ix.entries[i as usize];
             // a link to a folder counts as that folder, with its dates
@@ -293,9 +391,9 @@ fn eval(n: &Node, ix: &Index, i: u32, viewer: Option<&Viewer>, read: Option<u64>
                     let name = if p.case() { ix.name(i) } else { ix.lname(i) };
                     if *fold { p.is_match(&without_diacritics(name)) } else { p.is_match(name) }
                 }
-                Leaf::Path(p, fold) => {
+                Leaf::Path(p, fold, n) => {
                     let path = if p.case() { ix.path(i) } else { ix.lpath(i) };
-                    if *fold { p.is_match(&without_diacritics(&path)) } else { p.is_match(&path) }
+                    p.is_match_in(&path, *fold) || p.typed(*fold).is_some_and(|t| through.way(ix, *n, &t, i, &path).is_some())
                 }
                 Leaf::Ext(list) => ix.ext(i).is_some_and(|x| list.iter().any(|l| l == x)) && folder().is_none(),
                 Leaf::Size(lo, hi) => (*lo..*hi).contains(&(e.size as i64)) && folder().is_none(),
@@ -591,7 +689,12 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
                 Pat::Sub(Finder::new(p.as_bytes()).into_owned(), case)
             }
         };
-        leaves.push(if path || t.contains('/') { Leaf::Path(pat, fold) } else { Leaf::Name(pat, fold) });
+        leaves.push(if path || t.contains('/') {
+            found.paths += 1;
+            Leaf::Path(pat, fold, found.paths - 1)
+        } else {
+            Leaf::Name(pat, fold)
+        });
     }
     if leaves.is_empty() {
         return Ok(None); // a pure flag like `dupe:`
@@ -1179,7 +1282,7 @@ mod tests {
                     for top in 0..full.len() {
                         let (mut hits, sorted) = ix.search_top(&q, sort, desc, None, Some(top), &none);
                         assert_eq!(hits[..sorted], full[..sorted], "{qs:?} {sort:?} {desc} top {top}");
-                        ix.sort_rest(&mut hits[sorted..], &q, &Order { sort, desc, ..Default::default() }, None);
+                        ix.sort_rest(&mut hits[sorted..], &q, &Order { sort, desc, ..Default::default() }, None, &Default::default());
                         assert_eq!(hits, full, "{qs:?} {sort:?} {desc} top {top} rest");
                     }
                 }
@@ -1211,10 +1314,10 @@ mod tests {
         let all: Vec<u32> = (0..ix.len() as u32).collect();
         let sorted = |desc, folders_first| {
             let order = Order { sort: Sort::Path, desc, folders_first, natural: true };
-            let (hits, _) = ix.rank(all.clone(), &q, &order, None, None);
+            let (hits, _) = ix.rank(all.clone(), &q, &order, None, &Default::default(), None);
             for top in 1..all.len() {
-                let (mut part, n) = ix.rank(all.clone(), &q, &order, None, Some(top));
-                ix.sort_rest(&mut part[n..], &q, &order, None);
+                let (mut part, n) = ix.rank(all.clone(), &q, &order, None, &Default::default(), Some(top));
+                ix.sort_rest(&mut part[n..], &q, &order, None, &Default::default());
                 assert_eq!(part, hits, "{order:?} top {top}");
             }
             hits.into_iter().map(|i| String::from_utf8_lossy(&ix.path(i)).into_owned()).collect::<Vec<_>>().join(" ")
@@ -1244,11 +1347,11 @@ mod tests {
         let q = Query::parse("").unwrap();
         let all: Vec<u32> = (1..ix.len() as u32).collect();
         let sorted = |order: Order| {
-            let (hits, _) = ix.rank(all.clone(), &q, &order, None, None);
+            let (hits, _) = ix.rank(all.clone(), &q, &order, None, &Default::default(), None);
             // a partial sort must agree
             for top in [1, 4, 8] {
-                let (mut part, n) = ix.rank(all.clone(), &q, &order, None, Some(top));
-                ix.sort_rest(&mut part[n..], &q, &order, None);
+                let (mut part, n) = ix.rank(all.clone(), &q, &order, None, &Default::default(), Some(top));
+                ix.sort_rest(&mut part[n..], &q, &order, None, &Default::default());
                 assert_eq!(part, hits, "{order:?} top {top}");
             }
             hits.into_iter().map(|i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect::<Vec<_>>()

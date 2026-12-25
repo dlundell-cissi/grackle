@@ -239,7 +239,10 @@ Dates are `today`, `yesterday`, `thisweek`, `thismonth`, `thisyear`, `last7days`
 Details that surprise people:
 
 - Units in `size:` are binary, but a plain number is bytes. Grackle shows decimal sizes, so it sends `size:>1mb` as `size:>1000000` (`crates/grackle/src/units.rs`).
-- Paths are real paths. Nothing is found below a symbolic link, so a client has to look up where it leads. Grackle sends `path:/home/me/link/` as `<"path:/home/me/link/"|"path:/real/">`, and only the real path in `under:` and `parent:`. With `regex: true` it changes only those two. In the hits it puts the typed path back in place of the real one (`crates/grackle/src/links.rs`).
+- **A path that begins anywhere goes through links.** `me/link/`, `me/link` and `*/link/*` also find what is in the folder that `/home/me/link` leads to, and `path` in the hit is then `/home/me/link/…`. Sorting by path goes by that too.
+  - Each entry is still one hit. If its real path matches as well, or fits another path in the query, `path` is the real one. If several links fit, it is the shortest.
+  - The link has to be in what was typed: `me/` doesn't go into the links in `/home/me`. Links that lead up to a folder that they are in are left out, and so are links that the user can't see or follow.
+- From the root, paths are real paths. Nothing is found below a symbolic link, so a client has to look up where it leads. Grackle sends `path:/home/me/link/` as `<"path:/home/me/link/"|"path:/real/">`, and only the real path in `under:` and `parent:`. With `regex: true` it changes only those two. In the hits it puts the typed path back in place of the real one (`crates/grackle/src/links.rs`).
 - A modifier with no value yet (`ext:`, `size:`) is ignored, so results don't vanish while typing. An unknown one (`foo:bar`) is literal text.
 - Quotes only protect spaces and `|<>`. `"!a"` still negates, and `"ext:pdf"` is still a modifier.
 - Quote a regex that contains `|`, spaces, or `<` or `>`: `"regex:^(a|b)"`.

@@ -742,7 +742,7 @@ mod tests {
         let q = Query::parse("e.d|f-file|file.txt|deep").unwrap();
         let sorted = |sort, folders_first| {
             let order = crate::Order { sort, folders_first, ..Default::default() };
-            let (hits, _) = ix.rank(ix.search(&q, Sort::Name, false, None), &q, &order, None, None);
+            let (hits, _) = ix.rank(ix.search(&q, Sort::Name, false, None), &q, &order, None, &Default::default(), None);
             hits.iter().map(|&i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect::<Vec<_>>().join(" ")
         };
         assert_eq!(sorted(Sort::Name, false), "deep e.d f-file file.txt");
@@ -817,7 +817,7 @@ mod tests {
             ix.read().unwrap()
         };
         let q = Query::parse("f").unwrap();
-        let (epoch, hits) = crate::filter(read, &q, None, &AtomicBool::new(false), |_| None, |_, _| unreachable!()).unwrap();
+        let (epoch, hits, _) = crate::filter(read, &q, None, &AtomicBool::new(false), |_| None, |_, _| unreachable!()).unwrap();
         assert_eq!((epoch, hits.len()), (2, 300_001), "it started again with the new one");
     }
 }

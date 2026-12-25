@@ -11,6 +11,7 @@ use grackle_index::content::{Reading, Unread};
 use grackle_index::proto::{Hit, Progress, Request, Response, socket_path};
 use grackle_index::query::Matching;
 use grackle_index::scan::{load_excludes, local_mounts, network_mounted, network_shares, reconcile, scan_all};
+use grackle_index::through::Through;
 use grackle_index::{Cred, Index, Kind, Query, Order};
 use helper::Helper;
 use std::collections::HashMap;
@@ -546,6 +547,7 @@ struct Found {
     key: PageKey,
     q: Query,
     hits: Vec<u32>,
+    through: Through,
     sorted: usize,
 }
 
@@ -621,7 +623,7 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, 
     }
     // scrolled past the sorted head: finish the sort once
     if want.is_none_or(|w| w > found.sorted) && found.sorted < found.hits.len() {
-        ix.sort_rest(&mut found.hits[found.sorted..], &found.q, &req.order(), Some(cred));
+        ix.sort_rest(&mut found.hits[found.sorted..], &found.q, &req.order(), Some(cred), &found.through);
         found.sorted = found.hits.len();
     }
     // only the first request of a query shows the total size; page fetches skip the pass
@@ -666,7 +668,7 @@ fn send_hits(out: &mut impl Write, ix: &RwLock<Index>, found: &Found, req: &Requ
                 let folder = ix.folder(i, Some(&viewer));
                 let e = &ix.entries[folder.unwrap_or(i) as usize];
                 let hit = Hit {
-                    path: String::from_utf8_lossy(&ix.path(i)).into_owned(),
+                    path: String::from_utf8_lossy(&found.q.shown(&ix, i, &found.through)).into_owned(),
                     size: e.size,
                     mtime: e.mtime,
                     dir: folder.is_some(),
@@ -797,7 +799,7 @@ fn search_unless_hung_up(
         };
         let found = loop {
             let found = grackle_index::filter(|| ix.read().unwrap(), &q, Some(cred), &cancel, |ix| narrow_from(cred, req, ix), &mut read);
-            let (epoch, hits) = match found {
+            let (epoch, hits, through) = match found {
                 Ok(found) => found,
                 Err(e) => {
                     done.store(true, Relaxed);
@@ -806,19 +808,19 @@ fn search_unless_hung_up(
             };
             let key = (req.q.clone(), req.matching(), req.order(), epoch);
             if cancel.load(Relaxed) {
-                break (key, Vec::new(), 0);
+                break (key, Vec::new(), through, 0);
             }
             let ix = ix.read().unwrap();
             if ix.epoch != epoch {
                 continue;
             }
-            let (hits, sorted) = ix.rank(hits, &q, &req.order(), Some(cred), top);
+            let (hits, sorted) = ix.rank(hits, &q, &req.order(), Some(cred), &through, top);
             remember_hits(cred, req, &ix, &hits);
-            break (key, hits, sorted);
+            break (key, hits, through, sorted);
         };
         done.store(true, Relaxed);
-        let (key, hits, sorted) = found;
-        Ok(Found { key, q, hits, sorted })
+        let (key, hits, through, sorted) = found;
+        Ok(Found { key, q, hits, through, sorted })
     })
 }
 

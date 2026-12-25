@@ -7,12 +7,14 @@ pub mod proto;
 pub mod query;
 pub mod scan;
 pub mod snapshot;
+pub mod through;
 
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use through::Through;
 
 pub use query::Query;
 
@@ -159,8 +161,8 @@ impl Order {
 struct Places {
     /// By folder.
     folders: Vec<u32>,
-    /// A root has no folder in the index: by the root itself.
-    roots: std::collections::HashMap<u32, u32>,
+    /// By the hit itself: a root, which has no folder in the index, and what is shown through a link.
+    own: std::collections::HashMap<u32, u32>,
 }
 
 /// Like `cmp`, but digits that follow each other are one number, however long it is.
@@ -290,7 +292,7 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
     cancel: &std::sync::atomic::AtomicBool,
     within: impl Fn(&Index) -> Option<Vec<u32>>,
     mut read: impl FnMut(&[content::Unread], content::Reading) -> std::io::Result<Vec<(u32, u64)>>,
-) -> std::io::Result<(u64, Vec<u32>)> {
+) -> std::io::Result<(u64, Vec<u32>, Through)> {
     use std::sync::atomic::Ordering::Relaxed;
     'again: loop {
         let ix = index();
@@ -299,6 +301,7 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
         let all = within(&ix)
             .or_else(|| q.under().map(|p| ix.below(p)))
             .unwrap_or_else(|| (0..ix.len() as u32).collect());
+        let through = ix.through(q, cred.map(|c| ix.viewer(c)).as_ref());
         drop(ix);
         // first all that can be told without reading, so that it is known how much there is to read
         let (mut hits, mut unread) = (Vec::new(), Vec::new());
@@ -311,7 +314,7 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
             if ix.epoch != epoch {
                 continue 'again; // replaced meanwhile: the entries are others now
             }
-            let (found, open) = ix.sift(block, q, cred, cancel);
+            let (found, open) = ix.sift(block, q, cred, &through, cancel);
             hits.extend(found);
             reading.total += open.iter().map(|&i| content::work(ix.entries[i as usize].size)).sum::<u64>();
             unread.extend(open);
@@ -338,11 +341,11 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
             let viewer = cred.map(|c| ix.viewer(c));
             hits.extend(
                 found.into_iter()
-                    .filter(|&(i, bits)| ix.shows(i, viewer.as_ref()) && q.matches(&ix, i, viewer.as_ref(), Some(bits)) == Some(true))
+                    .filter(|&(i, bits)| ix.shows(i, viewer.as_ref()) && q.matches(&ix, i, viewer.as_ref(), &through, Some(bits)) == Some(true))
                     .map(|(i, _)| i),
             );
         }
-        return Ok((epoch, hits));
+        return Ok((epoch, hits, through));
     }
 }
 
@@ -605,7 +608,7 @@ impl Index {
     }
 
     /// The entries of a block that match, and those that depend on what is in the file.
-    fn sift(&self, block: &[u32], q: &Query, cred: Option<&Cred>, cancel: &std::sync::atomic::AtomicBool) -> (Vec<u32>, Vec<u32>) {
+    fn sift(&self, block: &[u32], q: &Query, cred: Option<&Cred>, through: &Through, cancel: &std::sync::atomic::AtomicBool) -> (Vec<u32>, Vec<u32>) {
         let viewer = cred.map(|c| self.viewer(c));
         let (found, unread): (Vec<_>, Vec<_>) = block
             .par_iter()
@@ -613,7 +616,7 @@ impl Index {
                 if cancel.load(std::sync::atomic::Ordering::Relaxed) || self.entries[i as usize].kind == Kind::Gone {
                     return None;
                 }
-                let sure = q.matches(self, i, viewer.as_ref(), None);
+                let sure = q.matches(self, i, viewer.as_ref(), through, None);
                 (sure != Some(false) && self.shows(i, viewer.as_ref())).then_some((i, sure.is_some()))
             })
             .partition(|&(_, sure)| sure);
@@ -738,17 +741,17 @@ impl Index {
         top: Option<usize>,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> (Vec<u32>, usize) {
-        let (_, hits) = filter(|| self, q, cred, cancel, |_| None, |_, _| Ok(Vec::new())).unwrap();
+        let (_, hits, through) = filter(|| self, q, cred, cancel, |_| None, |_, _| Ok(Vec::new())).unwrap();
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return (Vec::new(), 0);
         }
-        self.rank(hits, q, &Order { sort, desc, ..Default::default() }, cred, top)
+        self.rank(hits, q, &Order { sort, desc, ..Default::default() }, cred, &through, top)
     }
 
     /// Put the hits of `filter` in order, as `search_top` promises.
-    pub fn rank(&self, mut hits: Vec<u32>, q: &Query, order: &Order, cred: Option<&Cred>, top: Option<usize>) -> (Vec<u32>, usize) {
+    pub fn rank(&self, mut hits: Vec<u32>, q: &Query, order: &Order, cred: Option<&Cred>, through: &Through, top: Option<usize>) -> (Vec<u32>, usize) {
         let links = self.links_for(order, &hits, cred);
-        let places = self.places(order, &hits);
+        let places = self.places(q, order, &hits, through);
         let cmp = self.order(q, order, &links, &places);
         match top {
             // dupes regroup everything, which needs the full sort
@@ -768,25 +771,33 @@ impl Index {
     }
 
     /// Finish the order `search_top` left partial: pass the unsorted tail.
-    pub fn sort_rest(&self, tail: &mut [u32], q: &Query, order: &Order, cred: Option<&Cred>) {
+    pub fn sort_rest(&self, tail: &mut [u32], q: &Query, order: &Order, cred: Option<&Cred>, through: &Through) {
         let links = self.links_for(order, tail, cred);
-        let places = self.places(order, tail);
+        let places = self.places(q, order, tail, through);
         tail.par_sort_unstable_by(self.order(q, order, &links, &places));
     }
 
-    fn places(&self, order: &Order, hits: &[u32]) -> Places {
+    fn places(&self, q: &Query, order: &Order, hits: &[u32], through: &Through) -> Places {
         let mut places = Places::default();
         if order.sort != Sort::Path {
             return places;
         }
         places.folders = vec![0; self.entries.len()];
-        // each folder once, and each root
-        let mut paths = Vec::new();
+        let folder = |mut path: Vec<u8>| {
+            path.truncate(memchr::memrchr(b'/', &path).unwrap_or(0));
+            path
+        };
+        let shown = |&i: &u32| Some((folder(lowercase(&q.through_link(self, i, through)?)), i, true));
+        // each folder once, and each hit with a place of its own
+        let mut paths: Vec<_> = if through.is_empty() { Vec::new() } else { hits.par_iter().filter_map(shown).collect() };
+        let linked: std::collections::HashSet<u32> = paths.iter().map(|p| p.1).collect();
         for &i in hits {
             let parent = self.entries[i as usize].parent;
+            if !linked.is_empty() && linked.contains(&i) {
+                continue;
+            }
             if parent == NO_PARENT {
-                let path = self.lname(i);
-                paths.push((path[..memchr::memrchr(b'/', path).unwrap_or(0)].to_vec(), i, true));
+                paths.push((folder(self.lname(i).to_vec()), i, true));
             } else if std::mem::replace(&mut places.folders[parent as usize], 1) == 0 {
                 paths.push((Vec::new(), parent, false));
             }
@@ -800,10 +811,10 @@ impl Index {
         });
         paths.par_sort_unstable_by(|a, b| order.path(&a.0, &b.0));
         let mut place = 0;
-        for (n, (path, i, root)) in paths.iter().enumerate() {
+        for (n, (path, i, own)) in paths.iter().enumerate() {
             place += u32::from(n > 0 && paths[n - 1].0 != *path);
-            if *root {
-                places.roots.insert(*i, place);
+            if *own {
+                places.own.insert(*i, place);
             } else {
                 places.folders[*i as usize] = place;
             }
@@ -839,7 +850,7 @@ impl Index {
         let file = move |i: u32| entry(i).kind != Kind::Dir;
         let place = move |i: u32| match self.entries[i as usize].parent {
             _ if order.sort != Sort::Path => 0,
-            NO_PARENT => places.roots[&i],
+            _ if !places.own.is_empty() && places.own.contains_key(&i) => places.own[&i],
             parent => places.folders[parent as usize],
         };
         // a root's name is its whole path

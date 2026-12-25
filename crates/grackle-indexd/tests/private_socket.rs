@@ -582,6 +582,9 @@ fn links_open_no_folders() {
     ] {
         for q in [
             format!("~/mine/{link}/"),
+            format!("mine/{link}/"),
+            format!("mine/{link} treasure"),
+            format!("*/{link}/* content:treasure"),
             format!("~/{target}/"),
             format!("<\"path:~/mine/{link}/\"|\"path:~/{target}/\">"),
             format!("under:~/mine/{link}"),
@@ -595,6 +598,11 @@ fn links_open_no_folders() {
     }
     // what can be read is still found
     assert_eq!(paths("under:~/open treasure"), "~/open/inside/treasure-0");
+    assert_eq!(paths("mine/to-open/ treasure"), "~/mine/to-open/inside/treasure-0");
+    assert_eq!(paths("mine/to-open/ content:treasure"), "~/mine/to-open/inside/treasure-0");
+    for q in ["mine/by-hidden/", "mine/by-absent/", "mine/to-way/", "other/to-open/", "vault/way/", "path:way treasure"] {
+        assert_eq!(paths(q), "", "{q}");
+    }
     // `ls` shows that these are folders, but not where they are closed above
     assert_eq!(paths("folder: under:~/mine"), "~/mine/to-bare ~/mine/to-locked ~/mine/to-open");
     // hidden and absent give the same answer, whatever is asked

@@ -1,0 +1,247 @@
+//! Paths through links to folders, for a path that doesn't begin at the root: `me/Docs/` also finds
+//! what is in the folder that `/home/me/Docs` leads to, and shows it as `/home/me/Docs/…`. Not from
+//! Kestrel.
+//!
+//! Only links in the typed part count: `me/` doesn't go into all the links in `/home/me`. For a path
+//! from the root, the client looks up the links (`links.rs` in `grackle`).
+
+use crate::query::{Query, Typed};
+use crate::{Index, Kind, MAX_LINKS, NO_PARENT, Viewer, without_diacritics};
+use rayon::prelude::*;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+/// For each path of a query, the linked folders that it goes into.
+#[derive(Default)]
+pub struct Through {
+    paths: Vec<HashMap<u32, Vec<Way>>>,
+    /// By root: the folder that it is mounted in.
+    mounts: HashMap<u32, u32>,
+}
+
+/// A way into a folder, through a link.
+pub(crate) struct Way {
+    /// How much is left of what was typed, behind the link.
+    left: usize,
+    /// The path of the link.
+    shown: Vec<u8>,
+    /// Where the rest of a path begins, from its `/` on: in `path`, and in the one that is compared.
+    start: usize,
+    compared: usize,
+}
+
+impl Through {
+    pub fn is_empty(&self) -> bool {
+        self.paths.iter().all(HashMap::is_empty)
+    }
+
+    /// The way on which the entry matches path `n`, which is `typed`. `path` is that of the entry, in
+    /// lowercase if case doesn't count.
+    pub(crate) fn way(&self, ix: &Index, n: usize, typed: &Typed, i: u32, path: &[u8]) -> Option<&Way> {
+        let folders = self.paths.get(n).filter(|f| !f.is_empty())?;
+        let above = |i: u32| match ix.entries[i as usize].parent {
+            NO_PARENT => self.mounts.get(&i).copied(),
+            p => Some(p),
+        };
+        let fits = |w: &&Way| {
+            path.get(w.compared..).is_some_and(|rest| {
+                let left = &typed.text[typed.text.len() - w.left..];
+                if typed.fold { typed.fits(left, &without_diacritics(rest)) } else { typed.fits(left, rest) }
+            })
+        };
+        std::iter::successors(above(i), |&f| above(f)).find_map(|f| folders.get(&f)?.iter().find(fits))
+    }
+}
+
+impl Way {
+    pub(crate) fn show(&self, path: &[u8]) -> Vec<u8> {
+        [&self.shown, path.get(self.start..).unwrap_or_default()].concat()
+    }
+}
+
+impl Index {
+    /// The linked folders that the paths in `q` go into, as far as the viewer can see the links and
+    /// where they lead. It holds as long as the index isn't replaced.
+    pub fn through(&self, q: &Query, viewer: Option<&Viewer>) -> Through {
+        let paths: Vec<_> = q.typed().iter().map(|t| t.as_ref().map_or_else(HashMap::new, |t| self.ways(t, viewer))).collect();
+        let mut through = Through { paths, ..Default::default() };
+        if !through.is_empty() {
+            let folder = |r: u32| Path::new(OsStr::from_bytes(self.name(r))).parent().and_then(|p| self.lookup(p));
+            through.mounts = self.roots.iter().filter_map(|&r| Some((r, folder(r)?))).collect();
+        }
+        through
+    }
+
+    fn ways(&self, typed: &Typed, viewer: Option<&Viewer>) -> HashMap<u32, Vec<Way>> {
+        let plain = &typed.text[..typed.plain];
+        // where a link can end in it; more would only cost time
+        let whole = (!plain.ends_with(b"/")).then_some(plain.len());
+        let ends: Vec<usize> = memchr::memchr_iter(b'/', plain).chain(whole).filter(|&e| e > 0).take(MAX_LINKS).collect();
+        let mut links: Vec<(Vec<u8>, u32, usize)> = self
+            .links
+            .par_iter()
+            .flat_map_iter(|(&l, _)| {
+                let name = typed.compared(if typed.case { self.name(l) } else { self.lname(l) });
+                // most of them end here, without their whole path
+                let named = |e: usize| name.ends_with(&plain[memchr::memrchr(b'/', &plain[..e]).map_or(0, |at| at + 1)..e]);
+                let ends: Vec<usize> = ends.iter().copied().filter(|&e| named(e)).collect();
+                let path = if ends.is_empty() || !self.shows(l, viewer) { Vec::new() } else { self.text(typed, l) };
+                ends.into_iter().filter(move |&e| path.ends_with(&plain[..e])).map(move |e| (self.path(l), l, e))
+            })
+            .collect();
+        // of several links to one folder, the shortest is shown
+        links.sort_unstable_by(|a, b| (a.0.len(), a).cmp(&(b.0.len(), b)));
+        let (mut ways, mut seen) = (HashMap::new(), HashSet::new());
+        for (shown, link, end) in links {
+            self.follow(typed, viewer, link, shown, end, 0, &mut seen, &mut ways);
+        }
+        ways
+    }
+
+    /// Add the folder that `link` leads to, where the typed path has come to `end`, and go on to other
+    /// links in there that the path goes through.
+    #[allow(clippy::too_many_arguments)]
+    fn follow(
+        &self,
+        typed: &Typed,
+        viewer: Option<&Viewer>,
+        link: u32,
+        shown: Vec<u8>,
+        end: usize,
+        depth: usize,
+        seen: &mut HashSet<(u32, usize)>,
+        ways: &mut HashMap<u32, Vec<Way>>,
+    ) {
+        let Some(folder) = self.folder(link, viewer).filter(|&f| depth < MAX_LINKS && seen.insert((f, end))) else {
+            return;
+        };
+        // a link up to a folder that it is in, such as one to the whole home folder: `x/` would find
+        // everything in there, and all of that has a shorter path
+        let real = self.path(folder);
+        if real == b"/" || self.path(link).strip_prefix(&real[..]).is_some_and(|rest| rest.starts_with(b"/")) {
+            return;
+        }
+        // then the real path matches as well
+        if self.text(typed, folder).ends_with(&typed.text[..end]) {
+            return;
+        }
+        ways.entry(folder).or_default().push(Way {
+            left: typed.text.len() - end,
+            shown: shown.clone(),
+            start: real.len(),
+            compared: if typed.case { real.len() } else { self.lpath(folder).len() },
+        });
+        let (mut folders, mut at) = (vec![(folder, shown)], end);
+        while !folders.is_empty() && typed.text[at..typed.plain].starts_with(b"/") {
+            let next = memchr::memchr(b'/', &typed.text[at + 1..typed.plain]).map_or(typed.plain, |n| at + 1 + n);
+            let mut inside = Vec::new();
+            for (folder, shown) in folders {
+                for c in self.children(folder) {
+                    let name = if typed.case { self.name(c) } else { self.lname(c) };
+                    let kind = self.entries[c as usize].kind;
+                    if !matches!(kind, Kind::Dir | Kind::Symlink) || *typed.compared(name) != typed.text[at + 1..next] || !self.shows(c, viewer) {
+                        continue;
+                    }
+                    let shown = [&shown, &b"/"[..], self.name(c)].concat();
+                    if kind == Kind::Dir {
+                        inside.push((c, shown));
+                    } else {
+                        self.follow(typed, viewer, c, shown, next, depth + 1, seen, ways);
+                    }
+                }
+            }
+            (folders, at) = (inside, next);
+        }
+    }
+
+    fn text(&self, typed: &Typed, i: u32) -> Vec<u8> {
+        typed.compared(&if typed.case { self.path(i) } else { self.lpath(i) }).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Index, Order, Sort, scan::scan, query::Query};
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn paths_that_begin_in_the_middle() {
+        let d = std::env::temp_dir().join(format!("grackle-through-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for dir in ["home/me/old/me/Docs", "disk/files/deep", "disk/more", "home/long-name/me", "home/me/Photos-2"] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+        }
+        for file in ["disk/files/Plan.txt", "disk/files/deep/note.txt", "disk/more/extra.txt", "home/me/old/me/Docs/copy.txt", "home/me/Photos-2/p.txt"] {
+            std::fs::write(d.join(file), "x").unwrap();
+        }
+        for (target, link) in [
+            ("../../disk/files", "home/me/Docs"),
+            ("../../../disk/files", "home/long-name/me/Docs"),
+            ("../more", "disk/files/More"),
+            ("..", "disk/files/loop"),
+            ("../me/Docs", "home/me/Again"),
+            ("../../disk", "home/me/Whole"),
+            ("nowhere", "home/me/Gone"),
+            ("../../disk/files", "home/me/Résumés"),
+        ] {
+            symlink(target, d.join(link)).unwrap();
+        }
+        // `disk/more` is another disk
+        let mut ix = Index::default();
+        scan(&mut ix, &d, &[d.join("disk/more")]).unwrap();
+        scan(&mut ix, &d.join("disk/more"), &[]).unwrap();
+        let root = d.to_str().unwrap();
+        let find_as = |q: &str, matching| {
+            let q = Query::parse_as(q, matching).unwrap();
+            let (_, hits, through) = crate::filter(|| &ix, &q, None, &Default::default(), |_| None, |_, _| Ok(Vec::new())).unwrap();
+            let order = Order { sort: Sort::Path, ..Default::default() };
+            let (hits, _) = ix.rank(hits, &q, &order, None, &through, None);
+            let paths: Vec<_> = hits.iter().map(|&i| String::from_utf8(q.shown(&ix, i, &through)).unwrap().replace(root, "~")).collect();
+            let folder = |p: &String| p.to_lowercase().rsplit_once('/').map(|p| p.0.replace('/', "\0"));
+            assert!(paths.is_sorted_by_key(folder), "in the order that is shown: {paths:?}");
+            paths.join(" ")
+        };
+        let find = |q: &str| find_as(q, Default::default());
+        let inside = "~/home/me/Docs/loop ~/home/me/Docs/More ~/home/me/Docs/Plan.txt ~/home/me/Docs/deep/note.txt";
+        let old = "~/home/me/old/me/Docs/copy.txt";
+        // the folder itself, what is in it, and another with the same name
+        assert_eq!(find("me/Docs/ file:"), format!("{} {old}", inside.replace("~/home/me/Docs/loop ~/home/me/Docs/More ", "")));
+        assert_eq!(find("me/docs/"), format!("~/home/me/Docs/deep {inside} {old}"));
+        assert_eq!(find("*/me/docs/* !path:old"), format!("~/home/me/Docs/deep {inside}"));
+        assert_eq!(
+            find("me/Docs folder:"),
+            "~/home/long-name/me/Docs ~/home/me/Docs ~/home/me/Docs/deep ~/home/me/Docs/loop ~/home/me/Docs/More ~/home/me/old/me/Docs"
+        );
+        assert_eq!(find("me/Docs/pl"), "~/home/me/Docs/Plan.txt");
+        assert_eq!(find("me/Docs/deep/"), "~/home/me/Docs/deep/note.txt");
+        assert_eq!(find("me/Docs/*.txt !path:old"), "", "a pattern is for the whole path");
+        assert_eq!(find("*me/Docs/*.txt !path:old"), "~/home/me/Docs/Plan.txt ~/home/me/Docs/deep/note.txt");
+        assert_eq!(find("e/again/plan"), "~/home/me/Again/Plan.txt", "a link to a link");
+        assert_eq!(find("path:again plan"), "~/home/me/Again/Plan.txt");
+        // through a second link, to another disk
+        assert_eq!(find("me/Docs/More/"), "~/home/me/Docs/More/extra.txt");
+        assert_eq!(find("me/Docs/More extra"), "~/home/me/Docs/More/extra.txt");
+        assert_eq!(find("me/Whole/ extra"), "~/home/me/Whole/more/extra.txt", "a disk in a linked folder");
+        // a link up to a folder that it is in
+        assert_eq!(find("files/loop/"), "");
+        assert_eq!(find("me/Docs/loop/"), "");
+        // the real path was typed too, or matches by itself
+        assert_eq!(find("me/Docs/ disk/files plan"), "~/disk/files/Plan.txt");
+        assert_eq!(find("me/Docs/|disk/files/ plan"), "~/disk/files/Plan.txt");
+        assert_eq!(find("files/pl"), "~/disk/files/Plan.txt");
+        // the links in a typed folder aren't followed
+        assert_eq!(find("home/me/ .txt"), "~/home/me/old/me/Docs/copy.txt ~/home/me/Photos-2/p.txt");
+        assert_eq!(find("!me/Docs/ .txt"), "~/disk/more/extra.txt ~/home/me/Photos-2/p.txt");
+        assert_eq!(find("me/Gone/"), "");
+        assert_eq!(find("case:me/docs/"), "");
+        assert_eq!(find("case:me/Docs/P"), "~/home/me/Docs/Plan.txt");
+        let fold = crate::query::Matching { ignore_diacritics: true, ..Default::default() };
+        assert_eq!(find_as("me/resumes/pl", fold), "~/home/me/Résumés/Plan.txt");
+        assert_eq!(find("me/resumes/pl"), "");
+        // it ends, and soon
+        find(&"loop/files/".repeat(700));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
