@@ -31,6 +31,7 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **An element's `on_mouse_move` stops at its edge**, also during a drag. A drag has to listen on the window.
 - **`cx.notify()` in an `on_blur` listener does nothing**, because the listener runs during the drawing. `cx.defer_in` works.
 - **Positions are 32-bit numbers of pixels**, too coarse for a list of millions of rows. Grackle keeps the position in the list itself.
+- **gpui-kit follows the desktop's reduced motion by itself**, since `gpui_kit::init`, also when it changes. Its dialogs then don't slide. Nothing in Grackle does that, so an animation of our own has to ask `cx.reduce_motion()`. `set_reduce_motion_preference` could overrule the desktop.
 - **The round boxes of a `RadioGroup` only take the arrow keys while one of them has the focus.** In a dialog, `picker.rs` has the focus itself and moves the choice. The check mark in a chosen box needs an icon that Grackle doesn't have, so the box is just filled.
 - **Keys of gpui-kit's components win over Grackle's**, unless they are bound for the component by name, as in `SearchInput > Input`.
 

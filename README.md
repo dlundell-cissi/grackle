@@ -115,6 +115,8 @@ Alt+C opens a dialog with System, On and Off. Like with the themes, each one is 
 
 The choice is `high_contrast = true` or `false` in the same [settings file](#font) as the font. Without it, it is System.
 
+If the desktop asks for less motion (Animations off on GNOME, or animation speed set to instant on KDE), dialogs appear and go at once instead of sliding.
+
 ## Icons
 
 Files and folders have an icon for their kind. Alt+I shows a list to choose from: Default, which are Grackle's own icons; System, which is the icon theme of KDE or GNOME and changes with it; and all installed icon themes, those of the system and your own in `~/.local/share/icons` and `~/.icons`. Like with the themes, each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.

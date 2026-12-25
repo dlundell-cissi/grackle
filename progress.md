@@ -211,6 +211,9 @@ What has been done, oldest first. The newest step goes at the end.
    - The choice is `high_contrast` in `config.toml`; System isn't in the file. Everything has no name for it.
    - The dialog is the one for themes and icons, with gpui-kit's round boxes in place of the list.
    - Tried in nested sessions: KDE on X11 with its real portal, and GNOME on Wayland with a small portal in place of its own, where it was switched on while Grackle ran.
+43. **Reduced motion** needed no code: gpui-kit already follows the desktop, and then its dialogs don't slide. They are the only things that move in Grackle. There is no option for it, as decided.
+   - Checked by counting the different pictures of a window while a dialog opens: 8 or 9 normally, and 2 with reduced motion, before and after. Tried in nested sessions, KDE with its real portal and GNOME with a small portal in place of its own, also with the setting changed while Grackle ran.
+   - Middle-click paste and a double click on the title bar don't follow the desktop, also as decided.
 
 ## Later
 
