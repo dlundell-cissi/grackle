@@ -1,8 +1,10 @@
-//! What Grackle remembers between runs: the window, the columns and the last searches. It isn't meant to be edited;
+//! What Grackle remembers between runs: the window, the columns and the themes, and in
+//! searches.rs the last searches. It isn't meant to be edited;
 //! what the user can choose is in settings.rs.
 
 use crate::columns::{Column, Columns, MIN_WIDTH, Widths};
 use crate::icons::BUILT_IN;
+use crate::searches::Searches;
 use crate::theme::SYSTEM;
 use gpui_kit::Global;
 use std::fmt::Display;
@@ -14,7 +16,6 @@ use toml::{Table, Value};
 
 /// For a later version that has to convert the file.
 const VERSION: i64 = 1;
-const MAX_HISTORY: usize = 10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -28,8 +29,6 @@ pub struct State {
     pub theme: String,
     /// The folder name of the icon theme, or one of the names in icons.rs.
     pub icon_theme: String,
-    /// The last searches, the newest first.
-    history: Vec<String>,
 }
 
 impl Default for State {
@@ -42,23 +41,14 @@ impl Default for State {
             widths: Widths::default(),
             theme: SYSTEM.into(),
             icon_theme: BUILT_IN.into(),
-            history: Vec::new(),
         }
     }
 }
 
 impl State {
-    fn record(&mut self, query: &str) {
-        let query = query.trim();
-        if !query.is_empty() {
-            self.history.retain(|q| q != query);
-            self.history.insert(0, query.to_string());
-            self.history.truncate(MAX_HISTORY);
-        }
-    }
-
     /// Reads each key on its own: a bad one gets its default and a warning. An error means that the text
-    /// isn't TOML at all. Neither quotes the file, because the log is no place for searches.
+    /// isn't TOML at all. Neither quotes the file, because it may be an older one, and the log is no place for
+    /// searches.
     fn parse(text: &str, warn: &mut dyn FnMut(&str)) -> Result<State, String> {
         let table: Table = text.parse().map_err(|e: toml::de::Error| {
             let line = e.span().map_or(1, |s| text[..s.start].matches('\n').count() + 1);
@@ -70,19 +60,6 @@ impl State {
             None | Some(Some(VERSION)) => {}
             Some(Some(_)) => warn("it is from another version of Grackle"),
             Some(None) => warn("\"version\" is not a number"),
-        }
-
-        match table.get("history") {
-            None => {}
-            Some(Value::Array(list)) => {
-                if list.iter().any(|v| !v.is_str()) {
-                    warn("\"history\" has something that is not text");
-                }
-                for query in list.iter().rev().filter_map(Value::as_str) {
-                    state.record(query);
-                }
-            }
-            Some(_) => warn("\"history\" is not a list"),
         }
 
         match table.get("columns") {
@@ -154,7 +131,6 @@ impl State {
         let widths = Column::ALL.into_iter().filter_map(|c| Some((c.key().to_string(), number(self.widths.get(c)?))));
         let rest = Table::from_iter([
             ("columns".to_string(), Value::from(columns)),
-            ("history".to_string(), Value::from(self.history.clone())),
             ("icon_theme".to_string(), Value::from(self.icon_theme.clone())),
             ("theme".to_string(), Value::from(self.theme.clone())),
             ("widths".to_string(), Table::from_iter(widths).into()),
@@ -164,11 +140,12 @@ impl State {
     }
 }
 
-/// The state and its file.
+/// The state and its file, and the searches in theirs.
 pub struct Store {
     /// None keeps the state in memory only.
     path: Option<PathBuf>,
     state: State,
+    searches: Searches,
 }
 
 impl Global for Store {}
@@ -176,7 +153,15 @@ impl Global for Store {}
 impl Store {
     pub fn open(path: Option<PathBuf>) -> Store {
         let state = path.as_deref().and_then(|p| read(p).ok()).unwrap_or_default();
-        Store { path, state }
+        let searches = Searches::open(path.as_ref().map(|p| p.with_file_name("history")));
+        // the searches used to be in the same file: saving it again leaves them out
+        let text = path.as_deref().and_then(|p| fs::read_to_string(p).ok());
+        let old = text.is_some_and(|t| t.parse::<Table>().is_ok_and(|t| t.contains_key("history")));
+        let mut store = Store { path, state, searches };
+        if old {
+            store.change(|_| {});
+        }
+        store
     }
 
     pub fn state(&self) -> &State {
@@ -184,20 +169,22 @@ impl Store {
     }
 
     pub fn history(&self) -> &[String] {
-        &self.state.history
+        self.searches.list()
     }
 
     /// Put a search at the top of the history.
     pub fn record(&mut self, query: &str) {
-        let query = query.trim();
-        if !query.is_empty() && self.state.history.first().is_none_or(|q| q != query) {
-            self.change(|s| s.record(query));
-        }
+        self.searches.record(query);
     }
 
-    /// Only empties the list: the window's size stays, and so does a broken file that was set aside.
+    /// Only empties the list, and deletes no file.
     pub fn clear_history(&mut self) {
-        self.change(|s| s.history.clear());
+        self.searches.clear();
+    }
+
+    /// For when the history is off: nothing of it may be left.
+    pub fn delete_history(&mut self) {
+        self.searches.delete();
     }
 
     /// Change the state and save it. Another window may have saved something since this one read the
@@ -210,7 +197,7 @@ impl Store {
             self.state = state;
         }
         change(&mut self.state);
-        if readable && let Err(e) = write(path, &self.state.to_toml()) {
+        if readable && let Err(e) = write(path, self.state.to_toml()) {
             warn(path, format_args!("can't save it: {e}"));
         }
     }
@@ -227,7 +214,7 @@ fn broken(path: &Path) -> PathBuf {
     path.with_extension("broken.toml")
 }
 
-fn warn(path: &Path, what: impl Display) {
+pub fn warn(path: &Path, what: impl Display) {
     eprintln!("grackle: {}: {what}", path.display());
 }
 
@@ -258,7 +245,7 @@ fn read(path: &Path) -> Result<State, ()> {
 }
 
 /// Replaces the file in one step, so that it is never half written. Only the user can read it.
-pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn write(path: &Path, content: impl AsRef<[u8]>) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
@@ -268,7 +255,7 @@ pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
         .truncate(true)
         .mode(0o600)
         .open(&temp)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|mut f| f.write_all(content.as_ref()))
         .and_then(|()| fs::rename(&temp, path));
     if written.is_err() {
         let _ = fs::remove_file(&temp);
@@ -323,10 +310,7 @@ pub mod tests {
         store.change(|s| s.widths.set(Column::Path, Some(321.)));
         store.change(|s| s.theme = "Dracula".into());
         store.change(|s| s.icon_theme = "breeze".into());
-        store.record("ext:pdf \"annual report\"");
-        store.record("C:\\år\t'x'");
         assert_eq!(file.store().state(), store.state());
-        assert_eq!(store.history(), ["C:\\år\t'x'", "ext:pdf \"annual report\""]);
         assert_eq!(store.state().position, Some((-30., 40.)));
 
         let text = fs::read_to_string(&file.0).unwrap();
@@ -351,13 +335,10 @@ pub mod tests {
             assert_eq!(store.state(), &State::default());
             let aside = file.0.with_file_name("state.broken.toml");
             assert_eq!(fs::read(&aside).unwrap(), content);
-            store.record("new");
-            assert_eq!(file.store().history(), ["new"]);
-            assert_eq!(fs::read(&aside).unwrap(), content);
-
-            // clearing the history empties the list and nothing else
             store.change(|s| s.width = 700.);
+            // neither of these is for other files
             store.clear_history();
+            store.delete_history();
             assert_eq!(
                 file.store().state(),
                 &State {
@@ -376,17 +357,16 @@ pub mod tests {
         let file = TempFile::new("unreadable");
         fs::create_dir_all(&file.0).unwrap(); // a folder can't be read as a file
         let mut store = file.store();
-        store.record("a");
-        store.record("b");
-        assert_eq!(store.history(), ["b", "a"], "it still works until Grackle closes");
+        store.change(|s| s.width = 700.);
+        assert_eq!(store.state().width, 700., "it still works until Grackle closes");
         assert!(file.0.is_dir());
     }
 
     #[test]
     fn one_bad_value() {
-        let good = "version = 1\nhistory = [\"a\", \"b\"]\ncolumns = [\"type\"]\nlater = true\n[window]\nwidth = 800\nheight = 500.5\nx = 1\ny = 2\n";
+        let good = "version = 1\ncolumns = [\"type\"]\nlater = true\n[window]\nwidth = 800\nheight = 500.5\nx = 1\ny = 2\n";
         let (all, warnings) = parse(good);
-        assert_eq!((all.width, all.height, all.position, all.history.len()), (800., 500.5, Some((1., 2.)), 2));
+        assert_eq!((all.width, all.height, all.position), (800., 500.5, Some((1., 2.))));
         assert_eq!(warnings, [""; 0], "unknown keys are ignored");
 
         let d = State::default;
@@ -417,15 +397,6 @@ pub mod tests {
             ),
             ("x = 1", "x = []", State { position: None, ..all.clone() }),
             (
-                "[\"a\", \"b\"]",
-                "3",
-                State {
-                    history: vec![],
-                    ..all.clone()
-                },
-            ),
-            ("[\"a\", \"b\"]", "[\"a\", 3, \"b\"]", all.clone()),
-            (
                 "[\"type\"]",
                 "true",
                 State {
@@ -441,7 +412,7 @@ pub mod tests {
             let (state, warnings) = parse(&good.replace(from, to));
             assert_eq!((state, warnings.len()), (expected, 1), "{to}");
         }
-        assert_eq!(parse("window = 1\nhistory = [\"a\"]").0.history, ["a"]);
+        assert_eq!(parse("window = 1\ntheme = \"a\"").0.theme, "a");
     }
 
     #[test]
@@ -453,30 +424,22 @@ pub mod tests {
     }
 
     #[test]
-    fn history_rules() {
-        let mut store = Store::open(None);
-        for i in 0..12 {
-            store.record(&format!("q{i}"));
-        }
-        assert_eq!(store.history().len(), 10);
-        assert_eq!((store.history()[0].as_str(), store.history()[9].as_str()), ("q11", "q2"));
-        store.record("  q5 ");
-        store.record(" \t");
-        store.record("");
-        assert_eq!(store.history()[..3], ["q5", "q11", "q10"]);
-        assert_eq!(store.history().len(), 10);
-        // the same rules for a list that something else wrote
-        assert_eq!(parse("history = [\"b\", \" b\", \"\", \"a\"]").0.history, ["b", "a"]);
-    }
-
-    #[test]
     fn two_windows() {
         let file = TempFile::new("two");
         let (mut a, mut b) = (file.store(), file.store());
-        a.record("a");
-        b.record("b");
+        a.change(|s| s.theme = "a".into());
+        b.change(|s| s.height = 500.);
         a.change(|s| s.width = 700.);
-        assert_eq!(a.history(), ["b", "a"]);
+        assert_eq!((a.state().theme.as_str(), a.state().height), ("a", 500.));
         assert_eq!(file.store().state(), a.state());
+    }
+
+    #[test]
+    fn searches_leave_an_older_file() {
+        let file = TempFile::with("older", "version = 1\nhistory = [\"secret\"]\ntheme = \"Dracula\"\n");
+        let store = file.store();
+        assert_eq!((store.state().theme.as_str(), store.history().len()), ("Dracula", 0));
+        let text = fs::read_to_string(&file.0).unwrap();
+        assert!(!text.contains("secret") && !text.contains("history") && text.contains("Dracula"), "{text}");
     }
 }

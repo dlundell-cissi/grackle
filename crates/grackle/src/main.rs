@@ -15,6 +15,7 @@ mod menu;
 mod picker;
 mod place;
 mod question;
+mod searches;
 mod settings;
 mod state;
 mod table;
@@ -66,7 +67,11 @@ fn main() {
         gpui_kit::init(cx);
         cx.set_global(settings::Settings::open(settings::path()));
         cx.set_global(undo::History::default());
-        cx.set_global(state::Store::open(state::path()));
+        let mut store = state::Store::open(state::path());
+        if !cx.global::<settings::Settings>().keep_history {
+            store.delete_history();
+        }
+        cx.set_global(store);
         input::bind_keys(cx);
         view::bind_keys(cx);
         menu::bind_keys(cx);

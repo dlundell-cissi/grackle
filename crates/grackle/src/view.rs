@@ -2492,7 +2492,9 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             theme::apply(&theme::System::default(), cx);
+            assert!(!Settings::default().keep_history);
             cx.set_global(Settings::default());
+            cx.global_mut::<Settings>().keep_history = true; // for the tests of it
             cx.set_global(History::default());
             cx.set_global(store);
             crate::input::bind_keys(cx);
@@ -2535,13 +2537,14 @@ mod tests {
         cx.update(|window, _| window.activate_window());
 
         // typing and emptying the entry save nothing
-        let before = std::fs::read(&file.0).unwrap();
+        let searches = file.0.with_file_name("history");
+        let before = std::fs::read(&searches).unwrap();
         cx.simulate_input("rep");
         cx.run_until_parked();
         keys("ctrl-a backspace", cx);
         cx.simulate_input("report");
         cx.run_until_parked();
-        assert_eq!(std::fs::read(&file.0).unwrap(), before);
+        assert_eq!(std::fs::read(&searches).unwrap(), before);
 
         // Enter saves, and goes to the first result; so do the arrows
         keys("enter", cx);

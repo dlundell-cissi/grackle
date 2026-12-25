@@ -36,8 +36,8 @@ A number leads to [Decisions](#decisions).
 |---|---|---|
 | Enter | goes to the results and selects the first one | Done: [decision 1](#decisions) |
 | Up, Down, Page Up, Page Down, also with Shift, Ctrl or both | goes to the results, and does there what it always does | Done: [decision 2](#decisions) |
-| Alt+Up, Alt+Down | shows the recent searches | Done |
-| Ctrl+Space | lists the recent searches that have the typed text in them | Done |
+| Alt+Up, Alt+Down | shows the recent searches | Done, but the history is off by default |
+| Ctrl+Space | lists the recent searches that have the typed text in them | Done, but the history is off by default |
 | Ctrl+Backspace | deletes the word before the cursor | Done |
 | Ctrl+Shift+V | pastes with spaces instead of punctuation (a guess), so that a file name becomes separate words | Done |
 | Ctrl+Alt+Space | types a space that is searched for (a guess), not one that separates two words | Done. Grackle puts it in quotes |
@@ -86,7 +86,7 @@ The mouse does the same: Shift+click extends the selection, Ctrl+click selects o
 
 ## Decisions
 
-1. **Enter in the search entry** goes to the first result. It also saves the search in the history, and starts a `content:` search that still waits. F5 repeats a search.
+1. **Enter in the search entry** goes to the first result. It also saves the search in the history, if that is on, and starts a `content:` search that still waits. F5 repeats a search.
 2. **Up, Down, Page Up and Page Down in the search entry** are for the results, as in Everything. They used to step through older searches; Alt+Up and Alt+Down open the list of those. The 1.5 list doesn't say whether the focus moves along. In Grackle it does, so that Delete, Ctrl+C and the other file keys then work.
 3. **Ctrl+F** goes to the search entry, as it did in 1.4. In 1.5 it finds something within the results, with F3 and Shift+F3 for the next and previous match. Grackle has no such thing.
 4. **Quit** is both Ctrl+Shift+Q, as in 1.5, and Ctrl+Q, as in most programs on Linux.

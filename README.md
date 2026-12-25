@@ -39,8 +39,8 @@ In the search entry, besides the usual keys for editing text:
 |---|---|
 | Enter | goes to the first result. A `content:` search that still waits for a pause in the typing starts at once |
 | Up, Down, Page Up, Page Down, also with Shift and Ctrl | goes to the results, and does there what it always does |
-| Alt+Down, Alt+Up | opens or closes the list of recent searches |
-| Ctrl+Space | lists the recent searches that have the typed text in them |
+| Alt+Down, Alt+Up | opens or closes the list of recent searches, if the [history](#search-history-and-window) is on |
+| Ctrl+Space | lists the recent searches that have the typed text in them, if the history is on |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cuts, copies, pastes, selects all |
 | Ctrl+Shift+V | pastes with spaces instead of punctuation, so that a file name becomes separate words |
 | Ctrl+Alt+Space | types a space to search for, in quotes; other spaces separate words |
@@ -137,13 +137,18 @@ The daemon lists every file once, under its real path. If `~/Documents` is a lin
 
 ## Search history and window
 
-Grackle remembers the size of its window, the columns with their widths, and the last 10 searches in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is.
+Grackle remembers the size of its window, and the columns with their widths, in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is. A `state.toml` that Grackle can't understand is renamed to `state.broken.toml`, and Grackle never deletes that one. If it is from an older version, there can be searches in it.
+
+It can also remember the last 10 searches, in the file `history` beside that one. This is off by default, because searches can be private, and there is no option for it yet: `keep_history` in `crates/grackle/src/settings.rs` switches it on when Grackle is built.
+
+While the history is off, Grackle deletes that file when it starts. Searches that an older version saved in `state.toml` are removed too.
+
+With the history on:
 
 - A search is remembered when Enter is pressed, when a result is opened, when the search entry loses the focus and when Grackle closes; not while typing.
 - The arrow at the right end of the entry opens a list of the remembered searches, the newest first. Click one, or choose with Up and Down and press Enter, to search for it again. Typing, Esc, Tab or a click elsewhere closes the list.
-- Ctrl+Shift+Delete clears the history, and nothing else in the file. What is in the entry then is not remembered unless it is changed.
-- `keep_history` in `crates/grackle/src/settings.rs` switches the history off, and removes the arrow. Searches that were saved before stay until they are cleared.
-- A file that Grackle can't understand is renamed to `state.broken.toml`. Clearing the history leaves that one alone, so searches in it stay until you delete it.
+- The file is not plain text, so that the searches can't be read in passing. It is not encrypted, but only your user can open it.
+- Ctrl+Shift+Delete clears the history. What is in the entry then is not remembered unless it is changed.
 
 ## Context menu
 

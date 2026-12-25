@@ -12,8 +12,8 @@ use toml_edit::{DocumentMut, Item, Value};
 pub struct Settings {
     /// Esc closes the window. Otherwise it clears the search.
     pub esc_closes: bool,
-    /// Remember the last searches. Otherwise none are saved or recalled; those that were saved before
-    /// stay until they are cleared.
+    /// Remember the last searches. Off to begin with, because they can be private. When it is off, all that
+    /// were saved are deleted (`Store::delete_history`), at the latest at the next start.
     pub keep_history: bool,
     /// When folders come before files, with Everything's numbers: 0 when ascending, 1 always, 2 never,
     /// 3 when descending.
@@ -74,7 +74,7 @@ impl Settings {
         set(&mut file, FONT_SIZE, self.font.size.map(number));
         // a link to a file elsewhere stays a link
         let target = fs::canonicalize(path).unwrap_or(path.clone());
-        if let Err(e) = state::write(&target, &file.to_string()) {
+        if let Err(e) = state::write(&target, file.to_string()) {
             eprintln!("grackle: {}: can't save it: {e}", path.display());
         }
     }
@@ -107,7 +107,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             esc_closes: true,
-            keep_history: true,
+            keep_history: false,
             folders_first: 0,
             natural_sort: true,
             single_click_open: 0,

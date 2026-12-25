@@ -198,6 +198,12 @@ What has been done, oldest first. The newest step goes at the end.
    - `single_click_open` in `settings.rs` can overrule the desktop, with the name and the numbers of Everything 1.5. Nothing shows it yet; it is for the options window.
    - Only KDE has such a choice for all programs. GNOME's is an option of its file manager alone.
    - Tried in nested sessions: KDE on X11 with its real portal, changed while Grackle ran, and GNOME on Wayland.
+41. **The search history is off by default**, to be safe: searches can be private. Nothing is saved, and the arrow in the search entry, Alt+Down and Ctrl+Space do nothing.
+   - It is still in the code, behind `keep_history` in `settings.rs`. A way to switch it on comes with the options window.
+   - The searches have a file of their own now, `history` beside `state.toml` (`searches.rs`). While the history is off, it is deleted at the start. `state.toml` is saved again without the searches that older versions put there.
+   - The file is JSON with every bit turned over, so that nobody reads the searches in passing and no search in files finds them. A binary format alone would leave the text readable. It is no encryption; that would need a key from the desktop's keyring. Only the user can read the file.
+   - A damaged history is not set aside, as a damaged `state.toml` is, because that would leave searches behind.
+   - GNOME's setting to remember recent files is ignored on purpose.
 
 ## Later
 
