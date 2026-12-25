@@ -385,6 +385,8 @@ pub struct SearchView {
     window: AnyWindowHandle,
     /// The search for files to mark, while it runs.
     marking: Option<Task<()>>,
+    /// The mouse was pressed while a name was being changed.
+    leaves_name: bool,
     /// A key that was pressed meanwhile. It is meant for all of those files.
     queued: Option<Command>,
     /// Undo or redo, if that was pressed after the queued one.
@@ -476,6 +478,7 @@ impl SearchView {
             go_on: false,
             window: Window::window_handle(window),
             marking: None,
+            leaves_name: false,
             queued: None,
             queued_undo: None,
             menu: None,
@@ -2042,7 +2045,10 @@ impl SearchView {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| this.click_row(ix, e.modifiers, window, cx)),
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.leaves_name = this.renaming.is_some();
+                    this.click_row(ix, e.modifiers, window, cx);
+                }),
             )
             .on_mouse_down(
                 MouseButton::Right,
@@ -2060,7 +2066,14 @@ impl SearchView {
                 }),
             )
             .on_click(cx.listener(|this, e: &gpui_kit::ClickEvent, window, cx| {
-                if e.click_count() == 2 && !e.modifiers().modified() {
+                let single = cx.global::<Settings>().single_click(theme::single_click(cx));
+                // the click that ends a change of a name does only that
+                let opens = if single {
+                    e.click_count() == 1 && !this.leaves_name
+                } else {
+                    e.click_count() == 2
+                };
+                if opens && !e.modifiers().modified() {
                     this.run_on_selected(Command::Open, window, cx);
                 }
             }))
@@ -3263,6 +3276,70 @@ mod tests {
         // the largest first: the folders have no size and don't go in front
         view.update(cx, |v, cx| v.sort_by(Column::Size, cx));
         assert_eq!(asked(cx), (false, true, true));
+    }
+
+    #[gpui_kit::test]
+    fn single_and_double_click(cx: &mut TestAppContext) {
+        set_up(Store::open(None), cx);
+        let (view, cx) = open_view("few".into(), cx);
+        cx.update(|window, _| window.activate_window()); // or the entry for a name stays
+        cx.run_until_parked();
+        let desktop = |single_click, cx: &mut VisualTestContext| {
+            let system = theme::System {
+                single_click,
+                ..Default::default()
+            };
+            cx.update(|_, cx| theme::apply(&system, cx));
+            cx.run_until_parked();
+        };
+        // whether a file is opened by the click with this number in a row of them
+        let opens = |click_count, modifiers, cx: &mut VisualTestContext| {
+            let (position, button) = (point(px(200.), px(68. + 12.)), MouseButton::Left);
+            cx.simulate_event(MouseDownEvent {
+                position,
+                button,
+                click_count,
+                modifiers,
+                ..Default::default()
+            });
+            // as if files were still being looked up: then the command waits, and nothing is really opened
+            view.update(cx, |v, _| v.marking = Some(Task::ready(())));
+            cx.simulate_event(gpui_kit::MouseUpEvent {
+                position,
+                button,
+                click_count,
+                modifiers,
+            });
+            view.update(cx, |v, _| {
+                v.marking = None;
+                v.queued.take() == Some(Command::Open)
+            })
+        };
+        let none = Modifiers::default();
+        assert_eq!([1, 2, 3].map(|n| opens(n, none, cx)), [false, true, false]);
+        desktop(true, cx);
+        // the second click of a double click doesn't open it again
+        assert_eq!([1, 2, 3].map(|n| opens(n, none, cx)), [true, false, false]);
+        for modifiers in [Modifiers::control(), Modifiers::shift()] {
+            assert!(!opens(1, modifiers, cx));
+        }
+        // a click that ends a change of a name only does that
+        assert!(opens(1, none, cx));
+        view.update_in(cx, |v, window, cx| {
+            v.set_selected(Some(1));
+            let path = v.cursor_hit().unwrap().path.clone();
+            v.start_rename(path, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(!opens(1, none, cx));
+        cx.run_until_parked();
+        assert!(opens(1, none, cx));
+        // the setting goes before the desktop
+        cx.update(|_, cx| cx.global_mut::<Settings>().single_click_open = 2);
+        assert_eq!([1, 2].map(|n| opens(n, none, cx)), [false, true]);
+        desktop(false, cx);
+        cx.update(|_, cx| cx.global_mut::<Settings>().single_click_open = 1);
+        assert_eq!([1, 2].map(|n| opens(n, none, cx)), [true, false]);
     }
 
     #[gpui_kit::test]

@@ -20,6 +20,8 @@ pub struct Settings {
     pub folders_first: u8,
     /// Numbers in names are sorted as numbers: 3, 20, 100.
     pub natural_sort: bool,
+    /// What opens a file, with Everything's numbers: 0 as on the desktop, 1 a single click, 2 a double click.
+    pub single_click_open: u8,
     /// `font` and `font_size` in the file. The names are Everything's, but the size is in points, as in
     /// the desktop's own settings.
     pub font: Font,
@@ -90,6 +92,15 @@ impl Settings {
             _ => desc,
         }
     }
+
+    /// `desktop` is what the desktop does.
+    pub fn single_click(&self, desktop: bool) -> bool {
+        match self.single_click_open {
+            1 => true,
+            2 => false,
+            _ => desktop,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -99,6 +110,7 @@ impl Default for Settings {
             keep_history: true,
             folders_first: 0,
             natural_sort: true,
+            single_click_open: 0,
             font: Font::default(),
             path: None,
             problem: None,

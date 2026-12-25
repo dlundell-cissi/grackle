@@ -66,6 +66,7 @@ const KDE: (&str, &str) = ("org.kde.kdeglobals.General", "font");
 
 const GNOME_ICONS: (&str, &str) = ("org.gnome.desktop.interface", "icon-theme");
 const KDE_ICONS: (&str, &str) = ("org.kde.kdeglobals.Icons", "Theme");
+const KDE_CLICK: (&str, &str) = ("org.kde.kdeglobals.KDE", "SingleClick");
 
 /// GNOME's "Large Text" and its finer steps.
 const GNOME_SCALE: (&str, &str) = ("org.gnome.desktop.interface", "text-scaling-factor");
@@ -84,6 +85,8 @@ pub struct System {
     pub text_scale: f32,
     /// The folder name of the icon theme.
     pub icons: Option<String>,
+    /// A single click opens a file. Only KDE has a choice.
+    pub single_click: bool,
 }
 
 impl Default for System {
@@ -94,6 +97,7 @@ impl Default for System {
             font: None,
             text_scale: 1.,
             icons: None,
+            single_click: false,
         }
     }
 }
@@ -445,6 +449,11 @@ pub fn system_name(cx: &App) -> &'static str {
     }
 }
 
+/// Whether a single click opens files on this desktop.
+pub fn single_click(cx: &App) -> bool {
+    cx.global::<Theme>().system.single_click
+}
+
 /// Restyle the open windows as the desktop asks, and keep the chosen theme.
 pub fn apply(system: &System, cx: &mut App) {
     let now = cx.try_global::<Theme>().map(|t| (t.name.clone(), t.chosen.clone()));
@@ -630,11 +639,11 @@ async fn listen(tx: mpsc::UnboundedSender<System>) -> ashpd::Result<()> {
                 || matches!(key, ("org.freedesktop.appearance", "color-scheme" | "accent-color")),
         )
     });
-    let icons = kde_icon_changes()
+    let kde = kde_changes()
         .await
-        .inspect_err(|e| eprintln!("grackle: can't follow KDE's icon theme: {e}"));
-    let icons = stream::iter(icons.ok()).flatten();
-    let changes = stream::select(changes.map(|_| ()), icons.map(|_| ()));
+        .inspect_err(|e| eprintln!("grackle: can't follow all of KDE's settings: {e}"));
+    let kde = stream::iter(kde.into_iter().flatten()).flatten_unordered(None);
+    let changes = stream::select(changes.map(|_| ()), kde.map(|_| ()));
     pin_mut!(changes);
     let _ = tx.unbounded_send(read(&settings).await);
     while changes.next().await.is_some() {
@@ -645,16 +654,19 @@ async fn listen(tx: mpsc::UnboundedSender<System>) -> ashpd::Result<()> {
     Ok(())
 }
 
-/// KDE's portal has the name of the icon theme, but doesn't tell when it changes. KDE's programs learn it
-/// from this signal.
-async fn kde_icon_changes() -> zbus::Result<zbus::MessageStream> {
+/// KDE's portal knows the icon theme and what a click does, but doesn't tell when they change. KDE's
+/// programs learn it from these signals.
+async fn kde_changes() -> zbus::Result<[zbus::MessageStream; 2]> {
     let bus = zbus::Connection::session().await?;
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .interface("org.kde.KIconLoader")?
-        .member("iconChanged")?
-        .build();
-    zbus::MessageStream::for_match_rule(rule, &bus, None).await
+    let signal = async |interface, name| {
+        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal);
+        let rule = rule.interface(interface)?.member(name)?.build();
+        zbus::MessageStream::for_match_rule(rule, &bus, None).await
+    };
+    Ok([
+        signal("org.kde.KIconLoader", "iconChanged").await?,
+        signal("org.kde.KGlobalSettings", "notifyChange").await?,
+    ])
 }
 
 /// Desktops leave out settings they don't have, and those get the default.
@@ -696,6 +708,7 @@ async fn read(settings: &Settings) -> System {
         desktop,
         font,
         icons,
+        single_click: kde_value(KDE_CLICK.0, KDE_CLICK.1).is_some_and(|v| v == "true"),
         text_scale: text_scale.map(|s| s as f32).filter(|s| (0.5..=3.).contains(s)).unwrap_or(default.text_scale),
     }
 }

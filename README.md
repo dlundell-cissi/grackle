@@ -70,7 +70,7 @@ In the results:
 | Shift+Delete | deletes the selected files for good, after a question that says how many |
 | Ctrl+Z, Ctrl+Y | undoes the last renaming, pasting or moving to the trash, or does it again. The status bar says what it was |
 | Alt+Enter | shows the properties of the selected files |
-| Click, double click | selects one file, or opens it |
+| Click, double click | selects one file, or opens it. If KDE is set to open files with a single click, a click does that, and Ctrl+click only selects |
 | Shift+click, Ctrl+click, Ctrl+Shift+click | selects up to there, selects one more or one less, or selects up to there and keeps what is selected |
 
 Undo works until Grackle is closed, for the last 100 changes in all of its windows. It never replaces or deletes a file: a copy that is undone goes to the trash, and if another file has taken the old name, the status bar says so and nothing happens. In the search entry the same keys are for the text.

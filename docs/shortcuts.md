@@ -64,7 +64,7 @@ A double click selects a word, and a triple click selects everything.
 | F4, Shift+F4 | goes to the next or previous selected row | Done |
 | Any character | jumps to the result that starts with what is typed | Perhaps later: [decision 5](#decisions) |
 
-The mouse does the same: Shift+click extends the selection, Ctrl+click selects one more row or one less, and Ctrl+Shift+click extends it and keeps what was selected before. A click alone selects only that row. The status bar says "2 items selected" and so on, and nothing for one. At the right it shows the size of what is selected, or of all results.
+The mouse does the same: Shift+click extends the selection, Ctrl+click selects one more row or one less, and Ctrl+Shift+click extends it and keeps what was selected before. A click alone selects only that row, or opens the file if KDE is set to a single click. The status bar says "2 items selected" and so on, and nothing for one. At the right it shows the size of what is selected, or of all results.
 
 ### Files
 

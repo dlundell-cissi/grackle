@@ -193,6 +193,11 @@ What has been done, oldest first. The newest step goes at the end.
    - An icon is drawn once for each kind, size and look. Finding those for 16 kinds took 0.2 to 15 ms, depending on the theme.
    - Tried in nested sessions: KDE on X11 with its real portal, GNOME on Wayland with a small portal in place of its own, and without a desktop's settings.
 39. **A file for insights**, `docs/insights.md`, as asked for. It has what would cost time to find out again, such as that `gpui-icons` is bound to one version of GPUI. `CLAUDE.md` says to keep it up to date. The first entries are from the work so far.
+40. **A single click opens files if KDE is set to that**, otherwise a double click, as before. It changes live.
+   - With a single click, Ctrl+click and Shift+click still only select, a second click right after the first doesn't open the file again, and the click that ends a change of a name does nothing else.
+   - `single_click_open` in `settings.rs` can overrule the desktop, with the name and the numbers of Everything 1.5. Nothing shows it yet; it is for the options window.
+   - Only KDE has such a choice for all programs. GNOME's is an option of its file manager alone.
+   - Tried in nested sessions: KDE on X11 with its real portal, changed while Grackle ran, and GNOME on Wayland.
 
 ## Later
 

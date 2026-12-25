@@ -10,7 +10,8 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 
 ## The desktop's settings
 
-- **KDE's portal doesn't tell when the icon theme changes**, though it knows the theme. KDE's own programs learn it from the D-Bus signal `iconChanged` of `org.kde.KIconLoader`. Grackle listens to that, and then asks the portal again.
+- **KDE's portal doesn't tell when the icon theme changes, or what a click does**, though it knows both. KDE's own programs learn it from D-Bus signals: `iconChanged` of `org.kde.KIconLoader`, and `notifyChange` of `org.kde.KGlobalSettings`. Grackle listens to those, and then asks the portal again.
+- **KDE's portal reads its settings again only after `notifyChange`.** With just the signal that `kwriteconfig6 --notify` sends, it goes on giving the old value. A test has to send both, as System Settings does.
 - **For a new colour scheme, KDE's portal names only one setting**, `ColorScheme`, and not the colours. So any change in `org.kde.kdeglobals` makes Grackle read everything again.
 - **KDE leaves out what the user never chose.** Then the defaults have to be known: Breeze's colours and its icons.
 - **GNOME tells light or dark and the accent colour, but no other colours.** The rest are libadwaita's, copied into `theme.rs`, and need an update when GNOME changes them.
