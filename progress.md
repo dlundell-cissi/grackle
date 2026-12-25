@@ -271,7 +271,7 @@ What has been done, oldest first. The newest step goes at the end.
    - What the status bar says in Everything isn't documented either. DIACRITICS is a guess, after CASE and REGEX.
 
 53. **An icon, and a package for Arch Linux.** Daniel made the new icon, a violet folder with an orange tab. It replaces the first one, a bird behind a magnifying glass.
-   - `packaging/` is now `dist/`, as Daniel suggested, and has everything that is installed beside the programs. The icon is there in six sizes and as SVG, in the folders of the icon theme `hicolor`, so that installing is only copying. The window has the same SVG in its own title bar.
+   - `packaging/` became `dist/`, as Daniel suggested (item 58 takes the name back), and has everything that is installed beside the programs. The icon is there in six sizes and as SVG, in the folders of the icon theme `hicolor`, so that installing is only copying. The window has the same SVG in its own title bar.
    - `scripts/build-arch-package.sh` builds one package, `grackle`, with the window and the daemon in `/usr/bin`. One and not two, because the window needs a daemon that is as new as itself.
    - The version has the number of commits in it, so that pacman sees each new build as newer. A build with changes that aren't committed says `.changed`.
    - CachyOS tells `makepkg` to build for the processor at hand. The package doesn't, since it would crash on an older one, and it has no paths of the one who built it.
@@ -296,6 +296,8 @@ What has been done, oldest first. The newest step goes at the end.
    - This is in the daemon, so it needs a new package, with the window.
 
 57. **The title bar stays Grackle's own.** Daniel asked if gpui-kit's `TitleBar` could replace it where the desktop has none. It was tried and taken out again; `docs/insights.md` says why.
+
+58. **`dist/` is called `packaging/` again.** Daniel asked for the old name back. Only the name changed: the icons, the menu entry and the Arch package are still in there, and the package installs the same files.
 
 ## Later
 

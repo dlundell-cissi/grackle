@@ -10,7 +10,6 @@ Everything on the system has a name of its own, so that both daemons can be inst
 |---|---|---|
 | Crates | `kestrel-index`, `kestrel-indexd` | `grackle-index`, `grackle-indexd` |
 | Program | `/usr/bin/kestrel-indexd` | `/usr/bin/grackle-indexd`, or in `/usr/local/bin` if installed by hand |
-| Folder for these files | `packaging/` | `dist/` |
 | systemd unit | `kestrel-indexd.service` | `grackle-indexd.service` |
 | Socket | `/run/kestrel/sock` | `/run/grackle/sock` |
 | Saved index | `/var/lib/kestrel/index.bin` | `/var/lib/grackle/index.bin` |
@@ -85,7 +84,7 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
 
 ## Left out
 
-- The GTK file manager, `ks`, 7-Zip, the font, the icons and the Debian, RPM and AUR packaging: the daemon doesn't need them. Grackle's own Arch package, in `dist/arch/`, has nothing from Kestrel's.
+- The GTK file manager, `ks`, 7-Zip, the font, the icons and the Debian, RPM and AUR packaging: the daemon doesn't need them. Grackle's own Arch package, in `packaging/arch/`, has nothing from Kestrel's.
 - `scripts/smoke-live.sh` and `scripts/smoke-fs.sh`. They need `ks`, and root or a privileged container. They are upstream's only tests of live updates, so **nothing in Grackle tests those yet**. They can come back when `grackle-cli` can search.
 
 ## Taking over a fix from upstream

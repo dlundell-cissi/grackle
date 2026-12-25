@@ -227,8 +227,8 @@ scripts/build-arch-package.sh
 | `crates/grackle-cli/` | a command-line client, not written yet |
 | `crates/grackle-indexd/` | the daemon |
 | `crates/grackle-index/` | the index, the query language and the message types |
-| `dist/` | what is installed beside the programs: the icon in all sizes, the menu entry, the daemon's systemd unit and excludes, and the licences of the libraries |
-| `dist/arch/` | the Arch package |
+| `packaging/` | what is installed beside the programs: the icon in all sizes, the menu entry, the daemon's systemd unit and excludes, and the licences of the libraries |
+| `packaging/arch/` | the Arch package |
 | `scripts/build-arch-package.sh` | builds the Arch package |
 | `docs/protocol.md` | how a client talks to the daemon |
 | `docs/install.md` | how to install Grackle |

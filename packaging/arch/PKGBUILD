@@ -27,7 +27,7 @@ pkgver() {
   local version changed=
   version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
   # a package with changes that aren't in the commit says so
-  git diff --quiet HEAD -- crates dist Cargo.toml Cargo.lock || changed=.changed
+  git diff --quiet HEAD -- crates packaging Cargo.toml Cargo.lock || changed=.changed
   echo "$version.r$(git rev-list --count HEAD).g$(git rev-parse --short=7 HEAD)$changed"
 }
 
@@ -51,19 +51,19 @@ package() {
   cd "$GRACKLE_SOURCE"
   install -Dm755 -t "$pkgdir/usr/bin" "$CARGO_TARGET_DIR/release/grackle" "$CARGO_TARGET_DIR/release/grackle-indexd"
 
-  # the unit in dist/ is for an installation by hand, in /usr/local
-  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" dist/grackle-indexd.service
+  # the unit in packaging/ is for an installation by hand, in /usr/local
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" packaging/grackle-indexd.service
   sed -i 's|^ExecStart=/usr/local/bin/|ExecStart=/usr/bin/|' "$pkgdir/usr/lib/systemd/system/grackle-indexd.service"
   grep -qx 'ExecStart=/usr/bin/grackle-indexd' "$pkgdir/usr/lib/systemd/system/grackle-indexd.service"
-  install -Dm644 -t "$pkgdir/etc/grackle" dist/excludes
+  install -Dm644 -t "$pkgdir/etc/grackle" packaging/excludes
 
-  install -Dm644 -t "$pkgdir/usr/share/applications" dist/se.cissikatt.grackle.desktop
+  install -Dm644 -t "$pkgdir/usr/share/applications" packaging/se.cissikatt.grackle.desktop
   local icon
-  for icon in dist/icons/hicolor/*/apps/*; do
-    install -Dm644 "$icon" "$pkgdir/usr/share/${icon#dist/}"
+  for icon in packaging/icons/hicolor/*/apps/*; do
+    install -Dm644 "$icon" "$pkgdir/usr/share/${icon#packaging/}"
   done
 
-  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md dist/THIRD-PARTY-LICENSES.txt
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md packaging/THIRD-PARTY-LICENSES.txt
   install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md
   install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname/docs" docs/*.md
 }

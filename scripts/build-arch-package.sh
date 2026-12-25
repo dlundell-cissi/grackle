@@ -8,7 +8,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$root/target/release/arch
 mkdir -p "$work"
 # makepkg writes the version into its PKGBUILD, so it gets a copy
-cp "$root/dist/arch/PKGBUILD" "$root/dist/arch/grackle.install" "$work/"
+cp "$root/packaging/arch/PKGBUILD" "$root/packaging/arch/grackle.install" "$work/"
 rm -f "$work"/grackle-*.pkg.tar*
 
 export GRACKLE_SOURCE=$root PKGDEST=$work

@@ -74,8 +74,8 @@ To turn it on again: `sudo systemctl enable --now kestrel-indexd`. Kestrel's own
 
    ```sh
    sudo install -Dm755 -t /usr/local/bin target/release/grackle target/release/grackle-indexd
-   sudo install -Dm644 dist/grackle-indexd.service /etc/systemd/system/grackle-indexd.service
-   test -e /etc/grackle/excludes || sudo install -Dm644 dist/excludes /etc/grackle/excludes
+   sudo install -Dm644 packaging/grackle-indexd.service /etc/systemd/system/grackle-indexd.service
+   test -e /etc/grackle/excludes || sudo install -Dm644 packaging/excludes /etc/grackle/excludes
    ```
 
    Look through `/etc/grackle/excludes` before the first start, as described [below](#folders-to-leave-out).
@@ -97,9 +97,9 @@ To turn it on again: `sudo systemctl enable --now kestrel-indexd`. Kestrel's own
 5. Put the window in the application menu, with its icon:
 
    ```sh
-   sudo install -Dm644 -t /usr/local/share/applications dist/se.cissikatt.grackle.desktop
+   sudo install -Dm644 -t /usr/local/share/applications packaging/se.cissikatt.grackle.desktop
    sudo mkdir -p /usr/local/share/icons
-   sudo cp -r --no-preserve=mode,ownership dist/icons/hicolor /usr/local/share/icons/
+   sudo cp -r --no-preserve=mode,ownership packaging/icons/hicolor /usr/local/share/icons/
    ```
 
    The window's `app_id`, the `.desktop` file and the icon share the name `se.cissikatt.grackle`. The desktop finds the icon of the window by that.
@@ -131,7 +131,7 @@ For an installation by hand; for the package, see [above](#arch-package). Build 
 
 ```sh
 sudo install -Dm755 -t /usr/local/bin target/release/grackle target/release/grackle-indexd
-sudo install -Dm644 dist/grackle-indexd.service /etc/systemd/system/grackle-indexd.service
+sudo install -Dm644 packaging/grackle-indexd.service /etc/systemd/system/grackle-indexd.service
 sudo systemctl daemon-reload
 sudo systemctl restart grackle-indexd
 ```

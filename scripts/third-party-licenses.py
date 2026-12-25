@@ -1,5 +1,5 @@
 # Modified for Grackle, 2026
-"""Write dist/THIRD-PARTY-LICENSES.txt: the licence texts of every crate compiled into
+"""Write packaging/THIRD-PARTY-LICENSES.txt: the licence texts of every crate compiled into
 grackle, grackle-cli and grackle-indexd (plus the C FreeType that freetype-sys can build in), as their
 licences require for binary distribution. Identical texts are printed once with every crate
 that uses them. Run from anywhere: python3 scripts/third-party-licenses.py
@@ -7,7 +7,7 @@ that uses them. Run from anywhere: python3 scripts/third-party-licenses.py
 import hashlib, json, os, pathlib, subprocess, sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
-out = root / "dist" / "THIRD-PARTY-LICENSES.txt"
+out = root / "packaging" / "THIRD-PARTY-LICENSES.txt"
 NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE", "COPYRIGHT")
 
 
