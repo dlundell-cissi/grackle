@@ -57,11 +57,11 @@ impl Query {
     }
 
     /// The `under:` folder every hit must be below (lowercased, ending in `/`), when the query is
-    /// that or an AND containing it: the search then only visits that folder's entries.
-    pub fn under(&self) -> Option<&[u8]> {
-        fn leaf(n: &Node) -> Option<&[u8]> {
+    /// that or an AND containing it: the search then only visits that folder's entries. With its number.
+    pub(crate) fn under(&self) -> Option<(&[u8], usize)> {
+        fn leaf(n: &Node) -> Option<(&[u8], usize)> {
             match n {
-                Node::Leaf(Leaf::Under(p)) => Some(p.as_slice()),
+                Node::Leaf(Leaf::Under(p, n)) => Some((p.as_slice(), *n)),
                 _ => None,
             }
         }
@@ -122,10 +122,10 @@ enum Leaf {
     Size(i64, i64),
     Mtime(i64, i64),
     Folder(bool),
-    /// Direct children of this (lowercased) folder path.
-    Parent(Vec<u8>),
+    /// Direct children of this (lowercased) folder path. The number is as in `Path`.
+    Parent(Vec<u8>, usize),
     /// Anything below this (lowercased) folder path, with trailing `/`.
-    Under(Vec<u8>),
+    Under(Vec<u8>, usize),
     Depth(i64, i64),
     EmptyDir,
     /// The text at this place in `Query::contents`.
@@ -159,46 +159,90 @@ impl Pat {
         }
     }
 
-    fn is_match_in(&self, path: &[u8], fold: bool) -> bool {
-        if fold { self.is_match(&without_diacritics(path)) } else { self.is_match(path) }
+}
+
+/// For the three kinds of paths.
+impl Leaf {
+    /// The path of an entry as this one compares it.
+    fn path_of(&self, ix: &Index, i: u32) -> Vec<u8> {
+        if matches!(self, Leaf::Path(p, ..) if p.case()) { ix.path(i) } else { ix.lpath(i) }
+    }
+
+    fn has(&self, path: &[u8]) -> bool {
+        match self {
+            Leaf::Path(p, true, _) => p.is_match(&without_diacritics(path)),
+            Leaf::Path(p, false, _) => p.is_match(path),
+            Leaf::Under(p, _) => path.starts_with(p),
+            Leaf::Parent(p, _) => path != b"/" && *p == path[..memchr::memrchr(b'/', path).map_or(0, |at| at.max(1))],
+            _ => false,
+        }
     }
 
     /// Does it name a folder, or only a part of a name, as `path:x` does?
     fn is_path(&self) -> bool {
         match self {
-            Pat::Sub(f, _) => f.needle().contains(&b'/'),
-            Pat::Start(..) => true,
-            Pat::Glob(p, _) => p.contains(&b'/'),
-            Pat::Re(_) => false,
+            Leaf::Path(Pat::Sub(f, _), ..) => f.needle().contains(&b'/'),
+            Leaf::Path(Pat::Glob(p, _), ..) => p.contains(&b'/'),
+            Leaf::Path(Pat::Re(_), ..) => false,
+            _ => true,
         }
     }
 
-    fn typed(&self, fold: bool) -> Option<Typed<'_>> {
-        let (text, glob) = match self {
-            Pat::Sub(f, _) => (f.needle(), false),
-            Pat::Glob(p, _) if p.starts_with(b"*") => (&p[p.iter().position(|&c| c != b'*').unwrap_or(p.len())..], true),
+    fn typed(&self) -> Option<Typed<'_>> {
+        let (text, kind, case, fold) = match self {
+            Leaf::Path(Pat::Sub(f, case), fold, _) => (f.needle(), Match::Start, *case, *fold),
+            Leaf::Path(Pat::Start(p, case), fold, _) => (&p[..], Match::Start, *case, *fold),
+            Leaf::Path(Pat::Glob(p, case), fold, _) => (&p[..], Match::Glob, *case, *fold),
+            Leaf::Under(p, _) => (&p[..p.len() - 1], Match::Below, false, false),
+            Leaf::Parent(p, _) => (p.strip_suffix(b"/").unwrap_or(p), Match::Child, false, false),
             _ => return None,
         };
-        let plain = if glob { text.iter().position(|c| b"*?".contains(c)).unwrap_or(text.len()) } else { text.len() };
-        Some(Typed { text, plain, glob, case: self.case(), fold })
+        let from_root = text.starts_with(b"/");
+        let text = match kind {
+            // a pattern is for the whole path, so it needs a `*` in front to begin anywhere
+            Match::Glob if !from_root => &text[text.iter().position(|&c| c != b'*').filter(|&n| n > 0)?..],
+            Match::Below | Match::Child if !from_root => return None,
+            _ => text,
+        };
+        let plain = if kind == Match::Glob { text.iter().position(|c| b"*?".contains(c)).unwrap_or(text.len()) } else { text.len() };
+        Some(Typed { text, plain, kind, from_root, case, fold })
     }
 }
 
-/// A path as it was typed, that can begin anywhere.
+/// What the rest of a path has to be, behind the links in a typed one.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Match {
+    /// It begins with what is left.
+    Start,
+    Glob,
+    /// Nothing is left, and it is anywhere below the folder.
+    Below,
+    /// The same, but right in the folder.
+    Child,
+}
+
+/// A path as it was typed.
 pub(crate) struct Typed<'a> {
     pub text: &'a [u8],
     /// How much of it comes before the first wildcard.
     pub plain: usize,
-    glob: bool,
+    pub kind: Match,
+    /// Or can it begin anywhere?
+    pub from_root: bool,
     pub case: bool,
     /// Without diacritics.
     pub fold: bool,
 }
 
 impl Typed<'_> {
+    /// Is it a whole folder, and not the beginning of a name?
+    pub fn is_folder(&self) -> bool {
+        matches!(self.kind, Match::Below | Match::Child)
+    }
+
     /// Is `rest` of a path what is `left` of this one?
     pub fn fits(&self, left: &[u8], rest: &[u8]) -> bool {
-        if self.glob { glob(left, rest) } else { rest.starts_with(left) }
+        if self.kind == Match::Glob { glob(left, rest) } else { rest.starts_with(left) }
     }
 
     pub fn compared<'a>(&self, name: &'a [u8]) -> Cow<'a, [u8]> {
@@ -208,11 +252,11 @@ impl Typed<'_> {
 
 impl Node {
     /// Each path in it, with its number, and whether it is one to find and not to leave out.
-    fn paths<'a>(&'a self, wanted: bool, each: &mut impl FnMut(&'a Pat, bool, usize, bool)) {
+    fn paths<'a>(&'a self, wanted: bool, each: &mut impl FnMut(&'a Leaf, usize, bool)) {
         match self {
             Node::All(v) | Node::Any(v) => v.iter().for_each(|n| n.paths(wanted, each)),
             Node::Not(n) => n.paths(!wanted, each),
-            Node::Leaf(Leaf::Path(p, fold, n)) => each(p, *fold, *n, wanted),
+            Node::Leaf(leaf @ (Leaf::Path(_, _, n) | Leaf::Parent(_, n) | Leaf::Under(_, n))) => each(leaf, *n, wanted),
             Node::Leaf(_) => {}
         }
     }
@@ -254,14 +298,15 @@ impl Query {
         eval(&self.root, ix, i, viewer, through, read)
     }
 
-    /// The paths in it that can begin anywhere, in the order of their numbers. None for the others.
+    /// The paths in it, in the order of their numbers. None for a regex, where a path can't be told from
+    /// the rest.
     pub(crate) fn typed(&self) -> Vec<Option<Typed<'_>>> {
         let mut paths = Vec::new();
-        self.root.paths(true, &mut |p, fold, n, _| {
+        self.root.paths(true, &mut |leaf, n, _| {
             if paths.len() <= n {
                 paths.resize_with(n + 1, || None);
             }
-            paths[n] = p.typed(fold);
+            paths[n] = leaf.typed();
         });
         paths
     }
@@ -276,14 +321,14 @@ impl Query {
             return None;
         }
         let (mut way, mut real) = (None, false);
-        self.root.paths(true, &mut |p, fold, n, wanted| {
+        self.root.paths(true, &mut |leaf, n, wanted| {
             if !wanted {
                 return;
             }
-            let path = if p.case() { ix.path(i) } else { ix.lpath(i) };
-            if p.is_path() && p.is_match_in(&path, fold) {
+            let path = leaf.path_of(ix, i);
+            if leaf.is_path() && leaf.has(&path) {
                 real = true;
-            } else if way.is_none() && let Some(typed) = p.typed(fold) {
+            } else if way.is_none() && let Some(typed) = leaf.typed() {
                 way = through.way(ix, n, &typed, i, &path);
             }
         });
@@ -356,7 +401,7 @@ fn seq(toks: &mut std::vec::IntoIter<String>, found: &mut Found, depth: usize) -
 fn cost(n: &Node) -> u8 {
     match n {
         Node::Leaf(Leaf::Content(..)) => 3,
-        Node::Leaf(Leaf::Path(..) | Leaf::Parent(_) | Leaf::Under(_)) => 2,
+        Node::Leaf(Leaf::Path(..) | Leaf::Parent(..) | Leaf::Under(..)) => 2,
         Node::Leaf(Leaf::Name(Pat::Re(_), _)) => 1,
         Node::Leaf(_) => 0,
         Node::Not(n) => cost(n),
@@ -391,9 +436,9 @@ fn eval(n: &Node, ix: &Index, i: u32, viewer: Option<&Viewer>, through: &Through
                     let name = if p.case() { ix.name(i) } else { ix.lname(i) };
                     if *fold { p.is_match(&without_diacritics(name)) } else { p.is_match(name) }
                 }
-                Leaf::Path(p, fold, n) => {
-                    let path = if p.case() { ix.path(i) } else { ix.lpath(i) };
-                    p.is_match_in(&path, *fold) || p.typed(*fold).is_some_and(|t| through.way(ix, *n, &t, i, &path).is_some())
+                Leaf::Path(_, _, n) | Leaf::Parent(_, n) | Leaf::Under(_, n) => {
+                    let path = l.path_of(ix, i);
+                    l.has(&path) || l.typed().is_some_and(|t| through.way(ix, *n, &t, i, &path).is_some())
                 }
                 Leaf::Ext(list) => ix.ext(i).is_some_and(|x| list.iter().any(|l| l == x)) && folder().is_none(),
                 Leaf::Size(lo, hi) => (*lo..*hi).contains(&(e.size as i64)) && folder().is_none(),
@@ -409,8 +454,6 @@ fn eval(n: &Node, ix: &Index, i: u32, viewer: Option<&Viewer>, through: &Through
                     (*lo..*hi).contains(&(chars as i64))
                 }
                 Leaf::Folder(want) => folder().is_some() == *want,
-                Leaf::Parent(p) => e.parent != crate::NO_PARENT && ix.lpath(e.parent) == *p,
-                Leaf::Under(p) => ix.lpath(i).starts_with(p),
                 Leaf::Depth(lo, hi) => (*lo..*hi).contains(&(ix.depth(i) as i64)),
                 Leaf::EmptyDir => folder().is_some_and(|f| ix.lists(f, viewer) && ix.children(f).next().is_none()),
                 Leaf::Content(n) => {
@@ -626,10 +669,12 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
             "parent" | "under" => {
                 let p = v.trim_end_matches('/').to_lowercase();
                 let p = if p.is_empty() { "/".to_string() } else { p };
+                let n = found.paths;
+                found.paths += 1;
                 leaves.push(if k.eq_ignore_ascii_case("parent") {
-                    Leaf::Parent(p.into_bytes())
+                    Leaf::Parent(p.into_bytes(), n)
                 } else {
-                    Leaf::Under(format!("{}/", p.trim_end_matches('/')).into_bytes())
+                    Leaf::Under(format!("{}/", p.trim_end_matches('/')).into_bytes(), n)
                 });
                 t = "";
                 break;

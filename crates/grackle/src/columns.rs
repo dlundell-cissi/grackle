@@ -1,7 +1,7 @@
 //! The columns of the results: which there are, which are shown, and what the daemon can't tell about
 //! a file.
 
-use crate::links;
+use crate::shares;
 use crate::theme::Sizes;
 use grackle_index::Sort;
 use std::path::Path;
@@ -175,7 +175,7 @@ impl Dates {
     /// unless it leads to a folder, as the daemon does it too.
     pub fn read(path: &Path) -> Dates {
         // where a link leads to a share that doesn't answer, the other rows would wait for it
-        let folder = (!links::is_remote(path)).then(|| path.metadata().ok()).flatten().filter(|m| m.is_dir());
+        let folder = (!shares::is_remote(path)).then(|| path.metadata().ok()).flatten().filter(|m| m.is_dir());
         let Some(meta) = folder.or_else(|| path.symlink_metadata().ok()) else {
             return Dates::default();
         };

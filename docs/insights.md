@@ -49,9 +49,9 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 ## Links
 
 - **The daemon must not follow a link on the disk.** It is root, so the answer would tell a user about folders that they can't see. It follows links in its index, with the permissions of the one who asks. Something hidden on the way has to give the same answer as something that isn't there, also before a `..`.
-- **The index has nothing below a link**, so the window's paths and the daemon's differ there. `links.rs` turns one into the other in both directions, and everything else in the window only sees the typed ones. The trash and pasting look up the real path themselves.
-- **Any look at a network share can hang for good**, `lstat` and `canonicalize` too, and the thread with it. `links.rs` reads the mounts first and stops at a share. A share that hangs can be made without root: `unshare --user --map-root-user --mount`, and a FUSE mount that nobody answers.
-- **Who looks up a link depends on how the path begins.** From the root, the window asks the disk as the user (`links.rs`). Anywhere else, only the index knows which links fit, so the daemon does it (`through.rs`).
+- **The index has nothing below a link.** The daemon goes through the links in a typed path (`through.rs`), and the window only sees the paths that lead through them. So a path in the window need not be the real one: the trash and pasting look that up themselves.
+- **Any look at a network share can hang for good**, `lstat` and `canonicalize` too, and the thread with it. `shares.rs` reads the mounts first and stops at a share. A share that hangs can be made without root: `unshare --user --map-root-user --mount`, and a FUSE mount that nobody answers.
+- **The window is the wrong place to look up links.** It did so at first, and could only do it for a path from the root: which folder `me/Docs` means, only the index knows.
 - **Wine makes links such as `Downloads` to the whole home folder**, inside that same folder. Following it for `Downloads/` gave over a million hits, so `through.rs` skips links that lead up.
 - **A link can lead to a folder that it is in**, such as `loop -> ..`. The typed path then starts with the real one, and rows that are already under the typed path must stay as they are.
 

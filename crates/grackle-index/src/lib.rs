@@ -298,10 +298,10 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
         let ix = index();
         let epoch = ix.epoch;
         // under:/dir visits only that folder's entries (the Size column asks this per folder shown)
-        let all = within(&ix)
-            .or_else(|| q.under().map(|p| ix.below(p)))
-            .unwrap_or_else(|| (0..ix.len() as u32).collect());
         let through = ix.through(q, cred.map(|c| ix.viewer(c)).as_ref());
+        let all = within(&ix)
+            .or_else(|| q.under().map(|(p, n)| ix.below(p, through.folders(n))))
+            .unwrap_or_else(|| (0..ix.len() as u32).collect());
         drop(ix);
         // first all that can be told without reading, so that it is known how much there is to read
         let (mut hits, mut unread) = (Vec::new(), Vec::new());
@@ -698,13 +698,13 @@ impl Index {
 
     /// Every entry below the folder(s) whose lowercased path is `lpath` (which ends in `/`):
     /// found by walking down from the roots, then the subtree. Case-insensitive like `under:`, so
-    /// `/data/Docs` and `/data/docs` both count.
-    fn below(&self, lpath: &[u8]) -> Vec<u32> {
+    /// `/data/Docs` and `/data/docs` both count. Also what is below the folders in `linked`.
+    fn below(&self, lpath: &[u8], linked: impl Iterator<Item = u32>) -> Vec<u32> {
         let want = &lpath[..lpath.len() - 1];
         let mut dirs: Vec<u32> = Vec::new();
         for &r in &self.roots {
             let rl = self.lname(r);
-            let rest = if want == rl {
+            let rest = if want == rl || lpath == rl {
                 Some(&b""[..])
             } else if want.starts_with(rl) && (rl.ends_with(b"/") || want.get(rl.len()) == Some(&b'/')) {
                 Some(&want[rl.len()..])
@@ -718,11 +718,27 @@ impl Index {
             }
             dirs.extend(level);
         }
-        let mut out = Vec::new();
+        dirs.extend(linked);
+        // a disk that is mounted in there is a root of its own
+        let mounted = |&r: &u32| self.lname(r).starts_with(lpath) && self.lname(r) != lpath;
+        let mut out: Vec<u32> = self.roots.iter().copied().filter(mounted).collect();
+        for &d in &dirs {
+            let path = self.path(d);
+            let below = |&r: &u32| self.name(r).strip_prefix(&path[..]).is_some_and(|rest| rest.len() > 1 && (path == b"/" || rest[0] == b'/'));
+            out.extend(self.roots.iter().copied().filter(below));
+        }
+        dirs.extend(&out);
+        dirs.sort_unstable();
+        dirs.dedup();
         let mut stack: Vec<u32> = dirs.iter().flat_map(|&d| self.children(d)).collect();
         while let Some(i) = stack.pop() {
             out.push(i);
             stack.extend(self.children(i));
+        }
+        // one of them can be in another
+        if dirs.len() > 1 {
+            out.par_sort_unstable();
+            out.dedup();
         }
         out
     }

@@ -70,7 +70,8 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
 
 - **Ignoring diacritics**: the request field `ignore_diacritics`, which works in the same way ([docs/protocol.md](docs/protocol.md#diacritics)). `without_diacritics` in `lib.rs` takes the accents out of a name while it is compared, with the crate `unicode-normalization`. The index doesn't keep names without them, because most are ASCII and have none. On 690,000 files in `/usr`, `share/lib` took 52 ms instead of 47, and names took as long as before.
 
-- **Paths through links** (`through.rs`): `me/Docs/` also finds what is in the folder that the link `/home/me/Docs` leads to, and shows it under the link. `Index::through` looks for the links once per search, with the rights of the one who asks; `matches`, `rank`, `sort_rest` and the hits take what it found. On 2.69 million files, a path that begins anywhere takes about 40 ms longer, and other searches take as long as before.
+- **Paths through links** (`through.rs`): `/home/me/Docs/`, `me/Docs/`, `under:` and `parent:` also find what is in the folder that the link `/home/me/Docs` leads to, and show it under the link. `Index::through` looks for the links once per search, with the rights of the one who asks; `matches`, `rank`, `sort_rest` and the hits take what it found. On 2.69 million files, a path through a link takes about 45 ms longer than without, and other searches take as long as before.
+- **`under:` and `parent:` find disks that are mounted in the folder.** Kestrel left them out: `under:/mnt` missed everything on `/mnt/disk`, and `under:/` found nothing.
 
 ## Removed from the daemon
 

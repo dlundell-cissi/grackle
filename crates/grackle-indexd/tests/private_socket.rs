@@ -598,6 +598,12 @@ fn links_open_no_folders() {
     }
     // what can be read is still found
     assert_eq!(paths("under:~/open treasure"), "~/open/inside/treasure-0");
+    for q in ["~/mine/to-open/ treasure", "under:~/mine/to-open treasure", "parent:~/mine/to-open/inside"] {
+        assert_eq!(paths(q), "~/mine/to-open/inside/treasure-0", "{q}");
+    }
+    for q in ["~/mine/by-hidden/", "~/mine/by-absent/", "~/mine/to-hidden/../../open/", "~/mine/to-way/", "under:~/vault/way", "~/other/to-open/"] {
+        assert_eq!(paths(q), "", "{q}");
+    }
     assert_eq!(paths("mine/to-open/ treasure"), "~/mine/to-open/inside/treasure-0");
     assert_eq!(paths("mine/to-open/ content:treasure"), "~/mine/to-open/inside/treasure-0");
     for q in ["mine/by-hidden/", "mine/by-absent/", "mine/to-way/", "other/to-open/", "vault/way/", "path:way treasure"] {

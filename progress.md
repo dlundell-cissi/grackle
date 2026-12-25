@@ -288,6 +288,13 @@ What has been done, oldest first. The newest step goes at the end.
    - The test with a second user now also asks for closed folders in this way.
    - This is in the daemon, so it needs a new package.
 
+56. **All links are handled in the daemon.** The window looked up paths from the root, and the daemon the others, so that the two didn't follow quite the same rules. Daniel found that odd. Now the daemon does it for every path, also for `under:` and `parent:`, and the window sends what was typed.
+   - Sorting by path goes by the shown path everywhere, and `disk/../Docs/` shows `Docs/` and not the real path.
+   - The window's tests for links stayed, and now test the daemon.
+   - What is left in the window is `shares.rs`, which keeps the date columns from waiting for a network share.
+   - `under:` and `parent:` missed the disks that are mounted in a folder: `under:/mnt` found nothing on them, and `under:/` nothing at all. That came from Kestrel, and is fixed.
+   - This is in the daemon, so it needs a new package, with the window.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.
