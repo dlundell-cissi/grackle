@@ -277,7 +277,7 @@ What has been done, oldest first. The newest step goes at the end.
    - CachyOS tells `makepkg` to build for the processor at hand. The package doesn't, since it would crash on an older one, and it has no paths of the one who built it.
    - An upgrade restarts the daemon if it runs, through pacman's own hooks. A new installation doesn't start it, as is usual on Arch, but says how.
    - The package warns about files from an installation by hand, because the system would go on using those. `docs/install.md` says how to change over.
-   - The menu entry was there since the beginning, but had to be installed by hand. It hasn't changed.
+   - The menu entry was there since the beginning, but had to be installed by hand. Daniel made its Swedish description shorter: "Sök efter filer".
 
 ## Later
 
