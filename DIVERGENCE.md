@@ -22,7 +22,7 @@ The systemd unit is otherwise the same, with all of its hardening. Only `TasksMa
 
 ## Kept on purpose
 
-- **The protocol** is the same, except for what is listed under [Removed from the daemon](#removed-from-the-daemon). See [docs/protocol.md](docs/protocol.md).
+- **The protocol** is the same, except for what is listed under [Added to the daemon](#added-to-the-daemon) and [Removed from the daemon](#removed-from-the-daemon). See [docs/protocol.md](docs/protocol.md).
 - **Sizes** in `size:` are still binary in the daemon. The Grackle window converts them (`crates/grackle/src/units.rs`).
 - **The code's layout** is not run through `cargo fmt`. Upstream's isn't either, and reformatting would make later fixes hard to apply.
 
@@ -65,6 +65,8 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
 
 - **Sorting by path goes by the folder, then by the name.** Kestrel compares whole paths, which mixes the files of a folder with those of its subfolders, and with folders first it put every folder on the disk before the first file. The folders are sorted once (`Index::places`), so this is also faster.
 
+- **Match case and regex for a whole search**: the request fields `case` and `regex`, which the response repeats when they were applied ([docs/protocol.md](docs/protocol.md#match-case-and-regex)). They are the starting values of what `case:` and `regex:` switch on in `query.rs` (`Matching`, `Query::parse_as`). The key of a page has both. The user's last search (`LAST` in `main.rs`) is only narrowed with the same `case`, and never with `regex`. Without the fields, the searches and replies are the same as before.
+
 ## Removed from the daemon
 
 - **The HTTP interface** (`--http`, `http.rs`). It was a network service in a root process, and the systemd unit blocked it anyway.
@@ -98,4 +100,4 @@ These are still there, and could be removed.
 | Feature | Code | Program | What else it would save |
 |---|---|---|---|
 | Indexing network shares | about 160 lines | 42 KB | A thread that lists the shares every 3 hours. Local disks don't need it. Without it, files on a NAS can't be found. |
-| Searching in files (`content:`) | about 380 lines, without tests | not measured | The right to become any user (`CAP_SETUID`, `CAP_SETGID`) and to end their processes (`CAP_KILL`), and the helper process. |
+| Searching in files (`content:`) | about 540 lines in `content.rs` and `helper.rs`, without tests, and some in `query.rs` and `main.rs` | not measured | The right to become any user (`CAP_SETUID`, `CAP_SETGID`) and to end their processes (`CAP_KILL`), and the helper process. |

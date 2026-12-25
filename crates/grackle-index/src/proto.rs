@@ -1,6 +1,7 @@
 // Modified for Grackle, 2026
 //! Daemon wire format: one JSON object per line each way over the Unix socket.
 
+use crate::query::Matching;
 use crate::{Order, Sort};
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,12 @@ pub struct Request {
     /// Sort numbers in names as numbers: 3, 20, 100.
     #[serde(default)]
     pub natural: bool,
+    /// Every plain term as if `case:` was in front of it. The Rust names are Everything's.
+    #[serde(default, rename = "case")]
+    pub match_case: bool,
+    /// Every plain term as if `regex:` was in front of it.
+    #[serde(default, rename = "regex")]
+    pub match_regex: bool,
     #[serde(default)]
     pub offset: usize,
     /// `None` = all hits.
@@ -45,6 +52,13 @@ impl Request {
             natural: self.natural,
         }
     }
+
+    pub fn matching(&self) -> Matching {
+        Matching {
+            case: self.match_case,
+            regex: self.match_regex,
+        }
+    }
 }
 
 /// How much of the reading is done, 0 to 1. Only for who asked for it.
@@ -65,6 +79,12 @@ pub struct Response {
     /// The daemon is up but its first scan hasn't finished; retry shortly.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub indexing: bool,
+    /// The request's `case` and `regex`, when they were applied. An older daemon ignores them, and
+    /// doesn't send these.
+    #[serde(default, rename = "case", skip_serializing_if = "std::ops::Not::not")]
+    pub match_case: bool,
+    #[serde(default, rename = "regex", skip_serializing_if = "std::ops::Not::not")]
+    pub match_regex: bool,
 }
 
 // ponytail: paths go over the wire lossy-UTF-8; non-UTF-8 filenames show U+FFFD. Send bytes if that bites.

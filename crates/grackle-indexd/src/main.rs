@@ -9,6 +9,7 @@ mod slots;
 
 use grackle_index::content::{Reading, Unread};
 use grackle_index::proto::{Hit, Progress, Request, Response, socket_path};
+use grackle_index::query::Matching;
 use grackle_index::scan::{load_excludes, local_mounts, network_mounted, network_shares, reconcile, scan_all};
 use grackle_index::{Cred, Index, Kind, Query, Order};
 use helper::Helper;
@@ -537,8 +538,8 @@ fn peer_groups(s: &UnixStream) -> Option<Vec<u32>> {
     }
 }
 
-/// (query, order, index epoch): a later page may reuse the hits only if all match.
-type PageKey = (String, Order, u64);
+/// (query, how it matches, order, index epoch): a later page may reuse the hits only if all match.
+type PageKey = (String, Matching, Order, u64);
 
 /// A connection's last result, for paging, and how many of its hits are sorted.
 struct Found {
@@ -586,11 +587,13 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, 
     let fd = out.as_raw_fd();
     let say = |error: String| Response {
         error: Some(error),
+        match_case: req.match_case,
+        match_regex: req.match_regex,
         ..Default::default()
     };
     // also for reading the query: a `regex:` takes megabytes
     let slot = slots.take(cred.uid, slots::Work::Index, || hung_up(fd));
-    let q = Query::parse(&req.q).map_err(say)?;
+    let q = Query::parse_as(&req.q, req.matching()).map_err(say)?;
     let epoch = ix.read().unwrap().epoch;
     if epoch == 0 {
         return Err(Response {
@@ -599,7 +602,7 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, 
         });
     }
     let want = req.limit.map(|l| req.offset.saturating_add(l));
-    if !(req.more && last.as_ref().is_some_and(|l| l.key == (req.q.clone(), req.order(), epoch))) {
+    if !(req.more && last.as_ref().is_some_and(|l| l.key == (req.q.clone(), req.matching(), req.order(), epoch))) {
         *last = None; // two results at once are twice the memory
         let _slot = if q.reads() {
             drop(slot);
@@ -612,7 +615,7 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, 
     let found = last.as_mut().unwrap();
     let ix = ix.read().unwrap();
     // replaced just now: send_hits sees that too, and asks for another search
-    if ix.epoch != found.key.2 {
+    if ix.epoch != found.key.3 {
         return Ok(0);
     }
     // scrolled past the sorted head: finish the sort once
@@ -633,13 +636,20 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, 
 fn send_hits(out: &mut impl Write, ix: &RwLock<Index>, found: &Found, req: &Request, cred: &Cred, bytes: u64) -> std::io::Result<bool> {
     let page = &found.hits[req.offset.min(found.hits.len())..];
     let page = &page[..req.limit.unwrap_or(usize::MAX).min(page.len())];
-    let mut buf = format!("{{\"total\":{},\"bytes\":{bytes},\"hits\":[", found.hits.len()).into_bytes();
+    let mut buf = format!("{{\"total\":{},\"bytes\":{bytes},", found.hits.len()).into_bytes();
+    // only when applied, as in `Response`
+    for (on, field) in [(req.match_case, "\"case\":true,"), (req.match_regex, "\"regex\":true,")] {
+        if on {
+            buf.extend(field.as_bytes());
+        }
+    }
+    buf.extend(b"\"hits\":[");
     let (mut start, mut comma) = (0, false);
     loop {
         let part = &page[start..page.len().min(start + PART)];
         {
             let ix = ix.read().unwrap();
-            if ix.epoch != found.key.2 {
+            if ix.epoch != found.key.3 {
                 return if start == 0 { Ok(false) } else { Err(std::io::Error::other("the index was replaced")) };
             }
             let viewer = ix.viewer(cred);
@@ -688,6 +698,8 @@ fn poll_hangup(fd: std::os::fd::RawFd, ms: i32) -> bool {
 struct LastHits {
     gids: Vec<u32>,
     q: String,
+    /// The request's `case`.
+    case: bool,
     epoch: u64,
     hits: Vec<u32>,
     /// Index length then: entries added since (new files) are candidates too.
@@ -699,11 +711,14 @@ const NARROW_MAX: usize = 2_000_000;
 
 static LAST: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u32, LastHits>>> = std::sync::LazyLock::new(Default::default);
 
-fn narrow_from(cred: &Cred, q: &str, ix: &Index) -> Option<Vec<u32>> {
+fn narrow_from(cred: &Cred, req: &Request, ix: &Index) -> Option<Vec<u32>> {
+    if req.match_regex {
+        return None; // more letters can match more: `ab` and `ab?`
+    }
     let last = LAST.lock().unwrap();
     let l = last.get(&cred.uid)?;
     // filtering a quarter of the index or more is slower than scanning it in order
-    if l.gids != cred.gids || l.epoch != ix.epoch || l.hits.len() > ix.len() / 4 || !grackle_index::query::narrows(&l.q, q) {
+    if l.gids != cred.gids || l.epoch != ix.epoch || l.hits.len() > ix.len() / 4 || l.case != req.match_case || !grackle_index::query::narrows(&l.q, &req.q) {
         return None;
     }
     let mut v = l.hits.clone();
@@ -711,9 +726,9 @@ fn narrow_from(cred: &Cred, q: &str, ix: &Index) -> Option<Vec<u32>> {
     Some(v)
 }
 
-fn remember_hits(cred: &Cred, q: &str, ix: &Index, hits: &[u32]) {
-    if !grackle_index::query::plain(q) {
-        return; // folder sizes, scoped and syntax queries never narrow: keep the typing context
+fn remember_hits(cred: &Cred, req: &Request, ix: &Index, hits: &[u32]) {
+    if req.match_regex || !grackle_index::query::plain(&req.q) {
+        return; // folder sizes, scoped, regex and syntax queries never narrow: keep the typing context
     }
     let mut last = LAST.lock().unwrap();
     if hits.len() > NARROW_MAX {
@@ -725,7 +740,8 @@ fn remember_hits(cred: &Cred, q: &str, ix: &Index, hits: &[u32]) {
         cred.uid,
         LastHits {
             gids: cred.gids.clone(),
-            q: q.to_string(),
+            q: req.q.clone(),
+            case: req.match_case,
             epoch: ix.epoch,
             hits,
             len: ix.len() as u32,
@@ -776,7 +792,7 @@ fn search_unless_hung_up(
             })
         };
         let found = loop {
-            let found = grackle_index::filter(|| ix.read().unwrap(), &q, Some(cred), &cancel, |ix| narrow_from(cred, &req.q, ix), &mut read);
+            let found = grackle_index::filter(|| ix.read().unwrap(), &q, Some(cred), &cancel, |ix| narrow_from(cred, req, ix), &mut read);
             let (epoch, hits) = match found {
                 Ok(found) => found,
                 Err(e) => {
@@ -784,7 +800,7 @@ fn search_unless_hung_up(
                     return Err(std::io::Error::other(format!("can't look into files: {e}")));
                 }
             };
-            let key = (req.q.clone(), req.order(), epoch);
+            let key = (req.q.clone(), req.matching(), req.order(), epoch);
             if cancel.load(Relaxed) {
                 break (key, Vec::new(), 0);
             }
@@ -793,7 +809,7 @@ fn search_unless_hung_up(
                 continue;
             }
             let (hits, sorted) = ix.rank(hits, &q, &req.order(), Some(cred), top);
-            remember_hits(cred, &req.q, &ix, &hits);
+            remember_hits(cred, req, &ix, &hits);
             break (key, hits, sorted);
         };
         done.store(true, Relaxed);

@@ -134,6 +134,80 @@ fn a_connection_outlives_bad_requests() {
     assert_eq!(ask(&s, r#"{"q":"alpha"}"#).unwrap().total, 1);
 }
 
+/// The reply to `line` as it was sent, and the names in it.
+fn raw(mut s: &UnixStream, line: &str) -> (String, String) {
+    s.write_all(format!("{line}\n").as_bytes()).unwrap();
+    let mut reply = String::new();
+    BufReader::new(s).read_line(&mut reply).unwrap();
+    let r: Response = serde_json::from_str(&reply).unwrap();
+    (reply, names(&r.hits.into_iter().map(|h| h.path).collect::<Vec<_>>()))
+}
+
+#[test]
+fn case_and_regex_are_confirmed() {
+    let f = Folder::new("matching", &["Alpha.txt", "alpha.md"]);
+    let d = Daemon::start(&f.0);
+    d.search("alpha");
+    let s = UnixStream::connect(&d.sock).unwrap();
+    // as before there were such fields, to the byte
+    let (old, found) = raw(&s, r#"{"q":"alpha"}"#);
+    assert_eq!(found, "alpha.md Alpha.txt");
+    assert!(old.starts_with(r#"{"total":2,"bytes":17,"hits":[{"path":"#) && old.ends_with("}]}\n"), "{old}");
+    assert_eq!(raw(&s, r#"{"q":"alpha","case":false,"regex":false}"#).0, old);
+    for (q, fields, names, echo) in [
+        ("alpha", r#""case":true"#, "alpha.md", r#""case":true,"#),
+        ("^a.*t$", r#""regex":true"#, "Alpha.txt", r#""regex":true,"#),
+        ("^a", r#""regex":true,"case":true"#, "alpha.md", r#""case":true,"regex":true,"#),
+    ] {
+        let (reply, found) = raw(&s, &format!(r#"{{"q":"{q}",{fields}}}"#));
+        assert_eq!(found, names, "{q}");
+        assert!(reply.contains(&format!(r#",{echo}"hits":["#)), "{reply}");
+    }
+    // errors too, or an invalid regex would look like an old daemon's; the connection stays usable
+    for q in ["(", "[a", r"\\w{1000}"] {
+        let r = ask(&s, &format!(r#"{{"q":"{q}","regex":true}}"#)).unwrap();
+        let error = r.error.unwrap();
+        assert!(error.starts_with("regex parse error") || error.contains("size limit"), "{error}");
+        assert_eq!((r.match_case, r.match_regex, r.total), (false, true, 0));
+    }
+    let r = ask(&s, r#"{"q":"size:>lots"}"#).unwrap();
+    assert!(r.error.is_some() && !r.match_case && !r.match_regex);
+    assert_eq!(raw(&s, r#"{"q":"alpha"}"#).0, old);
+}
+
+/// Neither the result kept for paging nor the user's last search may answer for another way to match.
+#[test]
+fn case_and_regex_get_their_own_results() {
+    // enough others that the last search is used at all
+    let mut files: Vec<String> = (0..40).map(|i| format!("other-{i}")).collect();
+    files.extend(["Leaf(b)c", "leaf(b)c", "leafbc", "Leafbc"].map(String::from));
+    let f = Folder::new("toggle", &files.iter().map(String::as_str).collect::<Vec<_>>());
+    let d = Daemon::start(&f.0);
+    d.search("leaf");
+    let modes = ["", r#","case":true"#, r#","regex":true"#, r#","case":true,"regex":true"#];
+    let expected = ["Leaf(b)c leaf(b)c", "leaf(b)c", "Leafbc leafbc", "leafbc"];
+    let sorted = |names: String| {
+        let mut v: Vec<_> = names.split(' ').collect();
+        v.sort();
+        v.join(" ")
+    };
+    for (from, _) in modes.iter().enumerate() {
+        for (to, _) in modes.iter().enumerate() {
+            // paging, on one connection
+            let s = UnixStream::connect(&d.sock).unwrap();
+            for (mode, more) in [(from, ""), (to, r#","more":true"#), (from, r#","more":true"#)] {
+                let (_, found) = raw(&s, &format!(r#"{{"q":"leaf(b)"{}{more}}}"#, modes[mode]));
+                assert_eq!(sorted(found), expected[mode], "{from} {to} {mode}");
+            }
+            // typing on, on a new one
+            raw(&s, &format!(r#"{{"q":"leaf(b)"{}}}"#, modes[from]));
+            let s = UnixStream::connect(&d.sock).unwrap();
+            let (_, found) = raw(&s, &format!(r#"{{"q":"leaf(b)c"{}}}"#, modes[to]));
+            assert_eq!(sorted(found), expected[to], "typing, {from} {to}");
+        }
+    }
+}
+
 /// Each of these ended the daemon, or left it with fewer connections to give.
 #[test]
 fn hostile_queries_are_only_errors() {
@@ -487,6 +561,14 @@ fn links_open_no_folders() {
     assert_eq!(d.search("treasure").len(), 5);
     for q in ["treasure", "content:treasure", "file: treasure", "regex:treasure-[0-9]", "~/ treasure"] {
         assert_eq!(paths(q), "~/open/inside/treasure-0", "{q}");
+    }
+    for fields in [r#""case":true"#, r#""regex":true"#, r#""case":true,"regex":true"#] {
+        for q in ["treasure", "/treasure", "content:treasure"] {
+            let r = ask(&connect_as_user(&d.sock), &format!(r#"{{"q":"{q}",{fields}}}"#)).unwrap();
+            // from the root there is no /treasure
+            let from_root = q == "/treasure" && !r.match_regex;
+            assert_eq!((r.error, r.total), (None, usize::from(!from_root)), "{q} {fields}");
+        }
     }
     // by the link, by where it leads, and both, as the window asks
     for (link, target) in [

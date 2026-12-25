@@ -240,6 +240,14 @@ What has been done, oldest first. The newest step goes at the end.
    - The defaults, System for the theme and Default for the icons, aren't written to the file, as with the font.
    - `docs/preferences.md` has the decisions.
 
+49. **Match case and regex in the daemon.** The request has two new fields, `case` and `regex`, for buttons or settings that hold for the whole search. In Rust they have Everything's names, `match_case` and `match_regex`. There is nothing in the window yet, and it needs the new daemon.
+   - They work as if `case:` or `regex:` was in front of every term, so modifiers, `!`, groups and `|` go on working, and `nocase:` still wins. `case` also holds for `content:`, as `case:content:` does.
+   - The response repeats the fields, also with an error. Otherwise an invalid regex would look like the answer of an old daemon.
+   - A kept result or the user's last search is never used for another way to match. The tests were tried with each of these checks taken out, and failed each time.
+   - The limits for `regex:` hold here too: 2 MiB for each compiled regex, and 4 in a search. So a regex search with five words is an error.
+   - `docs/protocol.md` was compared with the daemon as it is now. Links, paths from the root and sorting by path were already in it. Missing were an error text and two variables for tests, and it still named `chrono`.
+   - `CLAUDE.md` now says that no documentation may be out of date.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

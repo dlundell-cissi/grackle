@@ -9,6 +9,7 @@
 //! children), `under:/dir` (everything below), `depth:2` `depth:<3`, `empty:` (empty folders),
 //! `content:text` (reads files; slow), `dupe:` (same name), `sizedupe:` (same size),
 //! `namesizedupe:` (both).
+//! `Matching` puts `case:` or `regex:` in front of every term.
 //! A bare `.deb` ranks .deb files first; bare `pdf` `word` `excel` `powerpoint` (and
 //! `spreadsheet` `presentation`) also match files of that type and rank them first.
 //! Ranges: `size:>1gb` `size:1mb..10mb` `size:empty|tiny|small|medium|large|huge|gigantic`,
@@ -20,6 +21,15 @@ use jiff::tz::{AmbiguousOffset, TimeZone};
 use jiff::{ToSpan, ZonedDateTime};
 use memchr::memmem::Finder;
 use regex::bytes::{Regex, RegexBuilder};
+
+/// How plain terms match, unless a term says otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Matching {
+    /// As if `case:` was in front of every term.
+    pub case: bool,
+    /// As if `regex:` was in front of every term.
+    pub regex: bool,
+}
 
 pub struct Query {
     root: Node,
@@ -83,6 +93,7 @@ type Text = (Vec<u8>, bool);
 /// What the terms of a query add to, besides the tree.
 #[derive(Default)]
 struct Found {
+    matching: Matching,
     dupe: Option<Dupe>,
     contents: Vec<Text>,
     regexes: usize,
@@ -144,13 +155,19 @@ impl Pat {
 
 impl Query {
     pub fn parse(s: &str) -> Result<Query, String> {
+        Query::parse_as(s, Matching::default())
+    }
+
+    pub fn parse_as(s: &str, matching: Matching) -> Result<Query, String> {
         if s.len() > MAX_QUERY {
             return Err(format!("the search is too long (at most {MAX_QUERY} bytes)"));
         }
-        let mut found = Found::default();
+        let mut found = Found { matching, ..Default::default() };
         let toks = tokens(s);
         let mut boost = Vec::new();
-        for t in &toks {
+        // `case:excel` and `regex:excel` are no type words, so neither is `excel` here
+        let types = if matching == Matching::default() { &toks[..] } else { &[] };
+        for t in types {
             let t = t.to_lowercase();
             match t.strip_prefix('.') {
                 Some(e) if !e.is_empty() && e.bytes().all(|b| b.is_ascii_alphanumeric()) => boost.push(e.as_bytes().to_vec()),
@@ -425,7 +442,7 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
         Some(r) => (true, r),
         None => (false, t),
     };
-    let (mut case, mut re, mut path) = (false, false, false);
+    let (mut case, mut re, mut path) = (found.matching.case, found.matching.regex, false);
     let mut leaves = Vec::new();
     while let Some((k, v)) = t.split_once(':') {
         // `ext:` / `dm:` / `size:`… with nothing after it is a half-typed term: ignore it while typing
@@ -818,6 +835,110 @@ mod tests {
         assert_eq!(names(&ix, "len:<4 folder:"), ["/", "etc"]);
     }
 
+    const CASE: Matching = Matching { case: true, regex: false };
+    const REGEX: Matching = Matching { case: false, regex: true };
+    const BOTH: Matching = Matching { case: true, regex: true };
+
+    fn names_as(ix: &Index, q: &str, matching: Matching) -> Vec<String> {
+        let q = Query::parse_as(q, matching).unwrap_or_else(|e| panic!("{q}: {e}"));
+        let hits = ix.search(&q, Sort::Name, false, None);
+        hits.into_iter().map(|i| String::from_utf8_lossy(ix.name(i)).into_owned()).collect()
+    }
+
+    /// Two spellings of each name, and names with signs that mean something in a query.
+    fn spellings() -> Index {
+        let now = jiff::Timestamp::now().as_second();
+        let mut ix = Index::default();
+        let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
+        let dir = ix.push(root, b"Docs", Kind::Dir, 0, 0, 0o755, 0, 0);
+        for (name, size, mtime) in [
+            ("Report.TXT", 5000, now),
+            ("report.txt", 10, 0),
+            ("\u{c9}cole.md", 1, 0),
+            ("\u{e9}cole.md", 1, 0),
+            ("size:9", 1, 0),
+            ("table.xlsx", 1, 0),
+            ("excel.md", 1, 0),
+        ] {
+            ix.push(dir, name.as_bytes(), Kind::File, size, mtime, 0o644, 0, 0);
+        }
+        ix
+    }
+
+    #[test]
+    fn match_case() {
+        let ix = spellings();
+        let (plain, case) = (|q: &str| names_as(&ix, q, Matching::default()), |q: &str| names_as(&ix, q, CASE));
+        assert_eq!(plain("Report"), ["Report.TXT", "report.txt"]);
+        assert_eq!(case("Report"), ["Report.TXT"]);
+        assert_eq!(case("report"), ["report.txt"]);
+        assert_eq!(plain("École").len(), 2);
+        assert_eq!(case("École"), ["École.md"]);
+        assert_eq!(case("école"), ["école.md"]);
+        assert_eq!(case("*.TXT"), ["Report.TXT"], "wildcards");
+        assert_eq!(case("Docs/rep"), ["report.txt"], "paths");
+        assert_eq!(case("/docs/"), [""; 0], "paths from the root");
+        assert_eq!(case("!<report|école> file: !xl !excel !size\\:"), ["Report.TXT", "size:9", "École.md"]);
+        // a term can still say otherwise
+        assert_eq!(case("nocase:report"), ["Report.TXT", "report.txt"]);
+        assert_eq!(case("nocase:docs/ Report"), ["Report.TXT"], "only that term");
+        // these never had a case
+        assert_eq!(case("ext:txt"), ["Report.TXT", "report.txt"]);
+        assert_eq!(case("under:/docs report"), ["report.txt"]);
+        // as after `case:`
+        assert_eq!(plain("excel"), ["table.xlsx", "excel.md"]);
+        assert_eq!(case("excel"), plain("case:excel"));
+        assert_eq!(case("nocase:excel"), plain("nocase:excel"));
+        let texts = |q: &str| Query::parse_as(q, CASE).unwrap().texts().map(|(t, case)| (t.to_vec(), case)).collect::<Vec<_>>();
+        assert_eq!(texts("content:Ab nocase:content:Ab"), [(b"Ab".to_vec(), true), (b"ab".to_vec(), false)]);
+    }
+
+    #[test]
+    fn match_regex() {
+        let ix = spellings();
+        let (plain, regex, both) =
+            (|q: &str| names_as(&ix, q, Matching::default()), |q: &str| names_as(&ix, q, REGEX), |q: &str| names_as(&ix, q, BOTH));
+        assert_eq!(regex("^rep"), ["Report.TXT", "report.txt"]);
+        assert_eq!(regex("^port"), [""; 0]);
+        assert_eq!(regex(r"\.md$ ^é"), ["École.md", "école.md"], "each term is one");
+        assert_eq!(regex("regex:^é"), regex("^é"));
+        // with a slash, the path; one in front isn't the root, unlike in a plain term
+        assert_eq!(regex("^/docs/r.*t$"), ["Report.TXT", "report.txt"]);
+        assert_eq!(regex("/report"), ["Report.TXT", "report.txt"]);
+        assert_eq!(regex("path:^/docs$"), ["Docs"]);
+        // modifiers
+        assert_eq!(regex("^r size:>1kb"), ["Report.TXT"]);
+        assert_eq!(regex("^r size:<1kb"), ["report.txt"]);
+        assert_eq!(regex("^[^e] ext:md"), ["École.md", "école.md"]);
+        assert_eq!(regex("t$ dm:today"), ["Report.TXT"]);
+        assert_eq!(regex("^. parent:/ file:"), [""; 0]);
+        assert_eq!(regex("^r under:/docs"), ["Report.TXT", "report.txt"]);
+        assert_eq!(regex("doc:^r"), ["Report.TXT", "report.txt"]);
+        assert_eq!(regex("^r dm: size:").len(), 2, "still being typed");
+        // `!`, groups and `|`
+        assert_eq!(regex("!^r ext:txt"), [""; 0]);
+        assert_eq!(regex("file: !<^r|^é|^size> !^t"), ["excel.md"]);
+        assert_eq!(regex("<^r|^t> !txt$"), ["table.xlsx"]);
+        for q in ["report|école", "report | cole", "table|excel ext:md"] {
+            assert_eq!(regex(q), plain(q), "{q}");
+        }
+        assert_eq!(regex("\"^(rep|tab)\""), ["Report.TXT", "report.txt", "table.xlsx"], "quoted, | is the regex's");
+        // what looks like a modifier
+        assert_eq!(regex(r"size\:"), ["size:9"]);
+        assert_eq!(regex(r"^size\:\d$"), ["size:9"]);
+        assert_eq!(regex("size:9"), [""; 0], "a size");
+        assert!(Query::parse_as("size:x", REGEX).is_err());
+        // no file types
+        assert_eq!(regex("excel"), ["excel.md"]);
+        // with case
+        assert_eq!(both("^Rep"), ["Report.TXT"]);
+        assert_eq!(both("^É"), ["École.md"]);
+        assert_eq!(both("^/Docs/r"), ["report.txt"]);
+        assert_eq!(both("^/docs/r"), [""; 0]);
+        assert_eq!(both("nocase:^rep"), ["Report.TXT", "report.txt"]);
+        assert_eq!(names_as(&ix, "regex:^rep", CASE), ["report.txt"]);
+    }
+
     #[test]
     fn costly_queries_are_refused() {
         let nested = |n: usize| Query::parse(&format!("{}a{}", "<".repeat(n), ">".repeat(n)));
@@ -831,6 +952,10 @@ mod tests {
         assert!(Query::parse(&"regex:x ".repeat(MAX_REGEXES + 1)).is_err());
         assert!(Query::parse(r"regex:\w{20}").is_ok());
         assert!(Query::parse(r"regex:\w{1000}").is_err());
+        assert!(Query::parse_as(r"\w{1000}", REGEX).err().unwrap().contains("size limit"));
+        assert!(Query::parse_as(&"x ".repeat(MAX_REGEXES), REGEX).is_ok());
+        assert!(Query::parse_as(&"x ".repeat(MAX_REGEXES + 1), REGEX).is_err());
+        assert!(Query::parse_as(&"(".repeat(MAX_QUERY), REGEX).is_err());
         assert!(Query::parse(&"content:x ".repeat(MAX_CONTENTS)).is_ok());
         assert!(Query::parse(&"content:x ".repeat(MAX_CONTENTS + 1)).is_err());
     }
@@ -1120,5 +1245,10 @@ mod tests {
             1,
             "the 0700 dir itself is listable from home/"
         );
+        for matching in [CASE, REGEX, BOTH] {
+            let q = Query::parse_as("s", matching).unwrap();
+            let count = |uid| ix.search(&q, Sort::Name, false, Some(&Cred { uid, gids: vec![uid] })).len();
+            assert_eq!((count(1000), count(1001)), (3, 1), "{matching:?}: notes.txt, main.rs and hosts, or only hosts");
+        }
     }
 }
