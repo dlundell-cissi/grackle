@@ -28,6 +28,7 @@ In both:
 | Alt+T | chooses a [theme](#themes) |
 | Alt+I | chooses an [icon theme](#icons) |
 | Alt+F | chooses a [font](#font) and its size |
+| Alt+C | switches [high contrast](#high-contrast) on or off |
 | Ctrl+N | opens another window |
 | Ctrl+Shift+Delete | clears the search history |
 | Esc, Ctrl+W | closes the window |
@@ -105,6 +106,14 @@ Grackle looks like the desktop. That is the theme System: on KDE it has the colo
 `gpui-kit` has the colours of the [library](https://github.com/longbridge/gpui-kit) that draws the window, light or dark like the desktop. The rest come from the same project, except Dracula, which comes from [Dracula for Zed](https://github.com/dracula/zed). The font is chosen on its own, see below. Where the colours of a theme are hard to read, Grackle makes them a little stronger.
 
 The title bar follows the theme only where Grackle draws it itself, as on GNOME.
+
+## High contrast
+
+With high contrast, text is black or white, lines and the selection are stronger, the icons are darker or lighter where they need it, and the letters that match the search are underlined. It works with every theme, and makes its colours stronger.
+
+Alt+C opens a dialog with System, On and Off. Like with the themes, each one is shown at once; Enter keeps it, and Esc goes back. System is the default and does what the desktop asks for, which is High Contrast in GNOME's accessibility settings. KDE has no such switch, so System means off there, unless another part of the desktop asks for it. On KDE the lines in the System theme are as strong as the colour settings say.
+
+The choice is `high_contrast = true` or `false` in the same [settings file](#font) as the font. Without it, it is System.
 
 ## Icons
 

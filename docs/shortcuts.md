@@ -28,6 +28,7 @@ A number leads to [Decisions](#decisions).
 | F11 | switches full screen on or off | Done |
 | Alt+T | chooses a theme | Done. Grackle's own |
 | Alt+I | chooses an icon theme | Done. Grackle's own |
+| Alt+C | switches high contrast on or off | Done. Grackle's own |
 | Ctrl+Shift+Delete | clears the search history | Done. Grackle's own |
 
 ## In the search entry

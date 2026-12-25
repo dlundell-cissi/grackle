@@ -162,7 +162,7 @@ pub fn icon(path: &str, dir: bool, size: f32, scale: f32, cx: &App) -> AnyElemen
         None => {
             let kind = if dir { Kind::Folder } else { Kind::of(name) };
             place
-                .child(kind.icon().element().size_full().text_color(kind.color(&colors)))
+                .child(kind.icon().element().size_full().text_color(colors.of_icon(kind.color(&colors))))
                 .into_any_element()
         }
     }

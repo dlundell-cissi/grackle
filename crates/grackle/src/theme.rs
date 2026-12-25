@@ -2,7 +2,7 @@
 //! scheme, and for GNOME they are those of its own programs. Or the colours come from a theme for gpui-kit.
 
 use crate::icons;
-use ashpd::desktop::settings::{ColorScheme, Settings};
+use ashpd::desktop::settings::{ColorScheme, Contrast, Settings};
 use ashpd::zbus;
 use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt, future, pin_mut, stream};
@@ -67,6 +67,8 @@ const KDE: (&str, &str) = ("org.kde.kdeglobals.General", "font");
 const GNOME_ICONS: (&str, &str) = ("org.gnome.desktop.interface", "icon-theme");
 const KDE_ICONS: (&str, &str) = ("org.kde.kdeglobals.Icons", "Theme");
 const KDE_CLICK: (&str, &str) = ("org.kde.kdeglobals.KDE", "SingleClick");
+/// How strong the lines around things are, from 0 to 1.
+const KDE_FRAMES: (&str, &str) = ("org.kde.kdeglobals.KDE", "frameContrast");
 
 /// GNOME's "Large Text" and its finer steps.
 const GNOME_SCALE: (&str, &str) = ("org.gnome.desktop.interface", "text-scaling-factor");
@@ -87,6 +89,7 @@ pub struct System {
     pub icons: Option<String>,
     /// A single click opens a file. Only KDE has a choice.
     pub single_click: bool,
+    pub high_contrast: bool,
 }
 
 impl Default for System {
@@ -98,6 +101,7 @@ impl Default for System {
             text_scale: 1.,
             icons: None,
             single_click: false,
+            high_contrast: false,
         }
     }
 }
@@ -122,6 +126,8 @@ pub struct Scheme {
     dim_text: Rgba,
     error_text: Rgba,
     selection: Rgba,
+    /// How much of the text's colour is in the lines around things.
+    frames: f32,
 }
 
 impl Scheme {
@@ -136,6 +142,7 @@ impl Scheme {
             dim_text: get("View", "ForegroundInactive", 0x707d8a, 0xa1a9b1),
             error_text: get("View", "ForegroundNegative", 0xda4453, 0xda4453),
             selection: color("Selection", "BackgroundNormal").or(accent).unwrap_or(rgb(0x3daee9)),
+            frames: 0.2,
         }
     }
 
@@ -153,6 +160,7 @@ fn kde_color(text: &str) -> Option<Rgba> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Colors {
+    pub high_contrast: bool,
     pub window: Rgba,
     /// Behind the results and the search entry.
     pub base: Rgba,
@@ -206,7 +214,7 @@ impl Palette {
             dim_text: scheme.dim_text,
             error_text: scheme.error_text,
             // as Breeze draws its frames
-            border: mix(scheme.window, scheme.text, 0.2),
+            border: mix(scheme.window, scheme.text, scheme.frames),
             accent: scheme.selection,
             folder: folder(dark),
         }
@@ -261,24 +269,29 @@ fn folder(dark: bool) -> Rgba {
 impl Colors {
     /// Themes and colour schemes set few colours that Grackle can use, and some are hard to read, so
     /// most of these are made from the main ones.
-    fn new(p: Palette) -> Colors {
+    fn new(p: Palette, high_contrast: bool) -> Colors {
+        if high_contrast {
+            return Colors::strong(p);
+        }
         let Palette {
             dark, window, base, accent, ..
         } = p;
-        let strong_text = if dark { rgb(0xffffff) } else { rgb(0x000000) };
-        let text = readable(p.text, strong_text, &[base, window]);
+        let strong_text = strong_text(dark);
+        let readable = |color, backs: &[Rgba]| readable(color, strong_text, backs, 4.5);
+        let text = readable(p.text, &[base, window]);
         let row_hover = mix(base, text, 0.1);
         let sorted_column = mix(base, text, 0.05);
         let [row_focused, row_selected, row_focused_dim, row_selected_dim] = selected_rows(dark, base, text, accent);
         Colors {
+            high_contrast,
             window,
             base,
             text,
             strong_text,
-            dim_text: readable(p.dim_text, strong_text, &[base, window]),
-            error_text: readable(p.error_text, strong_text, &[window]),
-            match_text: readable(accent, strong_text, &[base, row_hover, sorted_column]),
-            match_selected: readable(accent, strong_text, &[row_selected, row_focused, row_selected_dim, row_focused_dim]),
+            dim_text: readable(p.dim_text, &[base, window]),
+            error_text: readable(p.error_text, &[window]),
+            match_text: readable(accent, &[base, row_hover, sorted_column]),
+            match_selected: readable(accent, &[row_selected, row_focused, row_selected_dim, row_focused_dim]),
             border: p.border,
             progress: accent,
             hover: mix(window, text, 0.16),
@@ -296,6 +309,57 @@ impl Colors {
             file: mix(base, text, 0.7),
         }
     }
+
+    /// The same colours with high contrast. Text gets the ratio of 7 that WCAG asks for in its strictest
+    /// level, and what isn't text gets 3. Lines and dimmed text are at least as strong as libadwaita's.
+    fn strong(p: Palette) -> Colors {
+        let text = strong_text(p.dark);
+        // selected rows and others need room between them and the text
+        let [window, base] = [p.window, p.base].map(|back| readable(back, strong_text(!p.dark), &[text], 13.));
+        let accent = readable(p.accent, text, &[base, window], 3.);
+        let most = most_of(accent, base, text, 7.);
+        let [row_focused, row_selected, row_focused_dim, row_selected_dim] = [1., 0.9, 0.82, 0.74].map(|part| mix(base, accent, most * part));
+        let (row_hover, sorted_column) = (mix(base, text, 0.18), mix(base, text, 0.08));
+        let rows = [row_focused, row_selected, row_focused_dim, row_selected_dim];
+        Colors {
+            high_contrast: true,
+            window,
+            base,
+            text,
+            strong_text: text,
+            dim_text: readable(mix(window, text, 0.9), text, &[base, window], 7.),
+            error_text: readable(p.error_text, text, &[window], 7.),
+            match_text: readable(accent, text, &[base, row_hover, sorted_column], 7.),
+            match_selected: readable(accent, text, &rows, 7.),
+            border: readable(mix(window, text, 0.5), text, &[base, window], 3.),
+            progress: accent,
+            hover: mix(window, text, 0.25),
+            header_sorted: mix(window, text, 0.18),
+            sorted_column,
+            row_hover,
+            row_selected,
+            row_focused,
+            row_selected_dim,
+            row_focused_dim,
+            text_selected: row_focused,
+            thumb: mix(base, text, 0.7),
+            thumb_dragged: text,
+            folder: p.folder,
+            file: text,
+        }
+    }
+
+    /// For the icon of a file. With high contrast it can be told from every row it may be on.
+    pub fn of_icon(&self, color: Rgba) -> Rgba {
+        if !self.high_contrast {
+            return color;
+        }
+        readable(color, self.strong_text, &[self.base, self.row_hover, self.row_selected, self.row_focused], 3.)
+    }
+}
+
+fn strong_text(dark: bool) -> Rgba {
+    if dark { rgb(0xffffff) } else { rgb(0x000000) }
 }
 
 /// How much of `accent` can be over `base` for `text` to keep the contrast `enough` on it.
@@ -313,14 +377,14 @@ fn selected_rows(dark: bool, base: Rgba, text: Rgba, accent: Rgba) -> [Rgba; 4] 
     [1., 0.86, 0.6, 0.48].map(|part| mix(base, accent, most * part))
 }
 
-/// `accent` moved towards black or white until it can be read on every one of `backs`. The letters that
+/// `color` moved towards `strong`, black or white, until its contrast to every one of `backs` is `enough`. The letters that
 /// match the search are bold too, but GPUI can't get a bold face out of a variable font, so the colour
 /// has to be enough on its own.
-fn readable(accent: Rgba, strong_text: Rgba, backs: &[Rgba]) -> Rgba {
+fn readable(color: Rgba, strong: Rgba, backs: &[Rgba], enough: f32) -> Rgba {
     (0..10)
-        .map(|step| mix(accent, strong_text, step as f32 / 10.))
-        .find(|c| backs.iter().all(|b| contrast(*c, *b) >= 4.5))
-        .unwrap_or(strong_text)
+        .map(|step| mix(color, strong, step as f32 / 10.))
+        .find(|c| backs.iter().all(|b| contrast(*c, *b) >= enough))
+        .unwrap_or(strong)
 }
 
 fn luminance(c: Rgba) -> f32 {
@@ -396,6 +460,8 @@ pub struct Theme {
     chosen: Font,
     /// One of `names`.
     name: SharedString,
+    /// None is as in the desktop.
+    high_contrast: Option<bool>,
     system: System,
 }
 
@@ -431,8 +497,25 @@ pub fn system_font(cx: &App) -> (SharedString, f32) {
 
 /// Restyle the open windows with another font.
 pub fn choose_font(font: Font, cx: &mut App) {
-    let Theme { name, system, .. } = cx.global();
-    restyle(name.clone(), font, system.clone(), cx);
+    let Theme {
+        name, system, high_contrast, ..
+    } = cx.global();
+    restyle(name.clone(), font, *high_contrast, system.clone(), cx);
+}
+
+/// Whether the user chose high contrast. None is as in the desktop.
+pub fn high_contrast(cx: &App) -> Option<bool> {
+    cx.global::<Theme>().high_contrast
+}
+
+pub fn system_high_contrast(cx: &App) -> bool {
+    cx.global::<Theme>().system.high_contrast
+}
+
+/// Restyle the open windows with high contrast or without.
+pub fn choose_high_contrast(high_contrast: Option<bool>, cx: &mut App) {
+    let Theme { name, chosen, system, .. } = cx.global();
+    restyle(name.clone(), chosen.clone(), high_contrast, system.clone(), cx);
 }
 
 /// The name of the theme in use.
@@ -456,20 +539,22 @@ pub fn single_click(cx: &App) -> bool {
 
 /// Restyle the open windows as the desktop asks, and keep the chosen theme.
 pub fn apply(system: &System, cx: &mut App) {
-    let now = cx.try_global::<Theme>().map(|t| (t.name.clone(), t.chosen.clone()));
-    let (name, font) = now.unwrap_or((SYSTEM.into(), Font::default()));
-    restyle(name, font, system.clone(), cx);
+    let now = cx.try_global::<Theme>().map(|t| (t.name.clone(), t.chosen.clone(), t.high_contrast));
+    let (name, font, high_contrast) = now.unwrap_or((SYSTEM.into(), Font::default(), None));
+    restyle(name, font, high_contrast, system.clone(), cx);
 }
 
 /// Restyle the open windows with a theme from `names`. One that isn't there any more becomes System.
 pub fn choose(name: &str, cx: &mut App) {
-    let Theme { system, chosen, .. } = cx.global();
-    let (system, font) = (system.clone(), chosen.clone());
+    let Theme {
+        system, chosen, high_contrast, ..
+    } = cx.global();
+    let (system, font, high_contrast) = (system.clone(), chosen.clone(), *high_contrast);
     let name = names().into_iter().find(|n| n == name).unwrap_or(SYSTEM.into());
-    restyle(name, font, system, cx);
+    restyle(name, font, high_contrast, system, cx);
 }
 
-fn restyle(name: SharedString, chosen: Font, system: System, cx: &mut App) {
+fn restyle(name: SharedString, chosen: Font, high_contrast: Option<bool>, system: System, cx: &mut App) {
     let installed = cx.text_system().all_font_names();
     let own = THEMES.with(|themes| themes.iter().find(|t| name != SYSTEM && t.name == name).cloned());
     let config = own.unwrap_or_else(|| {
@@ -486,12 +571,13 @@ fn restyle(name: SharedString, chosen: Font, system: System, cx: &mut App) {
         t.apply_config(&config);
         t.shadow = config.shadow.unwrap_or(true);
     });
+    let palette = match system.desktop {
+        Desktop::Kde(scheme) if name == SYSTEM => Palette::of_kde(&scheme),
+        Desktop::Gnome(accent) if name == SYSTEM => Palette::of_gnome(system.dark, accent),
+        _ => Palette::of_theme(kit::Theme::global(cx)),
+    };
     let theme = Theme {
-        colors: Colors::new(match system.desktop {
-            Desktop::Kde(scheme) if name == SYSTEM => Palette::of_kde(&scheme),
-            Desktop::Gnome(accent) if name == SYSTEM => Palette::of_gnome(system.dark, accent),
-            _ => Palette::of_theme(kit::Theme::global(cx)),
-        }),
+        colors: Colors::new(palette, high_contrast.unwrap_or(system.high_contrast)),
         font: chosen
             .family
             .as_deref()
@@ -500,6 +586,7 @@ fn restyle(name: SharedString, chosen: Font, system: System, cx: &mut App) {
         sizes: Sizes::new(chosen.size.unwrap_or(system.points()), system.text_scale),
         chosen,
         name,
+        high_contrast,
         system,
     };
     apply_to_kit(&theme, cx);
@@ -539,6 +626,13 @@ fn apply_to_kit(theme: &Theme, cx: &mut App) {
         t.button_primary_hover = c.row_selected.into();
         t.button_primary_active = c.row_selected.into();
         t.button_primary_foreground = c.text.into();
+        // the round boxes of a choice
+        t.primary = c.match_text.into();
+        t.primary_foreground = c.base.into();
+        if c.high_contrast {
+            // the edge of the other buttons, which is hard to see otherwise
+            t.input = c.border.into();
+        }
     });
 }
 
@@ -588,12 +682,13 @@ fn ui_font(desktop: Option<&str>, installed: &[String]) -> SharedString {
 }
 
 /// Apply the desktop's settings now and whenever they change. The task ends when the theme is
-/// settled, so that a window opened after it doesn't flash in the wrong colours. `name` and `font` are
-/// the theme and the font to begin with.
-pub fn follow_system(name: &str, font: Font, cx: &mut App) -> Task<()> {
+/// settled, so that a window opened after it doesn't flash in the wrong colours. The others are
+/// what the user chose, to begin with.
+pub fn follow_system(name: &str, font: Font, high_contrast: Option<bool>, cx: &mut App) -> Task<()> {
     apply(&System::default(), cx);
     choose(name, cx);
     choose_font(font, cx);
+    choose_high_contrast(high_contrast, cx);
 
     let (tx, mut rx) = mpsc::unbounded();
     cx.background_executor()
@@ -636,7 +731,7 @@ async fn listen(tx: mpsc::UnboundedSender<System>) -> ashpd::Result<()> {
         future::ready(
             key.0.starts_with(KDE_ALL)
                 || [GNOME, GNOME_SCALE, GNOME_ICONS].contains(&key)
-                || matches!(key, ("org.freedesktop.appearance", "color-scheme" | "accent-color")),
+                || matches!(key, ("org.freedesktop.appearance", "color-scheme" | "accent-color" | "contrast")),
         )
     });
     let kde = kde_changes()
@@ -690,7 +785,9 @@ async fn read(settings: &Settings) -> System {
             .as_ref()
             .map_or(Desktop::Unknown, |_| Desktop::Gnome(accent.unwrap_or(rgb(0x3584e4))))
     } else {
-        let scheme = Scheme::new(dark, accent, |group, name| kde_color(&kde_value(&format!("{KDE_ALL}Colors:{group}"), name)?));
+        let mut scheme = Scheme::new(dark, accent, |group, name| kde_color(&kde_value(&format!("{KDE_ALL}Colors:{group}"), name)?));
+        let frames = kde_value(KDE_FRAMES.0, KDE_FRAMES.1).and_then(|v| v.parse().ok());
+        scheme.frames = frames.filter(|f| (0. ..=1.).contains(f)).unwrap_or(scheme.frames);
         dark = scheme.is_dark();
         Desktop::Kde(scheme)
     };
@@ -709,6 +806,7 @@ async fn read(settings: &Settings) -> System {
         font,
         icons,
         single_click: kde_value(KDE_CLICK.0, KDE_CLICK.1).is_some_and(|v| v == "true"),
+        high_contrast: matches!(settings.contrast().await, Ok(Contrast::High)),
         text_scale: text_scale.map(|s| s as f32).filter(|s| (0.5..=3.).contains(s)).unwrap_or(default.text_scale),
     }
 }
@@ -733,7 +831,7 @@ mod tests {
             for accent in [0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x00ffff, 0xff00ff, 0x3584e4] {
                 let scheme = Scheme::new(dark, Some(rgb(accent)), |_, _| None);
                 assert_eq!(scheme.is_dark(), dark);
-                for c in [Palette::of_gnome(dark, rgb(accent)), Palette::of_kde(&scheme)].map(Colors::new) {
+                for c in [Palette::of_gnome(dark, rgb(accent)), Palette::of_kde(&scheme)].map(|p| Colors::new(p, false)) {
                     for (text, back) in [
                         (c.text, c.base),
                         (c.text, c.window),
@@ -756,6 +854,70 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[gpui_kit::test]
+    fn high_contrast_in_all_themes(cx: &mut gpui_kit::TestAppContext) {
+        let check = |c: Colors, theme: &str| {
+            let rows = [c.row_selected, c.row_focused, c.row_selected_dim, c.row_focused_dim];
+            for (what, colors, backs, least) in [
+                ("text", vec![c.text, c.dim_text, c.match_text], vec![c.base, c.window], 7.),
+                ("text in a row", vec![c.text, c.match_text], vec![c.row_hover, c.sorted_column], 7.),
+                ("text in a selected row", vec![c.text, c.match_selected], rows.to_vec(), 7.),
+                ("text in the title", vec![c.text, c.error_text], vec![c.window], 7.),
+                ("selected text", vec![c.strong_text], vec![c.text_selected], 7.),
+                ("line", vec![c.border, c.progress, c.thumb], vec![c.base, c.window], 3.),
+                (
+                    "icon",
+                    [c.folder, c.file, rgb(0x5e5ce6), rgb(0x30d158)].map(|i| c.of_icon(i)).to_vec(),
+                    vec![c.base, c.row_focused],
+                    3.,
+                ),
+                ("selection", rows.to_vec(), vec![c.base], 1.5),
+            ] {
+                for (color, back) in colors.iter().flat_map(|c| backs.iter().map(move |b| (*c, *b))) {
+                    let found = contrast(color, back);
+                    assert!(found >= least, "{theme}: {what} has {found}");
+                }
+            }
+        };
+        for dark in [true, false] {
+            for accent in [0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x3584e4] {
+                let scheme = Scheme::new(dark, Some(rgb(accent)), |_, _| None);
+                for p in [Palette::of_gnome(dark, rgb(accent)), Palette::of_kde(&scheme)] {
+                    check(Colors::new(p, true), &format!("{accent:06x}, dark {dark}"));
+                }
+            }
+        }
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply(&System::default(), cx);
+            let normal = format!("{:?}", colors(cx));
+            choose_high_contrast(Some(true), cx);
+            for name in names() {
+                choose(&name, cx);
+                check(colors(cx), &name);
+            }
+            // the desktop's counts until the user chooses, and again after that
+            let high = System {
+                high_contrast: true,
+                ..System::default()
+            };
+            choose(SYSTEM, cx);
+            for (chosen, system, is_high) in [
+                (None, System::default(), false),
+                (None, high.clone(), true),
+                (Some(false), high, false),
+                (Some(true), System::default(), true),
+                (None, System::default(), false),
+            ] {
+                choose_high_contrast(chosen, cx);
+                apply(&system, cx);
+                assert_eq!((high_contrast(cx), system_high_contrast(cx)), (chosen, system.high_contrast));
+                assert_eq!(colors(cx).high_contrast, is_high);
+            }
+            assert_eq!(format!("{:?}", colors(cx)), normal);
+        });
     }
 
     #[test]

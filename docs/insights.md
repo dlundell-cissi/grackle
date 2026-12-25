@@ -15,6 +15,8 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **For a new colour scheme, KDE's portal names only one setting**, `ColorScheme`, and not the colours. So any change in `org.kde.kdeglobals` makes Grackle read everything again.
 - **KDE leaves out what the user never chose.** Then the defaults have to be known: Breeze's colours and its icons.
 - **GNOME tells light or dark and the accent colour, but no other colours.** The rest are libadwaita's, copied into `theme.rs`, and need an update when GNOME changes them.
+- **KDE has no switch for high contrast** (Plasma 6.8), and its portal doesn't have the setting `contrast` of `org.freedesktop.appearance`. If it is there on KDE, it comes from GTK's portal, which KDE asks second, and is GNOME's setting. What KDE has is `frameContrast` in the group `KDE`, from 0 to 1 and normally 0.2: how much of the text's colour is in lines and frames.
+- **With high contrast, libadwaita changes few colours**: lines get 50% of the text's colour instead of 15%, and dimmed text 90% instead of 55%.
 - **GNOME's settings can be there on KDE too, but out of date.** KDE's go first.
 - **Fonts are in points on the desktops and in pixels in GPUI.** 1 point is 96/72 pixels.
 - **KDE's SVG icons name colours of the colour scheme** in a style sheet with the id `current-color-scheme`. A program has to put its own colours in, or Breeze's folders are black on a dark theme.
@@ -29,6 +31,7 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **An element's `on_mouse_move` stops at its edge**, also during a drag. A drag has to listen on the window.
 - **`cx.notify()` in an `on_blur` listener does nothing**, because the listener runs during the drawing. `cx.defer_in` works.
 - **Positions are 32-bit numbers of pixels**, too coarse for a list of millions of rows. Grackle keeps the position in the list itself.
+- **The round boxes of a `RadioGroup` only take the arrow keys while one of them has the focus.** In a dialog, `picker.rs` has the focus itself and moves the choice. The check mark in a chosen box needs an icon that Grackle doesn't have, so the box is just filled.
 - **Keys of gpui-kit's components win over Grackle's**, unless they are bound for the component by name, as in `SearchInput > Input`.
 
 ## Trying it out

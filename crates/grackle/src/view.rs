@@ -29,8 +29,8 @@ use gpui_kit::component::{FocusableExt, Selectable, Sizable, Size, WindowExt};
 use gpui_kit::{
     Action, AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight,
     HighlightStyle, HitboxBehavior, Hsla, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, ScrollHandle,
-    SharedString, Stateful, StyledText, Subscription, Task, Window, WindowBounds, WindowHandle, actions, canvas, div, point, popup::PopupNotSupportedError,
-    prelude::*, px, relative, size,
+    SharedString, Stateful, StyledText, Subscription, Task, UnderlineStyle, Window, WindowBounds, WindowHandle, actions, canvas, div, point,
+    popup::PopupNotSupportedError, prelude::*, px, relative, size,
 };
 use grackle_index::proto::{Hit, Request, Response};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
@@ -89,6 +89,7 @@ actions!(
         ChooseTheme,
         ChooseIcons,
         ChooseFont,
+        ChooseContrast,
         FinishRename,
         CancelRename,
         Undo,
@@ -150,6 +151,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-t", ChooseTheme, c),
         KeyBinding::new("alt-i", ChooseIcons, c),
         KeyBinding::new("alt-f", ChooseFont, c),
+        KeyBinding::new("alt-c", ChooseContrast, c),
         KeyBinding::new("ctrl-n", NewWindow, c),
         KeyBinding::new("escape", Escape, c),
         // the text field has these too
@@ -2105,6 +2107,11 @@ impl SearchView {
                         let bold = HighlightStyle {
                             font_weight: Some(FontWeight::BOLD),
                             color: Some(color.into()),
+                            // the colour is close to that of the other letters then, and not every font gets bold
+                            underline: c.high_contrast.then(|| UnderlineStyle {
+                                thickness: px(1.),
+                                ..Default::default()
+                            }),
                             ..Default::default()
                         };
                         let name = text::printable(name);
@@ -2387,6 +2394,7 @@ impl Render for SearchView {
             .on_action(|_: &ChooseTheme, window, cx| picker::themes(window, cx))
             .on_action(|_: &ChooseIcons, window, cx| picker::icons(window, cx))
             .on_action(|_: &ChooseFont, window, cx| font_picker::open(window, cx))
+            .on_action(|_: &ChooseContrast, window, cx| picker::high_contrast(window, cx))
             .on_action(|_: &NewWindow, _, cx| crate::open_another_window(cx))
             .on_action(|_: &CloseWindow, w, _| w.remove_window())
             .on_action(cx.listener(|this, _: &Open, w, cx| this.run_on_selected(Command::Open, w, cx)))
@@ -3406,6 +3414,42 @@ mod tests {
         cx.update(|window, _| window.remove_window());
         cx.run_until_parked();
         cx.cx.update(|cx| assert_eq!(theme::current(cx), "gpui-kit"));
+    }
+
+    #[gpui_kit::test]
+    fn choosing_high_contrast(cx: &mut TestAppContext) {
+        let file = TempFile::new("contrast");
+        let config = file.0.with_file_name("config.toml");
+        set_up(file.store(), cx);
+        cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
+        let (view, cx) = open_view("few".into(), cx);
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        // whether the dialog is open, what is shown and what is saved
+        let after = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            let shown = cx.update(|window, cx| (window.has_active_dialog(cx), theme::colors(cx).high_contrast));
+            (shown.0, shown.1, Settings::open(Some(config.clone())).high_contrast)
+        };
+        assert_eq!(after("alt-c", cx), (true, false, None));
+        assert_eq!(after("down", cx), (true, true, None));
+        assert_eq!(after("escape", cx), (false, false, None));
+        assert_eq!(after("alt-c down enter", cx), (false, true, Some(true)));
+        view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
+        // the desktop doesn't change it now
+        let system = theme::System {
+            high_contrast: true,
+            ..Default::default()
+        };
+        cx.update(|_, cx| theme::apply(&system, cx));
+        assert_eq!(after("alt-c end", cx), (true, false, Some(true)));
+        assert_eq!(after("up", cx), (true, true, Some(true)));
+        assert_eq!(after("down enter", cx), (false, false, Some(false)));
+        // back to the desktop's, which has it
+        assert_eq!(after("alt-c home enter", cx), (false, true, None));
+        cx.update(|_, cx| theme::apply(&theme::System::default(), cx));
+        assert_eq!(after("alt-c", cx), (true, false, None));
     }
 
     #[gpui_kit::test]

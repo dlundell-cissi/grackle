@@ -204,6 +204,13 @@ What has been done, oldest first. The newest step goes at the end.
    - The file is JSON with every bit turned over, so that nobody reads the searches in passing and no search in files finds them. A binary format alone would leave the text readable. It is no encryption; that would need a key from the desktop's keyring. Only the user can read the file.
    - A damaged history is not set aside, as a damaged `state.toml` is, because that would leave searches behind.
    - GNOME's setting to remember recent files is ignored on purpose.
+42. **High contrast**, with a dialog on Alt+C: System, On and Off. System is the default, and is off where the desktop doesn't have the setting.
+   - It makes the colours of any theme stronger, instead of being a theme of its own. Text gets a contrast of at least 7, which is WCAG's strictest level, and lines and icons get 3. A test checks that for all themes.
+   - The letters that match the search are underlined, because their colour is close to that of the others then.
+   - The desktop tells it through the portal (`contrast`), and a change shows at once. KDE has no such setting. Instead, the lines in the System theme now follow KDE's own setting for frames.
+   - The choice is `high_contrast` in `config.toml`; System isn't in the file. Everything has no name for it.
+   - The dialog is the one for themes and icons, with gpui-kit's round boxes in place of the list.
+   - Tried in nested sessions: KDE on X11 with its real portal, and GNOME on Wayland with a small portal in place of its own, where it was switched on while Grackle ran.
 
 ## Later
 

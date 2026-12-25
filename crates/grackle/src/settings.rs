@@ -1,5 +1,5 @@
-//! What the user can choose. The font has a dialog and is in the settings file; a Preferences dialog will
-//! change the rest, which are always the defaults until then.
+//! What the user can choose. The font and the contrast have dialogs and are in the settings file; a
+//! Preferences dialog will change the rest, which are always the defaults until then.
 
 use crate::state;
 use crate::theme::Font;
@@ -25,6 +25,8 @@ pub struct Settings {
     /// `font` and `font_size` in the file. The names are Everything's, but the size is in points, as in
     /// the desktop's own settings.
     pub font: Font,
+    /// `high_contrast` in the file. None is as in the desktop, and isn't there.
+    pub high_contrast: Option<bool>,
     /// None keeps the settings in memory only.
     path: Option<PathBuf>,
     /// What the user has to know about the file.
@@ -57,21 +59,42 @@ impl Settings {
             }
             size.map(|n| n as f32)
         });
+        let high_contrast = file.get(HIGH_CONTRAST).and_then(|v| {
+            let on = v.as_bool();
+            if on.is_none() {
+                bad(HIGH_CONTRAST);
+            }
+            on
+        });
         Settings {
             font: Font { family, size },
+            high_contrast,
             path,
             problem,
             ..Settings::default()
         }
     }
 
-    /// Change the font and save it. The rest of the file stays as it is, with its comments.
+    /// Change the font and save it.
     pub fn set_font(&mut self, font: Font) {
         self.font = font;
+        let (family, size) = (self.font.family.as_deref().map(Value::from), self.font.size.map(number));
+        self.save([(FONT, family), (FONT_SIZE, size)]);
+    }
+
+    /// Change the contrast and save it.
+    pub fn set_high_contrast(&mut self, high_contrast: Option<bool>) {
+        self.high_contrast = high_contrast;
+        self.save([(HIGH_CONTRAST, high_contrast.map(Value::from))]);
+    }
+
+    /// The rest of the file stays as it is, with its comments.
+    fn save<const N: usize>(&mut self, values: [(&str, Option<Value>); N]) {
         let Some(path) = &self.path else { return };
         let Some(mut file) = read(path, &mut self.problem) else { return };
-        set(&mut file, FONT, self.font.family.as_deref().map(Value::from));
-        set(&mut file, FONT_SIZE, self.font.size.map(number));
+        for (key, value) in values {
+            set(&mut file, key, value);
+        }
         // a link to a file elsewhere stays a link
         let target = fs::canonicalize(path).unwrap_or(path.clone());
         if let Err(e) = state::write(&target, file.to_string()) {
@@ -112,6 +135,7 @@ impl Default for Settings {
             natural_sort: true,
             single_click_open: 0,
             font: Font::default(),
+            high_contrast: None,
             path: None,
             problem: None,
         }
@@ -122,6 +146,7 @@ impl Global for Settings {}
 
 const FONT: &str = "font";
 const FONT_SIZE: &str = "font_size";
+const HIGH_CONTRAST: &str = "high_contrast";
 
 /// `$XDG_CONFIG_HOME/grackle/config.toml`
 pub fn path() -> Option<PathBuf> {
@@ -261,6 +286,15 @@ mod tests {
             fs::write(&real, format!("font = 1\nfont_size = {bad}\n")).unwrap();
             assert_eq!((open().font, open().take_problem()), (Font::default(), None));
         }
+        // the contrast is on its own, and what isn't chosen isn't there
+        fs::write(&real, "font_size = 12\n").unwrap();
+        for (chosen, line) in [(Some(true), "high_contrast = true\n"), (Some(false), "high_contrast = false\n"), (None, "")] {
+            open().set_high_contrast(chosen);
+            assert_eq!((open().high_contrast, open().font.size), (chosen, Some(12.)));
+            assert_eq!(fs::read_to_string(&real).unwrap(), format!("font_size = 12\n{line}"));
+        }
+        fs::write(&real, "high_contrast = 1\n").unwrap();
+        assert_eq!(open().high_contrast, None);
         fs::remove_dir_all(&dir).unwrap();
     }
 

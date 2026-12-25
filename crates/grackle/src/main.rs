@@ -79,7 +79,9 @@ fn main() {
         let icon_theme = cx.global::<state::Store>().state().icon_theme.clone();
         icons::choose(&icon_theme, cx);
         let chosen = cx.global::<state::Store>().state().theme.clone();
-        let theme = theme::follow_system(&chosen, cx.global::<settings::Settings>().font.clone(), cx);
+        let settings = cx.global::<settings::Settings>();
+        let (font, high_contrast) = (settings.font.clone(), settings.high_contrast);
+        let theme = theme::follow_system(&chosen, font, high_contrast, cx);
         cx.spawn(async move |cx| {
             theme.await;
             let opened = cx.update(|cx| open_window(query, true, cx));
