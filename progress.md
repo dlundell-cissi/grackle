@@ -270,6 +270,15 @@ What has been done, oldest first. The newest step goes at the end.
    - With an older daemon the search still works, but accents count, and the status bar says why. An error would have stopped every search until the new one is installed.
    - What the status bar says in Everything isn't documented either. DIACRITICS is a guess, after CASE and REGEX.
 
+53. **An icon, and a package for Arch Linux.** Daniel made the new icon, a violet folder with an orange tab. It replaces the first one, a bird behind a magnifying glass.
+   - `packaging/` is now `dist/`, as Daniel suggested, and has everything that is installed beside the programs. The icon is there in six sizes and as SVG, in the folders of the icon theme `hicolor`, so that installing is only copying. The window has the same SVG in its own title bar.
+   - `scripts/build-arch-package.sh` builds one package, `grackle`, with the window and the daemon in `/usr/bin`. One and not two, because the window needs a daemon that is as new as itself.
+   - The version has the number of commits in it, so that pacman sees each new build as newer. A build with changes that aren't committed says `.changed`.
+   - CachyOS tells `makepkg` to build for the processor at hand. The package doesn't, since it would crash on an older one, and it has no paths of the one who built it.
+   - An upgrade restarts the daemon if it runs, through pacman's own hooks. A new installation doesn't start it, as is usual on Arch, but says how.
+   - The package warns about files from an installation by hand, because the system would go on using those. `docs/install.md` says how to change over.
+   - The menu entry was there since the beginning, but had to be installed by hand. It hasn't changed.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

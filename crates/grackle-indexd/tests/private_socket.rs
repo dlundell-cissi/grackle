@@ -45,7 +45,7 @@ impl Daemon {
         use std::os::unix::process::CommandExt;
         const NUMBERS: [(&str, i32); 5] =
             [("CAP_DAC_READ_SEARCH", 2), ("CAP_KILL", 5), ("CAP_SETGID", 6), ("CAP_SETUID", 7), ("CAP_SYS_ADMIN", 21)];
-        let unit = include_str!("../../../packaging/grackle-indexd.service");
+        let unit = include_str!("../../../dist/grackle-indexd.service");
         let line = unit.lines().find_map(|l| l.strip_prefix("CapabilityBoundingSet=")).unwrap();
         let number = |name: &str| NUMBERS.iter().find(|n| n.0 == name).unwrap_or_else(|| panic!("{name}")).1;
         let keep: Vec<i32> = line.split_whitespace().filter(|c| !less.contains(c)).map(number).collect();

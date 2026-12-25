@@ -1,0 +1,69 @@
+# Builds the folder it is in, also with changes that aren't committed.
+# Run scripts/build-arch-package.sh, which sets GRACKLE_SOURCE and calls makepkg.
+
+pkgname=grackle
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Slim file search that finds files by name as you type, with its search service"
+arch=('x86_64')
+url="https://github.com/dlundell-cissi/grackle"
+license=('MIT OR Apache-2.0')
+# gio, cp and rm do the work on files, and fontconfig says where the fonts are. The last three are loaded when the window starts, so ldd doesn't show them
+depends=('glibc' 'libgcc' 'glib2' 'coreutils' 'fontconfig' 'hicolor-icon-theme'
+         'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'systemd'
+         'vulkan-icd-loader' 'vulkan-driver' 'wayland')
+makedepends=('cargo' 'git')
+optdepends=('xdg-desktop-portal-impl: follow the colours and font of the desktop'
+            'xdg-terminal-exec: choose the terminal for Open in Terminal')
+backup=('etc/grackle/excludes')
+install=grackle.install
+# Cargo has its own link-time optimization, and strips the programs itself
+options=('!lto' '!debug')
+
+pkgver() {
+  cd "$GRACKLE_SOURCE"
+  local version changed=
+  version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+  # a package with changes that aren't in the commit says so
+  git diff --quiet HEAD -- crates dist Cargo.toml Cargo.lock || changed=.changed
+  echo "$version.r$(git rev-list --count HEAD).g$(git rev-parse --short=7 HEAD)$changed"
+}
+
+prepare() {
+  cd "$GRACKLE_SOURCE"
+  cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+  cd "$GRACKLE_SOURCE"
+  # CachyOS builds for the processor at hand; the package has to run on others too
+  export CFLAGS="${CFLAGS/-march=native/-march=x86-64 -mtune=generic}"
+  export CXXFLAGS="${CXXFLAGS/-march=native/-march=x86-64 -mtune=generic}"
+  RUSTFLAGS="${RUSTFLAGS/-C target-cpu=native/}"
+  # no paths of the one who builds in the programs
+  export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$GRACKLE_SOURCE=/grackle"
+  # makepkg empties $srcdir every time; here, the next build only compiles what is new
+  export CARGO_TARGET_DIR="$startdir/cargo"
+  cargo build --release --frozen -p grackle -p grackle-indexd
+}
+
+package() {
+  cd "$GRACKLE_SOURCE"
+  install -Dm755 -t "$pkgdir/usr/bin" "$startdir/cargo/release/grackle" "$startdir/cargo/release/grackle-indexd"
+
+  # the unit in dist/ is for an installation by hand, in /usr/local
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" dist/grackle-indexd.service
+  sed -i 's|^ExecStart=/usr/local/bin/|ExecStart=/usr/bin/|' "$pkgdir/usr/lib/systemd/system/grackle-indexd.service"
+  grep -qx 'ExecStart=/usr/bin/grackle-indexd' "$pkgdir/usr/lib/systemd/system/grackle-indexd.service"
+  install -Dm644 -t "$pkgdir/etc/grackle" dist/excludes
+
+  install -Dm644 -t "$pkgdir/usr/share/applications" dist/se.cissikatt.grackle.desktop
+  local icon
+  for icon in dist/icons/hicolor/*/apps/*; do
+    install -Dm644 "$icon" "$pkgdir/usr/share/${icon#dist/}"
+  done
+
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md dist/THIRD-PARTY-LICENSES.txt
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname/docs" docs/*.md
+}

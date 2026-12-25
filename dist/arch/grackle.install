@@ -1,0 +1,36 @@
+# what an installation by hand leaves behind would be used instead of the package
+_warn_old_copies() {
+  local file found=
+  for file in /etc/systemd/system/grackle-indexd.service /usr/local/bin/grackle-indexd /usr/local/bin/grackle; do
+    [ -e "$file" ] && found="$found $file"
+  done
+  if [ -n "$found" ]; then
+    echo "==> Files from an installation by hand are still used instead of this package:"
+    echo "      sudo rm$found"
+    echo "      sudo systemctl daemon-reload"
+    echo "      sudo systemctl restart grackle-indexd"
+  fi
+}
+
+post_install() {
+  echo "==> Grackle needs its search service. To start it, now and with the computer:"
+  echo "      sudo systemctl enable --now grackle-indexd"
+  echo "    Folders to leave out are in /etc/grackle/excludes."
+  _warn_old_copies
+}
+
+post_upgrade() {
+  # pacman's hooks restart it afterwards, once systemd has read the new unit; nothing happens if it isn't running
+  if systemctl is-active --quiet grackle-indexd.service 2>/dev/null; then
+    systemctl set-property --runtime grackle-indexd.service Markers=+needs-restart || :
+  fi
+  _warn_old_copies
+}
+
+pre_remove() {
+  systemctl disable --now grackle-indexd.service 2>/dev/null || :
+}
+
+post_remove() {
+  echo "==> The saved index, with the names of all files, is still in /var/lib/grackle."
+}

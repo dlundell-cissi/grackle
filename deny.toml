@@ -7,7 +7,7 @@ targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [licenses]
 # All of these are permissive. They ask for their notices in binary distributions, which is what
-# packaging/THIRD-PARTY-LICENSES.txt is for.
+# dist/THIRD-PARTY-LICENSES.txt is for.
 allow = [
     "MIT",
     "Apache-2.0",

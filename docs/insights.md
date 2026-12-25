@@ -53,6 +53,14 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **Any look at a network share can hang for good**, `lstat` and `canonicalize` too, and the thread with it. `links.rs` reads the mounts first and stops at a share. A share that hangs can be made without root: `unshare --user --map-root-user --mount`, and a FUSE mount that nobody answers.
 - **A link can lead to a folder that it is in**, such as `loop -> ..`. The typed path then starts with the real one, and rows that are already under the typed path must stay as they are.
 
+## Installing
+
+- **Files from an installation by hand win over a package's.** systemd takes a unit in `/etc/systemd/system` before the one in `/usr/lib/systemd/system`, and `/usr/local/bin` comes before `/usr/bin`. The old daemon goes on running, and nothing says so. That is why the package looks for them.
+- **On Wayland a window has no icon of its own.** The desktop takes its `app_id`, looks for a `.desktop` file with that name, and shows the icon named there. With `cargo run` and nothing installed, KDE shows Wayland's icon.
+- **`makepkg` on CachyOS builds with `-march=native` and `target-cpu=native`**, and still calls the package `x86_64`. The PKGBUILD takes both out.
+- **`makepkg` writes the version into its PKGBUILD**, so the script gives it a copy, or git would see a change after every build.
+- **A daemon can't be restarted in the package's own script** `post_upgrade`: systemd reads the new unit only afterwards, in a hook of pacman's. The script marks the daemon with `needs-restart` instead, and a later hook restarts it.
+
 ## Trying it out
 
 - **`cargo test` and `cargo clippy` don't rebuild the program.** Run `cargo build --workspace` before trying the window, or an old one is tested.

@@ -14,8 +14,8 @@ Grackle's daemon and index are derived from **Kestrel**, https://github.com/Stol
 |---|---|
 | `crates/grackle-index/` | `crates/kestrel-index/` |
 | `crates/grackle-indexd/`, except `tests/` | `crates/kestrel-indexd/` |
-| `packaging/grackle-indexd.service` | `packaging/kestrel-indexd.service` |
-| `packaging/excludes` | `packaging/excludes` |
+| `dist/grackle-indexd.service` | `packaging/kestrel-indexd.service` |
+| `dist/excludes` | `packaging/excludes` |
 | `scripts/third-party-licenses.py` | the same path |
 
 Every file of these that was changed says "Modified for Grackle, 2026" at the top. `git log --follow` shows its history in Kestrel, and [DIVERGENCE.md](DIVERGENCE.md) lists the changes. `Cargo.toml` files are included; `Cargo.lock` is generated.
@@ -82,7 +82,7 @@ Icon themes that are installed on the computer are only read, and are not part o
 
 ## Libraries in the binaries
 
-No library is bundled in this repository's files. The compiled programs contain Rust crates from crates.io. [packaging/THIRD-PARTY-LICENSES.txt](packaging/THIRD-PARTY-LICENSES.txt) has the licence texts of all of them, and has to accompany the binaries if they are given to others. Write it again after a change of dependencies: `python3 scripts/third-party-licenses.py`.
+No library is bundled in this repository's files. The compiled programs contain Rust crates from crates.io. [dist/THIRD-PARTY-LICENSES.txt](dist/THIRD-PARTY-LICENSES.txt) has the licence texts of all of them, and has to accompany the binaries if they are given to others. Write it again after a change of dependencies: `python3 scripts/third-party-licenses.py`.
 
 `deny.toml` lists the licences that are accepted; `cargo deny check` checks them. Worth knowing:
 

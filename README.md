@@ -211,27 +211,27 @@ A right click on a result opens the menu for files. "Copy" and "Cut" put the fil
 
 ## Installing
 
-First install the daemon: [docs/install.md](docs/install.md). Then this puts Grackle in the application menu, for your user only:
+On Arch Linux and systems based on it, this builds a package with the window, its menu entry and icon, and the daemon:
 
 ```sh
-cargo install --locked --path crates/grackle
-install -Dm644 crates/grackle/data/se.cissikatt.grackle.desktop -t ~/.local/share/applications
-install -Dm644 crates/grackle/data/se.cissikatt.grackle.svg -t ~/.local/share/icons/hicolor/scalable/apps
+scripts/build-arch-package.sh
 ```
 
-`~/.cargo/bin` must be in the desktop session's `PATH`. The window's `app_id`, the `.desktop` file and the icon share the name `se.cissikatt.grackle`; the desktop needs that to show the icon.
+[docs/install.md](docs/install.md) says how to install it, how to start the daemon, and how to install Grackle by hand on other systems.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `crates/grackle/` | the window, with its icons and menu entry |
+| `crates/grackle/` | the window |
 | `crates/grackle-cli/` | a command-line client, not written yet |
 | `crates/grackle-indexd/` | the daemon |
 | `crates/grackle-index/` | the index, the query language and the message types |
-| `packaging/` | the daemon's systemd unit and excludes, and the licences of the libraries |
+| `dist/` | what is installed beside the programs: the icon in all sizes, the menu entry, the daemon's systemd unit and excludes, and the licences of the libraries |
+| `dist/arch/` | the Arch package |
+| `scripts/build-arch-package.sh` | builds the Arch package |
 | `docs/protocol.md` | how a client talks to the daemon |
-| `docs/install.md` | how to install the daemon |
+| `docs/install.md` | how to install Grackle |
 | `docs/shortcuts.md` | the keys, compared with Everything 1.5 |
 | `docs/preferences.md` | the preferences, with Everything's names for them |
 | `docs/insights.md` | what was learned about the desktops, GPUI and the libraries |

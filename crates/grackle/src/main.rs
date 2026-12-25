@@ -42,7 +42,7 @@ const ASSETS: [(&str, &[u8]); 9] = [
     ("search.svg", include_bytes!("../assets/search.svg")),
     ("check.svg", include_bytes!("../assets/check.svg")),
     ("down.svg", include_bytes!("../assets/down.svg")),
-    ("icon.svg", include_bytes!("../data/se.cissikatt.grackle.svg")),
+    ("icon.svg", include_bytes!("../../../dist/icons/hicolor/scalable/apps/se.cissikatt.grackle.svg")),
 ];
 
 impl AssetSource for Assets {
@@ -125,7 +125,7 @@ fn open_window(query: String, first: bool, cx: &mut App) -> Task<gpui_kit::Resul
             title: Some("Grackle".into()),
             ..Default::default()
         }),
-        // the desktop finds the icon through data/se.cissikatt.grackle.desktop, so the two must match
+        // the desktop finds the icon through dist/se.cissikatt.grackle.desktop, so the two must match
         app_id: Some("se.cissikatt.grackle".into()),
         ..Default::default()
     };
