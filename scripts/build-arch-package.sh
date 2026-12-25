@@ -12,10 +12,23 @@ cp "$root/dist/arch/PKGBUILD" "$root/dist/arch/grackle.install" "$work/"
 rm -f "$work"/grackle-*.pkg.tar*
 
 export GRACKLE_SOURCE=$root PKGDEST=$work
+# not in makepkg's own folder, which it empties every time: the next build only compiles what is new
+export CARGO_TARGET_DIR=$work/cargo
 unset BUILDDIR
 cd "$work"
 makepkg --force "$@"
 
+package=$(command ls "$work"/grackle-*.pkg.tar* | grep -v '\.sig$')
+echo
+if command -v namcap >/dev/null; then
+  echo "namcap looks for mistakes in the package:"
+  # what it finds is for a person to judge, so it doesn't stop the script
+  namcap "$work/PKGBUILD" "$package" || echo "Notice: namcap failed, so the package may not be fully checked." >&2
+else
+  echo "Notice: namcap isn't installed, so the package wasn't checked for mistakes." >&2
+  echo "To install it: sudo pacman -S namcap" >&2
+fi
+
 echo
 echo "To install it:"
-echo "  sudo pacman -U $(command ls "$work"/grackle-*.pkg.tar* | grep -v '\.sig$')"
+echo "  sudo pacman -U $package"

@@ -279,6 +279,9 @@ What has been done, oldest first. The newest step goes at the end.
    - The package warns about files from an installation by hand, because the system would go on using those. `docs/install.md` says how to change over.
    - The menu entry was there since the beginning, but had to be installed by hand. Daniel made its Swedish description shorter: "Sök efter filer".
 
+54. **The package is checked with `namcap`** after each build, if that is installed. Otherwise the script says that it is missing, and how to get it. Daniel asked for it. What `namcap` finds is only shown and doesn't stop the build, because some of its warnings are wrong: it says that seven dependencies may not be needed, but it can't see programs that Grackle runs, such as `gio`, or libraries that are loaded while it runs, such as Vulkan.
+   - It found two mistakes in the PKGBUILD, which are fixed: a file named through `$startdir`, and no maintainer.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

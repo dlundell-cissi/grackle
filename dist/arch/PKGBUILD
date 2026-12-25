@@ -1,5 +1,7 @@
+# Maintainer: Daniel Lundell
+
 # Builds the folder it is in, also with changes that aren't committed.
-# Run scripts/build-arch-package.sh, which sets GRACKLE_SOURCE and calls makepkg.
+# Run scripts/build-arch-package.sh, which sets GRACKLE_SOURCE and CARGO_TARGET_DIR and calls makepkg.
 
 pkgname=grackle
 pkgver=0.1.0
@@ -42,14 +44,12 @@ build() {
   RUSTFLAGS="${RUSTFLAGS/-C target-cpu=native/}"
   # no paths of the one who builds in the programs
   export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$GRACKLE_SOURCE=/grackle"
-  # makepkg empties $srcdir every time; here, the next build only compiles what is new
-  export CARGO_TARGET_DIR="$startdir/cargo"
   cargo build --release --frozen -p grackle -p grackle-indexd
 }
 
 package() {
   cd "$GRACKLE_SOURCE"
-  install -Dm755 -t "$pkgdir/usr/bin" "$startdir/cargo/release/grackle" "$startdir/cargo/release/grackle-indexd"
+  install -Dm755 -t "$pkgdir/usr/bin" "$CARGO_TARGET_DIR/release/grackle" "$CARGO_TARGET_DIR/release/grackle-indexd"
 
   # the unit in dist/ is for an installation by hand, in /usr/local
   install -Dm644 -t "$pkgdir/usr/lib/systemd/system" dist/grackle-indexd.service

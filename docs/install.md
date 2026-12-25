@@ -10,7 +10,7 @@ Grackle is a window, `grackle`, and a search daemon, `grackle-indexd`, which run
    scripts/build-arch-package.sh
    ```
 
-   It builds the folder as it is, also with changes that aren't committed; the version then ends in `.changed`. The package is in `target/release/arch/`. Arguments go to `makepkg`: with `-s` it installs what is missing for the build, and with `-i` it installs the package when it is done. It runs on any x86-64 processor, also if `makepkg.conf` says `native`.
+   It builds the folder as it is, also with changes that aren't committed; the version then ends in `.changed`. The package is in `target/release/arch/`. Arguments go to `makepkg`: with `-s` it installs what is missing for the build, and with `-i` it installs the package when it is done. If `namcap` is installed, the script then looks for mistakes in the package with it, and shows what it finds; otherwise it says that `namcap` is missing. It runs on any x86-64 processor, also if `makepkg.conf` says `native`.
 
 2. If Grackle was installed by hand before, [remove that](#from-an-installation-by-hand-to-the-package) first.
 
