@@ -169,6 +169,7 @@ What has been done, oldest first. The newest step goes at the end.
    - The filters differ only for a day that begins just when the clocks change at midnight, which `chrono` got wrong. When the clocks go back over midnight, it began the day an hour late. When they go forward over it, it took 1970 as the day's beginning. Python's `zoneinfo` agrees with the new code in the first case, and a test covers the second. In Sweden the only such day was in 1916.
    - `jiff` ends with the year 9999, so the window shows no date for a file from after that. The filters still take `dm:9999-12-31`.
    - After a change of the computer's time zone, it can take 5 minutes until running programs notice.
+35. **Newer `libc`, `rustix` and `toml`**: 0.2.192, 1.1.7 and 1.2.3, with the small crates that `toml` consists of. All other crates were checked too, and none needs replacing. `ashpd` and `x11rb` stay at 0.13 until GPUI moves to 0.14, because Grackle uses the same versions as GPUI.
 
 ## Later
 
