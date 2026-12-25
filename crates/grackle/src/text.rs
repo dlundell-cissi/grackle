@@ -1,6 +1,7 @@
 //! Turning hits into display text.
 
-use chrono::{Local, TimeZone};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use std::ops::Range;
 use std::path::Path;
 
@@ -101,10 +102,8 @@ pub fn date(seconds: i64) -> String {
     if seconds == 0 {
         return String::new();
     }
-    Local
-        .timestamp_opt(seconds, 0)
-        .single()
-        .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
+    Timestamp::from_second(seconds)
+        .map(|t| t.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
 }
 
@@ -191,6 +190,15 @@ mod tests {
         assert_eq!(split_path("/home/me/a.txt"), ("a.txt", "/home/me"));
         assert_eq!(split_path("/home"), ("home", "/"));
         assert_eq!(split_path("/"), ("/", ""));
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(date(0), "");
+        // the time zone is the computer's, so only what is the same in all of them
+        assert_eq!(date(1_798_200_000).len(), "2026-12-25 13:00".len());
+        assert!(date(1_798_200_000).starts_with("2026-12-2"));
+        assert_eq!(date(i64::MAX), "");
     }
 
     #[test]

@@ -34,9 +34,6 @@ exceptions = [
 
 [advisories]
 yanked = "warn"
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, but has no known fault; replacing it is a change of its own" },
-]
 
 [bans]
 # GPUI brings several versions of the same crates

@@ -162,8 +162,15 @@ What has been done, oldest first. The newest step goes at the end.
    - The choice is in `state.toml`. The dialog doesn't dim the window, so that one sees the theme.
    - Tried in nested sessions, KDE on X11 and GNOME on Wayland.
 
+## 2026-12-25
+
+34. **`jiff` instead of `chrono`**, which is no longer maintained. The exception for it in `deny.toml` is gone. `gpui-kit` already uses the same version of `jiff`.
+   - The date filters in the daemon and the dates in the window's columns work as before. Old and new code were compared in 524 time zones, with 98 million filters and 8 million dates to show.
+   - The filters differ only for a day that begins just when the clocks change at midnight, which `chrono` got wrong. When the clocks go back over midnight, it began the day an hour late. When they go forward over it, it took 1970 as the day's beginning. Python's `zoneinfo` agrees with the new code in the first case, and a test covers the second. In Sweden the only such day was in 1916.
+   - `jiff` ends with the year 9999, so the window shows no date for a file from after that. The filters still take `dm:9999-12-31`.
+   - After a change of the computer's time zone, it can take 5 minutes until running programs notice.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.
-- `chrono` is no longer maintained; `cargo deny` has an exception for it.
 - A Preferences dialog, for what is in `src/settings.rs` now.

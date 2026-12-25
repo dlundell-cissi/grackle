@@ -29,6 +29,7 @@ The systemd unit is otherwise the same, with all of its hardening. Only `TasksMa
 ## Other changes
 
 - The unused dependency `serde_json` is gone from `grackle-index`.
+- `jiff` instead of `chrono`, which is no longer maintained, for the date filters (`query.rs`). Days that begin just when the clocks change at midnight now have the right limits.
 - `serde_json` is at 1.0.157, because of three security advisories for 1.0.154.
 - `crates/grackle-indexd/tests/` is new: it runs the real daemon without root.
 

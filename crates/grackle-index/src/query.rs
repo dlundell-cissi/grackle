@@ -14,7 +14,9 @@
 //! `dm:today|yesterday|thisweek|thismonth|thisyear|last<N><day|week|month|year>s|2026|2026-10|2026-10-25`.
 
 use crate::{Index, Kind};
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
+use jiff::civil::Date;
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::{ToSpan, ZonedDateTime};
 use memchr::memmem::Finder;
 use regex::bytes::{Regex, RegexBuilder};
 
@@ -615,35 +617,41 @@ fn size_value(s: &str) -> Option<i64> {
     Some((n * unit as f64) as i64)
 }
 
-fn midnight(d: NaiveDate) -> i64 {
-    Local
-        .from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap())
-        .earliest()
-        .map_or(0, |t| t.timestamp())
+/// The start of a day in seconds, where the clock skips midnight the first moment after it. Counted
+/// without a `Timestamp`, because those end two days before the last date.
+fn midnight(d: Date, tz: &TimeZone) -> i64 {
+    let offset = match tz.to_ambiguous_timestamp(d.at(0, 0, 0, 0)).offset() {
+        AmbiguousOffset::Unambiguous { offset } => offset,
+        AmbiguousOffset::Gap { before, .. } | AmbiguousOffset::Fold { before, .. } => before,
+    };
+    d.duration_since(Date::constant(1970, 1, 1)).as_secs() - i64::from(offset.seconds())
 }
 
 fn date(v: &str) -> Option<(i64, i64)> {
-    let now = Local::now();
-    let today = now.date_naive();
-    let day = Duration::days(1);
-    let month_start = |y: i32, m: u32| NaiveDate::from_ymd_opt(y, m, 1);
-    let next_month = |y: i32, m: u32| if m == 12 { month_start(y + 1, 1) } else { month_start(y, m + 1) };
+    date_at(v, &ZonedDateTime::now())
+}
+
+fn date_at(v: &str, now: &ZonedDateTime) -> Option<(i64, i64)> {
+    let today = now.date();
+    let tz = now.time_zone();
+    // from the start of the first day to the end of the last; jiff has no day after 9999-12-31
+    let span = |first: Date, last: Date| {
+        let end = last.tomorrow().map_or_else(|_| midnight(last, tz) + 86_400, |d| midnight(d, tz));
+        (midnight(first, tz), end)
+    };
     let v = v.to_ascii_lowercase();
     Some(match v.as_str() {
-        "today" => (midnight(today), midnight(today + day)),
-        "yesterday" => (midnight(today - day), midnight(today)),
-        "thisweek" => {
-            let mon = today - Duration::days(today.weekday().num_days_from_monday() as i64);
-            (midnight(mon), midnight(mon + Duration::days(7)))
+        "today" => span(today, today),
+        "yesterday" => {
+            let d = today.yesterday().ok()?;
+            span(d, d)
         }
-        "thismonth" => (
-            midnight(month_start(today.year(), today.month())?),
-            midnight(next_month(today.year(), today.month())?),
-        ),
-        "thisyear" => (
-            midnight(NaiveDate::from_ymd_opt(today.year(), 1, 1)?),
-            midnight(NaiveDate::from_ymd_opt(today.year() + 1, 1, 1)?),
-        ),
+        "thisweek" => {
+            let mon = today.checked_sub(i64::from(today.weekday().to_monday_zero_offset()).days()).ok()?;
+            span(mon, mon.saturating_add(6.days()))
+        }
+        "thismonth" => span(today.first_of_month(), today.last_of_month()),
+        "thisyear" => span(today.first_of_year(), today.last_of_year()),
         v if v.starts_with("last") => {
             let r = &v[4..];
             let split = r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len());
@@ -655,21 +663,24 @@ fn date(v: &str) -> Option<(i64, i64)> {
                 "year" => 365,
                 _ => return None,
             };
-            (now.timestamp().saturating_sub(n.saturating_mul(days * 86_400)), i64::MAX)
+            (now.timestamp().as_second().saturating_sub(n.saturating_mul(days * 86_400)), i64::MAX)
         }
         v => {
             let p: Vec<&str> = v.split('-').collect();
-            // chrono panics on the day after its last one, in the year 262142
-            let y: i32 = p.first()?.parse().ok().filter(|y| (0..=9999).contains(y))?;
+            // years are 0 to 9999: a minus sign is a separator here, and jiff refuses later ones
+            let y: i16 = p.first()?.parse().ok()?;
             match p.len() {
-                1 => (midnight(NaiveDate::from_ymd_opt(y, 1, 1)?), midnight(NaiveDate::from_ymd_opt(y + 1, 1, 1)?)),
+                1 => {
+                    let d = Date::new(y, 1, 1).ok()?;
+                    span(d, d.last_of_year())
+                }
                 2 => {
-                    let m: u32 = p[1].parse().ok()?;
-                    (midnight(month_start(y, m)?), midnight(next_month(y, m)?))
+                    let d = Date::new(y, p[1].parse().ok()?, 1).ok()?;
+                    span(d, d.last_of_month())
                 }
                 3 => {
-                    let d = NaiveDate::from_ymd_opt(y, p[1].parse().ok()?, p[2].parse().ok()?)?;
-                    (midnight(d), midnight(d + day))
+                    let d = Date::new(y, p[1].parse().ok()?, p[2].parse().ok()?).ok()?;
+                    span(d, d)
                 }
                 _ => return None,
             }
@@ -707,7 +718,7 @@ mod tests {
     use crate::{NO_PARENT, Order, Sort};
 
     fn fixture() -> Index {
-        let now = Local::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let mut ix = Index::default();
         let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
         let home = ix.push(root, b"home", Kind::Dir, 0, 0, 0o755, 0, 0);
@@ -830,6 +841,35 @@ mod tests {
     }
 
     #[test]
+    fn dates() {
+        // Friday; Stockholm is at +01:00 in winter and +02:00 in summer
+        let at = |now: &str, v: &str| date_at(v, &now.parse().unwrap());
+        let sthlm = |v: &str| at("2026-12-25T10:00[Europe/Stockholm]", v);
+        let day = 86_400;
+        let today = 1_798_153_200; // 2026-12-25 00:00 +01:00
+        assert_eq!(sthlm("today"), Some((today, today + day)));
+        assert_eq!(sthlm("Yesterday"), Some((today - day, today)));
+        assert_eq!(sthlm("thisweek"), Some((today - 4 * day, today + 3 * day)));
+        assert_eq!(sthlm("thismonth"), Some((today - 24 * day, today + 7 * day)));
+        assert_eq!(sthlm("thisyear"), Some((today - 358 * day, today + 7 * day)));
+        assert_eq!(sthlm("2026"), sthlm("thisyear"));
+        assert_eq!(sthlm("2026-12"), sthlm("thismonth"));
+        assert_eq!(sthlm("2026-12-25"), sthlm("today"));
+        assert_eq!(sthlm("last2weeks"), Some((today + 10 * 3600 - 14 * day, i64::MAX)));
+        let hours = |r: Option<(i64, i64)>| r.map(|(a, b)| (b - a) / 3600);
+        assert_eq!(hours(sthlm("2026-03-29")), Some(23), "summer time begins");
+        assert_eq!(hours(sthlm("2026-10-25")), Some(25), "summer time ends");
+        assert_eq!(hours(sthlm("2024-02")), Some(29 * 24));
+        assert_eq!(hours(sthlm("9999-12-31")), Some(24), "the last day there is");
+        assert_eq!(sthlm("9999").unwrap().1, 253_402_297_200);
+        // in Beirut, summer time begins at midnight, so the day begins at 01:00
+        assert_eq!(at("2026-03-29T12:00[Asia/Beirut]", "today"), Some((1_774_735_200, 1_774_818_000)));
+        for v in ["2026-02-29", "2026-13", "2026-00", "10000", "-1", "2026-1-1-1", "lastfortnight", ""] {
+            assert_eq!(sthlm(v), None, "{v}");
+        }
+    }
+
+    #[test]
     fn dupes_depth_empty() {
         let mut ix = Index::default();
         let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
@@ -866,7 +906,7 @@ mod tests {
         let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
         let c = ix.push(root, "Écoles CAFÉ.txt".as_bytes(), Kind::File, 1, 0, 0o644, 0, 0);
         ix.push(root, "straße.md".as_bytes(), Kind::File, 1, 0, 0o644, 0, 0);
-        let now = Local::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         ix.entries[c as usize].btime = now;
         ix.entries[c as usize].atime = now;
         let n = |q: &str| names(&ix, q);
@@ -896,7 +936,7 @@ mod tests {
 
     #[test]
     fn typed_types_rank_first() {
-        let now = Local::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let mut ix = Index::default();
         let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
         for n in ["a.iso.xml", "b.iso", "Budget.XLSX", "excel tips.txt", "password.txt", "report.docx", "z.iso"] {
