@@ -1,6 +1,7 @@
 //! The columns of the results: which there are, which are shown, and what the daemon can't tell about
 //! a file.
 
+use crate::theme::Sizes;
 use grackle_index::Sort;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -108,10 +109,11 @@ impl Widths {
 
     /// The widths of `columns` in a window that has `room` for them. Only which columns are shown
     /// decides them, never what is in them.
-    pub fn fit(&self, columns: &[Column], room: f32) -> Vec<f32> {
+    pub fn fit(&self, columns: &[Column], room: f32, sizes: Sizes) -> Vec<f32> {
+        let usual = |c: &Column| c.width().map(|w| sizes.wide(w));
         let free = columns.iter().filter(|c| self.get(**c).is_none());
         let shares = free.clone().filter(|c| c.width().is_none()).count() as f32;
-        let others: f32 = free.filter_map(|c| c.width()).sum();
+        let others: f32 = free.filter_map(usual).sum();
         let left = room - columns.iter().filter_map(|c| self.get(*c)).sum::<f32>();
         // when it gets too little for all, the others shrink
         let scale = if others > 0. {
@@ -120,7 +122,7 @@ impl Widths {
             1.
         };
         let share = ((left - others * scale) / shares.max(1.)).max(MIN_SHARE);
-        let width = |c: &Column| self.get(*c).or(c.width().map(|w| w * scale)).unwrap_or(share);
+        let width = |c: &Column| self.get(*c).or(usual(c).map(|w| w * scale)).unwrap_or(share);
         columns.iter().map(width).collect()
     }
 }
@@ -205,16 +207,18 @@ mod tests {
     #[test]
     fn widths() {
         use Column::*;
+        let normal = Sizes { text: 14. };
         let mut own = Widths::default();
         let columns = [Name, Path, Size, Modified];
-        assert_eq!(own.fit(&columns, 870.), [300., 300., 120., 150.]);
-        assert_eq!(own.fit(&columns, 335.), [100., 100., 60., 75.]);
-        assert_eq!(own.fit(&columns, 10.), [100., 100., 48., 60.], "the window scrolls sideways");
+        assert_eq!(own.fit(&columns, 870., normal), [300., 300., 120., 150.]);
+        assert_eq!(own.fit(&columns, 335., normal), [100., 100., 60., 75.]);
+        assert_eq!(own.fit(&columns, 10., normal), [100., 100., 48., 60.], "the window scrolls sideways");
+        assert_eq!(own.fit(&columns, 1140., Sizes { text: 28. }), [300., 300., 240., 300.]);
         own.set(Name, Some(500.));
-        assert_eq!(own.fit(&columns, 870.), [500., 100., 120., 150.]);
+        assert_eq!(own.fit(&columns, 870., normal), [500., 100., 120., 150.]);
         own.set(Path, Some(50.));
-        assert_eq!(own.fit(&columns, 1000.), [500., 50., 120., 150.], "nothing fills the window");
-        assert_eq!(own.fit(&[Name], 1000.), [500.]);
+        assert_eq!(own.fit(&columns, 1000., normal), [500., 50., 120., 150.], "nothing fills the window");
+        assert_eq!(own.fit(&[Name], 1000., normal), [500.]);
     }
 
     #[test]

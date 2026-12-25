@@ -7,7 +7,7 @@
 use crate::columns::{Column, Columns};
 use crate::files::{self, Program, Script};
 use crate::input::Edit;
-use crate::theme;
+use crate::theme::{self, Sizes};
 use gpui_kit::{
     Action, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseMoveEvent, Pixels, Point,
     SharedString, Size, Stateful, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions, div,
@@ -309,9 +309,9 @@ impl Focusable for Menu {
 /// GPUI has no popups; then draw the menu inside the window.
 pub fn open_popup(menu: Entity<Menu>, parent: AnyWindowHandle, cx: &mut App) -> Task<gpui_kit::Result<WindowHandle<Menu>>> {
     let margin = point(px(MARGIN), px(MARGIN));
-    let (at, panel) = menu.update(cx, |menu, _| {
+    let (at, panel) = menu.update(cx, |menu, cx| {
         menu.in_popup = true;
-        (menu.at, panel_size(&menu.levels[0].entries, 0))
+        (menu.at, panel_size(&menu.levels[0].entries, 0, theme::sizes(cx)))
     });
     let options = popup_options(
         panel,
@@ -516,6 +516,7 @@ impl Menu {
     }
 
     fn open_submenu_popup(&mut self, level: usize, cx: &mut Context<Self>) {
+        let sizes = theme::sizes(cx);
         let above = &self.levels[level - 1];
         let Some(parent) = above.popup.map(AnyWindowHandle::from).or(self.popup) else {
             return;
@@ -525,11 +526,14 @@ impl Menu {
         // `anchor_rect` is narrower than the panel, so that the margins of the two overlap
         let x = MARGIN + MARGIN + OVERLAP;
         let anchor_rect = Bounds::new(
-            point(px(x), item_top(&above.entries, *item)),
-            size(panel_size(&above.entries, level - 1).width - px(2. * (MARGIN + OVERLAP)), px(ITEM_H)),
+            point(px(x), item_top(&above.entries, *item, sizes)),
+            size(
+                panel_size(&above.entries, level - 1, sizes).width - px(2. * (MARGIN + OVERLAP)),
+                px(sizes.high(ITEM_H)),
+            ),
         );
         let options = popup_options(
-            panel_size(entries, level),
+            panel_size(entries, level, sizes),
             PopupOptions {
                 parent,
                 anchor_rect,
@@ -627,7 +631,7 @@ impl Menu {
         div()
             .id(ix)
             .flex_none()
-            .h(px(ITEM_H))
+            .h(px(theme::sizes(cx).high(ITEM_H)))
             .mx(px(4.))
             .px(px(10.))
             .rounded(px(4.))
@@ -688,16 +692,17 @@ impl Menu {
         if self.hidden {
             return Vec::new();
         }
+        let sizes = theme::sizes(cx);
         if self.in_popup {
-            let bounds = Bounds::new(point(px(MARGIN), px(MARGIN)), panel_size(&self.levels[0].entries, 0));
+            let bounds = Bounds::new(point(px(MARGIN), px(MARGIN)), panel_size(&self.levels[0].entries, 0, sizes));
             return vec![self.render_panel(0, bounds, cx)];
         }
         let area = crate::frame::area(window);
-        let mut bounds = place(self.at, panel_size(&self.levels[0].entries, 0), area);
+        let mut bounds = place(self.at, panel_size(&self.levels[0].entries, 0, sizes), area);
         let mut panels = vec![self.render_panel(0, bounds, cx)];
         for level in 1..self.levels.len() {
-            let y = bounds.top() + item_top(&self.levels[level - 1].entries, self.levels[level].parent);
-            bounds = place_beside(bounds, y, panel_size(&self.levels[level].entries, level), area);
+            let y = bounds.top() + item_top(&self.levels[level - 1].entries, self.levels[level].parent, sizes);
+            bounds = place_beside(bounds, y, panel_size(&self.levels[level].entries, level, sizes), area);
             panels.push(self.render_panel(level, bounds, cx));
         }
         panels
@@ -736,7 +741,7 @@ impl Render for SubmenuView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = self.menu.update(cx, |menu, cx| {
             let level = menu.levels.get(self.level).filter(|l| l.id == self.id && !menu.hidden)?;
-            let bounds = Bounds::new(point(px(MARGIN), px(MARGIN)), panel_size(&level.entries, self.level));
+            let bounds = Bounds::new(point(px(MARGIN), px(MARGIN)), panel_size(&level.entries, self.level, theme::sizes(cx)));
             Some(menu.render_panel(self.level, bounds, cx))
         });
         theme::text(div(), cx).size_full().relative().children(panel)
@@ -753,18 +758,19 @@ fn next(entries: &[Entry], active: Option<usize>, forward: bool) -> usize {
         .unwrap_or(start)
 }
 
-fn height(entries: &[Entry]) -> f32 {
-    entries.iter().map(|e| if matches!(e, Separator) { SEPARATOR_H } else { ITEM_H }).sum()
+fn height(entries: &[Entry], sizes: Sizes) -> f32 {
+    let height = |e: &Entry| if matches!(e, Separator) { SEPARATOR_H } else { sizes.high(ITEM_H) };
+    entries.iter().map(height).sum()
 }
 
-fn panel_size(entries: &[Entry], level: usize) -> Size<Pixels> {
+fn panel_size(entries: &[Entry], level: usize, sizes: Sizes) -> Size<Pixels> {
     let width = if level == 0 { WIDTH } else { SUBMENU_WIDTH };
-    size(px(width), px((height(entries) + 2. * PADDING).min(MAX_HEIGHT)))
+    size(px(sizes.wide(width)), px((height(entries, sizes) + 2. * PADDING).min(MAX_HEIGHT)))
 }
 
 /// Where a submenu's panel starts for its first item to be beside item `ix`, from the panel's top.
-fn item_top(entries: &[Entry], ix: usize) -> Pixels {
-    px(height(&entries[..ix]))
+fn item_top(entries: &[Entry], ix: usize, sizes: Sizes) -> Pixels {
+    px(height(&entries[..ix], sizes))
 }
 
 /// Beside `menu`, on the right if there is room, and no lower than fits.
@@ -803,7 +809,7 @@ mod tests {
     #[test]
     fn stays_in_the_window() {
         let area = Bounds::new(point(px(4.), px(4.)), size(px(900.), px(600.)));
-        let menu = panel_size(&main_entries(Vec::new()), 0);
+        let menu = panel_size(&main_entries(Vec::new()), 0, Sizes { text: 14. });
         for (x, y) in [(5., 5.), (450., 300.), (900., 600.), (5., 600.), (900., 5.)] {
             let at = point(px(x), px(y));
             let m = place(at, menu, area);

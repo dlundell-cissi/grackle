@@ -170,6 +170,13 @@ What has been done, oldest first. The newest step goes at the end.
    - `jiff` ends with the year 9999, so the window shows no date for a file from after that. The filters still take `dm:9999-12-31`.
    - After a change of the computer's time zone, it can take 5 minutes until running programs notice.
 35. **Newer `libc`, `rustix` and `toml`**: 0.2.192, 1.1.7 and 1.2.3, with the small crates that `toml` consists of. All other crates were checked too, and none needs replacing. `ashpd` and `x11rb` stay at 0.13 until GPUI moves to 0.14, because Grackle uses the same versions as GPUI.
+36. **The desktop's font size, and a dialog for the font** (`theme.rs`, `font_picker.rs`, `settings.rs`).
+   - Only the family of the desktop's font was used; the size was always 14 pixels. Now the size comes from the desktop too, and changes live. The usual 11 points are 14.7 pixels, so the text is a little larger than before. GNOME's Large Text counts as well.
+   - Rows, icons, headers, menus, the bars and the usual widths of the columns grow with the font (`Sizes`). The letters stay between 8 and 32 pixels, or the title bar would be too low for them.
+   - Alt+F opens the dialog, which works like the one for themes. The first row of both lists is System, the default.
+   - The font is the first thing in a settings file, `$XDG_CONFIG_HOME/grackle/config.toml`. It is TOML, like `state.toml`; the names `font` and `font_size` are those of Everything 1.5. What is System isn't in the file. Everything counts pixels; Grackle counts points, because the desktops do. Saving changes only these two and keeps comments (`toml_edit`, which was in the build already), and a link to a file elsewhere stays a link.
+   - A `config.toml` with a mistake is renamed to `config.broken.toml`, as with the state, and Grackle starts with the defaults. An older broken file isn't replaced; the new one gets a number, because the user wrote it. gpui-kit's alert dialog tells what is wrong, in which line, and the new name. A value that can't be used, such as a size of -3, only gets its default and a line in the log.
+   - Tried in nested sessions, KDE on X11 and GNOME on Wayland, with a small settings portal in place of the desktop's own.
 
 ## Later
 

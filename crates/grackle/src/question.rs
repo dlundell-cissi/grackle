@@ -1,5 +1,6 @@
-//! What Grackle asks before it does something that can't be taken back.
+//! What Grackle asks before it does something that can't be taken back, and what it has to tell.
 
+use crate::settings::{Problem, Settings};
 use crate::text;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -68,6 +69,21 @@ impl Question {
         });
         on_yes.focus(window, cx);
     }
+}
+
+/// Tell about a problem with the settings file, if there is one.
+pub fn tell_problem(window: &mut Window, cx: &mut App) {
+    let Some(Problem { title, detail }) = cx.global_mut::<Settings>().take_problem() else {
+        return;
+    };
+    let detail = SharedString::from(text::printable(&detail));
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        dialog.centered().title(title).description(detail.clone()).on_ok(|_, window, cx| {
+            // the dialog would only give the focus back after a while
+            window.close_dialog(cx);
+            false
+        })
+    });
 }
 
 #[cfg(test)]

@@ -64,6 +64,9 @@ pub fn names() -> Vec<SharedString> {
 const GNOME: (&str, &str) = ("org.gnome.desktop.interface", "font-name");
 const KDE: (&str, &str) = ("org.kde.kdeglobals.General", "font");
 
+/// GNOME's "Large Text" and its finer steps.
+const GNOME_SCALE: (&str, &str) = ("org.gnome.desktop.interface", "text-scaling-factor");
+
 /// What the desktop asks for. The default is what to use without a portal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct System {
@@ -71,6 +74,8 @@ pub struct System {
     pub accent: Rgba,
     /// As the desktop writes it, with size and style: "Inter 11", or "Inter,11,-1,5,…" on KDE.
     pub font: Option<String>,
+    /// Makes all text larger, whatever its size in points.
+    pub text_scale: f32,
 }
 
 impl Default for System {
@@ -79,6 +84,7 @@ impl Default for System {
             dark: true,
             accent: rgb(DEFAULT_ACCENT),
             font: None,
+            text_scale: 1.,
         }
     }
 }
@@ -271,9 +277,55 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     }
 }
 
+/// The font that the user chose. What is None is as in the desktop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Font {
+    pub family: Option<String>,
+    /// In points.
+    pub size: Option<f32>,
+}
+
+/// In points, where the desktop doesn't say. It makes the text 14 pixels high.
+const DEFAULT_SIZE: f32 = 10.5;
+/// In pixels. With larger letters the title bar and the smallest window get too small.
+const TEXT_RANGE: std::ops::RangeInclusive<f32> = 8. ..=32.;
+
+/// How large things are with the font in use.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sizes {
+    /// The size of the font in pixels.
+    pub text: f32,
+}
+
+impl Sizes {
+    fn new(points: f32, scale: f32) -> Sizes {
+        let text = points * scale * 96. / 72.;
+        Sizes {
+            text: text.clamp(*TEXT_RANGE.start(), *TEXT_RANGE.end()),
+        }
+    }
+
+    pub fn line(self) -> f32 {
+        (self.text * 10. / 7.).round()
+    }
+
+    /// The height of something with one line of text, from its height with a font of 14 pixels.
+    pub fn high(self, height: f32) -> f32 {
+        height + self.line() - 20.
+    }
+
+    /// The width of something with text, from its width with a font of 14 pixels.
+    pub fn wide(self, width: f32) -> f32 {
+        (width * self.text / 14.).round()
+    }
+}
+
 pub struct Theme {
     pub colors: Colors,
     pub font: SharedString,
+    pub sizes: Sizes,
+    /// What `font` and `sizes` are made from, together with `system`.
+    chosen: Font,
     /// One of `names`.
     name: SharedString,
     system: System,
@@ -287,8 +339,32 @@ pub fn colors(cx: &App) -> Colors {
 
 /// The text style of a window's outermost element.
 pub fn text(d: Div, cx: &App) -> Div {
-    let Theme { colors, font, .. } = cx.global();
-    d.text_color(colors.text).font_family(font.clone()).text_size(px(14.)).line_height(px(20.))
+    let Theme { colors, font, sizes, .. } = cx.global();
+    d.text_color(colors.text)
+        .font_family(font.clone())
+        .text_size(px(sizes.text))
+        .line_height(px(sizes.line()))
+}
+
+pub fn sizes(cx: &App) -> Sizes {
+    cx.global::<Theme>().sizes
+}
+
+/// The font that the user chose, also if it isn't installed.
+pub fn font(cx: &App) -> Font {
+    cx.global::<Theme>().chosen.clone()
+}
+
+/// The desktop's font and its size in points.
+pub fn system_font(cx: &App) -> (SharedString, f32) {
+    let system = &cx.global::<Theme>().system;
+    (ui_font(system.font.as_deref(), &cx.text_system().all_font_names()), system.points())
+}
+
+/// Restyle the open windows with another font.
+pub fn choose_font(font: Font, cx: &mut App) {
+    let Theme { name, system, .. } = cx.global();
+    restyle(name.clone(), font, system.clone(), cx);
 }
 
 /// The name of the theme in use.
@@ -298,18 +374,20 @@ pub fn current(cx: &App) -> SharedString {
 
 /// Restyle the open windows as the desktop asks, and keep the chosen theme.
 pub fn apply(system: &System, cx: &mut App) {
-    let name = cx.try_global::<Theme>().map_or(SYSTEM.into(), |t| t.name.clone());
-    restyle(name, system.clone(), cx);
+    let now = cx.try_global::<Theme>().map(|t| (t.name.clone(), t.chosen.clone()));
+    let (name, font) = now.unwrap_or((SYSTEM.into(), Font::default()));
+    restyle(name, font, system.clone(), cx);
 }
 
 /// Restyle the open windows with a theme from `names`. One that isn't there any more becomes System.
 pub fn choose(name: &str, cx: &mut App) {
-    let system = cx.global::<Theme>().system.clone();
+    let Theme { system, chosen, .. } = cx.global();
+    let (system, font) = (system.clone(), chosen.clone());
     let name = names().into_iter().find(|n| n == name).unwrap_or(SYSTEM.into());
-    restyle(name, system, cx);
+    restyle(name, font, system, cx);
 }
 
-fn restyle(name: SharedString, system: System, cx: &mut App) {
+fn restyle(name: SharedString, chosen: Font, system: System, cx: &mut App) {
     let installed = cx.text_system().all_font_names();
     let own = THEMES.with(|themes| themes.iter().find(|t| name != SYSTEM && t.name == name).cloned());
     let config = own.unwrap_or_else(|| {
@@ -332,7 +410,13 @@ fn restyle(name: SharedString, system: System, cx: &mut App) {
         } else {
             Colors::of_theme(kit::Theme::global(cx))
         },
-        font: ui_font(system.font.as_deref(), &installed),
+        font: chosen
+            .family
+            .as_deref()
+            .and_then(|family| find_font(family, &installed))
+            .map_or_else(|| ui_font(system.font.as_deref(), &installed), SharedString::from),
+        sizes: Sizes::new(chosen.size.unwrap_or(system.points()), system.text_scale),
+        chosen,
         name,
         system,
     };
@@ -343,9 +427,11 @@ fn restyle(name: SharedString, system: System, cx: &mut App) {
 
 /// Give gpui-kit's components the same colours and font.
 fn apply_to_kit(theme: &Theme, cx: &mut App) {
-    let (c, font) = (theme.colors, theme.font.clone());
+    let (c, font, text) = (theme.colors, theme.font.clone(), theme.sizes.text);
     kit::Theme::update(cx, |t| {
         t.font_family = font;
+        // its "small" text is 14 pixels when this is 16, and its spacing follows
+        t.font_size = px(text * 16. / 14.);
         t.window_radius = px(crate::frame::RADIUS);
         t.background = c.window.into();
         t.foreground = c.text.into();
@@ -372,10 +458,39 @@ fn apply_to_kit(theme: &Theme, cx: &mut App) {
     });
 }
 
+fn find_font(name: &str, installed: &[String]) -> Option<String> {
+    installed.iter().find(|i| i.eq_ignore_ascii_case(name)).cloned()
+}
+
+impl System {
+    /// The size of the desktop's font.
+    fn points(&self) -> f32 {
+        self.font.as_deref().and_then(points).unwrap_or(DEFAULT_SIZE)
+    }
+}
+
+/// The size in what a desktop writes for a font.
+fn points(font: &str) -> Option<f32> {
+    let size = |s: &str| s.trim().parse::<f32>().ok().filter(|n| n.is_finite() && *n > 0.);
+    // KDE has the size in points, or -1 and then the one in pixels
+    let mut fields = font.split(',').skip(1);
+    if let Some(points) = fields.next().and_then(size) {
+        return Some(points);
+    }
+    if let Some(pixels) = fields.next().and_then(size) {
+        return Some(pixels * 72. / 96.);
+    }
+    let last = font.split_whitespace().last()?;
+    match last.strip_suffix("px") {
+        Some(pixels) => size(pixels).map(|n| n * 72. / 96.),
+        None => size(last),
+    }
+}
+
 /// The installed family that `desktop` names, or else one that comes with most desktops. GPUI's own
 /// ".SystemUIFont" doesn't look at the desktop's setting, and may lack the bold face the highlighting needs.
 fn ui_font(desktop: Option<&str>, installed: &[String]) -> SharedString {
-    let find = |name: &str| installed.iter().find(|i| i.eq_ignore_ascii_case(name)).cloned();
+    let find = |name: &str| find_font(name, installed);
     // family names have spaces too, so drop words from the end ("Bold 11") until one is installed
     let named = desktop.and_then(|d| {
         let words: Vec<_> = d.split(',').next()?.split_whitespace().collect();
@@ -389,11 +504,12 @@ fn ui_font(desktop: Option<&str>, installed: &[String]) -> SharedString {
 }
 
 /// Apply the desktop's settings now and whenever they change. The task ends when the theme is
-/// settled, so that a window opened after it doesn't flash in the wrong colours. `name` is the theme
-/// to begin with.
-pub fn follow_system(name: &str, cx: &mut App) -> Task<()> {
+/// settled, so that a window opened after it doesn't flash in the wrong colours. `name` and `font` are
+/// the theme and the font to begin with.
+pub fn follow_system(name: &str, font: Font, cx: &mut App) -> Task<()> {
     apply(&System::default(), cx);
     choose(name, cx);
+    choose_font(font, cx);
 
     let (tx, mut rx) = mpsc::unbounded();
     cx.background_executor()
@@ -435,7 +551,7 @@ async fn listen(tx: mpsc::UnboundedSender<System>) -> ashpd::Result<()> {
     let _ = tx.unbounded_send(read(&settings).await);
     while let Some(change) = changes.next().await {
         let key = (change.namespace(), change.key());
-        let ours = key == GNOME || key == KDE || matches!(key, ("org.freedesktop.appearance", "color-scheme" | "accent-color"));
+        let ours = [GNOME, GNOME_SCALE, KDE].contains(&key) || matches!(key, ("org.freedesktop.appearance", "color-scheme" | "accent-color"));
         if ours && tx.unbounded_send(read(&settings).await).is_err() {
             break;
         }
@@ -454,14 +570,18 @@ async fn read(settings: &Settings) -> System {
     };
     let accent = settings.accent_color().await.ok().and_then(|c| accent(c.red(), c.green(), c.blue()));
     // KDE's portal is the only one with KDE's key; the GNOME one can be there too, but stale
-    let font = match settings.read::<String>(KDE.0, KDE.1).await {
-        Ok(font) => Some(font),
-        Err(_) => settings.read::<String>(GNOME.0, GNOME.1).await.ok(),
+    let (font, text_scale) = match settings.read::<String>(KDE.0, KDE.1).await {
+        Ok(font) => (Some(font), None),
+        Err(_) => (
+            settings.read::<String>(GNOME.0, GNOME.1).await.ok(),
+            settings.read::<f64>(GNOME_SCALE.0, GNOME_SCALE.1).await.ok(),
+        ),
     };
     System {
         dark,
         accent: accent.unwrap_or(default.accent),
         font,
+        text_scale: text_scale.map(|s| s as f32).filter(|s| (0.5..=3.).contains(s)).unwrap_or(default.text_scale),
     }
 }
 
@@ -573,6 +693,55 @@ mod tests {
         assert_eq!(font(Some("Not Installed 11")), "Noto Sans");
         assert_eq!(font(None), "Noto Sans");
         assert_eq!(ui_font(None, &[]), ".SystemUIFont");
+    }
+
+    #[test]
+    fn font_sizes() {
+        for (font, size) in [
+            ("Inter  11", Some(11.)),
+            ("Noto Sans Mono Bold 10.5", Some(10.5)),
+            ("Inter 16px", Some(12.)),
+            ("Inter,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0", Some(11.)),
+            ("Inter,-1,16,5,400,0,0,0,0,0", Some(12.)),
+            ("Inter, Noto Sans 11", Some(11.)),
+            ("Inter", None),
+            ("Inter 0", None),
+            ("", None),
+        ] {
+            assert_eq!(points(font), size, "{font}");
+        }
+        let default = Sizes::new(DEFAULT_SIZE, 1.);
+        assert_eq!((default.text, default.line(), default.high(25.), default.wide(150.)), (14., 20., 25., 150.));
+        assert_eq!(Sizes::new(12., 1.5).text, 24.);
+        assert_eq!(Sizes::new(500., 1.).text, 32.);
+        assert!(Sizes::new(18., 1.).high(25.) > Sizes::new(18., 1.).line());
+    }
+
+    #[gpui_kit::test]
+    fn chosen_font(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let desktop = |font: &str| System {
+                font: Some(font.into()),
+                ..System::default()
+            };
+            apply(&desktop("Inter 12"), cx);
+            assert_eq!((sizes(cx).text, system_font(cx).1), (16., 12.));
+            // it changes with the desktop, until a size is chosen
+            apply(&desktop("Inter 15"), cx);
+            assert_eq!(sizes(cx).text, 20.);
+            let own = Font {
+                family: Some("Not Installed".into()),
+                size: Some(9.),
+            };
+            choose_font(own.clone(), cx);
+            apply(&desktop("Inter 18"), cx);
+            choose("Dracula", cx);
+            assert_eq!((sizes(cx).text, font(cx)), (12., own));
+            assert_eq!(kit::Theme::global(cx).font_size, px(12. * 16. / 14.));
+            choose_font(Font::default(), cx);
+            assert_eq!(sizes(cx).text, 24.);
+        });
     }
 
     #[test]

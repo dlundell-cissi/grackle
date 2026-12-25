@@ -231,7 +231,7 @@ impl Render for SearchInput {
             .on_paste(move |_, window, cx| this.update(cx, |this, cx| this.paste(one_line, window, cx)).is_ok())
             .p_0()
             .gap(px(6.))
-            .text_size(px(14.))
+            .text_size(px(theme::sizes(cx).text))
             .text_color(c.strong_text);
         div()
             .when(!self.for_name, |d| d.key_context("SearchInput"))
@@ -250,7 +250,7 @@ impl Render for SearchInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .child(Styled::h_full(input).when(!self.for_name, |i| {
-                i.prefix(svg().path("search.svg").flex_none().size(px(16.)).text_color(c.text))
+                i.prefix(svg().path("search.svg").flex_none().size(px(theme::sizes(cx).wide(16.))).text_color(c.text))
             }))
             .when(hint, |d| {
                 d.child(
@@ -259,7 +259,7 @@ impl Render for SearchInput {
                         .absolute()
                         .inset_0()
                         // beside the magnifier
-                        .left(px(22.))
+                        .left(px(theme::sizes(cx).wide(16.) + 6.))
                         .flex()
                         .items_center()
                         .whitespace_nowrap()

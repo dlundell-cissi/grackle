@@ -8,7 +8,7 @@ The window needs the daemon, `grackle-indexd`, to be installed and running: see 
 cargo run --release -p grackle
 ```
 
-Grackle follows the desktop's light or dark style, accent colour and font through xdg-desktop-portal, also while it is running. Without a portal it is dark with a blue accent.
+Grackle follows the desktop's light or dark style, accent colour, font and font size through xdg-desktop-portal, also while it is running. Without a portal it is dark with a blue accent.
 
 ## Keys
 
@@ -26,6 +26,7 @@ In both:
 | F5 | searches again |
 | F11 | switches full screen on or off |
 | Alt+T | chooses a [theme](#themes) |
+| Alt+F | chooses a [font](#font) and its size |
 | Ctrl+N | opens another window |
 | Ctrl+Shift+Delete | clears the search history |
 | Esc, Ctrl+W | closes the window |
@@ -98,11 +99,24 @@ Folders come before files when the order is ascending, like in Everything, and n
 
 ## Themes
 
-Grackle looks like the desktop: light or dark, with its accent colour and font. That is the theme System. Alt+T shows a list with others. Each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
+Grackle looks like the desktop: light or dark, with its accent colour. That is the theme System. Alt+T shows a list with others. Each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
 
-`gpui-kit` has the colours of the [library](https://github.com/longbridge/gpui-kit) that draws the window, light or dark like the desktop. The rest come from the same project, except Dracula, which comes from [Dracula for Zed](https://github.com/dracula/zed). The font is always the desktop's. Where the colours of a theme are hard to read, Grackle makes them a little stronger.
+`gpui-kit` has the colours of the [library](https://github.com/longbridge/gpui-kit) that draws the window, light or dark like the desktop. The rest come from the same project, except Dracula, which comes from [Dracula for Zed](https://github.com/dracula/zed). The font is chosen on its own, see below. Where the colours of a theme are hard to read, Grackle makes them a little stronger.
 
 The title bar follows the theme only where Grackle draws it itself, as on GNOME.
+
+## Font
+
+The font and its size are the desktop's, and change with them. On GNOME that includes Large Text. Alt+F opens a dialog with two lists to choose others. Each choice is shown in the window at once; Enter keeps it, and Esc goes back. Tab, Left and Right go from one list to the other, and typing goes to the font or the size that begins with it. System, at the top of both lists, is the desktop's.
+
+The choice is saved in `$XDG_CONFIG_HOME/grackle/config.toml`, by default in `~/.config`. The names are Everything's:
+
+```toml
+font = "Noto Sans"
+font_size = 11
+```
+
+The size is in points, as in the settings of GNOME and KDE, while Everything has pixels. What isn't in the file is the desktop's. Grackle reads the file when it starts, and leaves everything else in it as it is, with the comments. A file that isn't valid TOML is renamed to `config.broken.toml`; Grackle then uses the defaults, and a dialog tells about it. If the font isn't installed, the desktop's is used.
 
 ## Sizes
 

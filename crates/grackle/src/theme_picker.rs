@@ -40,7 +40,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
         }
     });
     let focus = picker.read(cx).focus.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let [on_ok, on_cancel, on_yes, on_no] = [(); 4].map(|_| picker.clone());
         let cancel = Button::new("no").label("Cancel").on_click(move |_, window, cx| {
             on_no.update(cx, |p, cx| p.go_back(cx));
@@ -52,7 +52,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
         });
         dialog
             .title("Theme")
-            .w(px(340.))
+            .w(px(theme::sizes(cx).wide(340.)))
             // the results behind it show what a theme looks like, so they aren't dimmed
             .overlay(false)
             .on_ok(move |_, window, cx| {
@@ -118,7 +118,7 @@ impl Render for Picker {
             let chosen = ix == this.at;
             div()
                 .id(ix)
-                .h(px(ROW_H))
+                .h(px(theme::sizes(cx).high(ROW_H)))
                 .w_full()
                 .px(px(8.))
                 .flex()
@@ -138,7 +138,7 @@ impl Render for Picker {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .h(px(ROW_H * ROWS as f32 + 2.))
+            .h(px(theme::sizes(cx).high(ROW_H) * ROWS as f32 + 2.))
             .border_1()
             .border_color(c.border)
             .bg(c.base)

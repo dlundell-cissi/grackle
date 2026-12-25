@@ -6,6 +6,7 @@ mod client;
 mod clipboard;
 mod columns;
 mod files;
+mod font_picker;
 mod frame;
 mod input;
 mod links;
@@ -62,20 +63,25 @@ fn main() {
     gpui_kit::application().with_assets(Assets).run(move |cx: &mut App| {
         // first, because of keys for the same thing the last ones count
         gpui_kit::init(cx);
-        cx.set_global(settings::Settings::default());
+        cx.set_global(settings::Settings::open(settings::path()));
         cx.set_global(undo::History::default());
         cx.set_global(state::Store::open(state::path()));
         input::bind_keys(cx);
         view::bind_keys(cx);
         menu::bind_keys(cx);
         let chosen = cx.global::<state::Store>().state().theme.clone();
-        let theme = theme::follow_system(&chosen, cx);
+        let theme = theme::follow_system(&chosen, cx.global::<settings::Settings>().font.clone(), cx);
         cx.spawn(async move |cx| {
             theme.await;
             let opened = cx.update(|cx| open_window(query, true, cx));
-            if let Err(e) = opened.await {
-                eprintln!("grackle: can't open a window: {e:#}");
-                std::process::exit(1);
+            match opened.await {
+                Ok((window, _)) => {
+                    window.update(cx, |_, window, cx| question::tell_problem(window, cx)).ok();
+                }
+                Err(e) => {
+                    eprintln!("grackle: can't open a window: {e:#}");
+                    std::process::exit(1);
+                }
             }
         })
         .detach();

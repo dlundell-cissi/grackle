@@ -247,7 +247,7 @@ fn read(path: &Path) -> Result<State, ()> {
 }
 
 /// Replaces the file in one step, so that it is never half written. Only the user can read it.
-fn write(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));

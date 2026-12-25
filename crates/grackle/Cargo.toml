@@ -16,6 +16,8 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "o
 futures = "0.3"
 serde_json = "1"
 toml = "1"
+# keeps the comments in the settings file
+toml_edit = "0.25"
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 raw-window-handle = "0.6"
 rustix = { version = "1", features = ["fs", "process", "stdio"] }

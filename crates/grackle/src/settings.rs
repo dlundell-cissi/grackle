@@ -1,6 +1,13 @@
-//! What a Preferences dialog will change. Nothing does yet, so these are always the defaults.
+//! What the user can choose. The font has a dialog and is in the settings file; a Preferences dialog will
+//! change the rest, which are always the defaults until then.
 
+use crate::state;
+use crate::theme::Font;
 use gpui_kit::Global;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use toml_edit::{DocumentMut, Item, Value};
 
 pub struct Settings {
     /// Esc closes the window. Otherwise it clears the search.
@@ -13,9 +20,68 @@ pub struct Settings {
     pub folders_first: u8,
     /// Numbers in names are sorted as numbers: 3, 20, 100.
     pub natural_sort: bool,
+    /// `font` and `font_size` in the file. The names are Everything's, but the size is in points, as in
+    /// the desktop's own settings.
+    pub font: Font,
+    /// None keeps the settings in memory only.
+    path: Option<PathBuf>,
+    /// What the user has to know about the file.
+    problem: Option<Problem>,
+}
+
+/// For a dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub title: &'static str,
+    pub detail: String,
 }
 
 impl Settings {
+    pub fn open(path: Option<PathBuf>) -> Settings {
+        let mut problem = None;
+        let file = path.as_deref().and_then(|p| read(p, &mut problem)).unwrap_or_default();
+        let bad = |key| eprintln!("grackle: \"{key}\" in the settings is not usable, using the desktop's");
+        let family = file.get(FONT).and_then(|v| {
+            let family = v.as_str();
+            if family.is_none() {
+                bad(FONT);
+            }
+            family.filter(|f| !f.is_empty()).map(String::from)
+        });
+        let size = file.get(FONT_SIZE).and_then(|v| {
+            let size = v.as_float().or(v.as_integer().map(|n| n as f64)).filter(|n| (1. ..=100.).contains(n));
+            if size.is_none() {
+                bad(FONT_SIZE);
+            }
+            size.map(|n| n as f32)
+        });
+        Settings {
+            font: Font { family, size },
+            path,
+            problem,
+            ..Settings::default()
+        }
+    }
+
+    /// Change the font and save it. The rest of the file stays as it is, with its comments.
+    pub fn set_font(&mut self, font: Font) {
+        self.font = font;
+        let Some(path) = &self.path else { return };
+        let Some(mut file) = read(path, &mut self.problem) else { return };
+        set(&mut file, FONT, self.font.family.as_deref().map(Value::from));
+        set(&mut file, FONT_SIZE, self.font.size.map(number));
+        // a link to a file elsewhere stays a link
+        let target = fs::canonicalize(path).unwrap_or(path.clone());
+        if let Err(e) = state::write(&target, &file.to_string()) {
+            eprintln!("grackle: {}: can't save it: {e}", path.display());
+        }
+    }
+
+    /// Only once for each problem.
+    pub fn take_problem(&mut self) -> Option<Problem> {
+        self.problem.take()
+    }
+
     pub fn folders_first(&self, desc: bool) -> bool {
         match self.folders_first {
             0 => !desc,
@@ -33,11 +99,100 @@ impl Default for Settings {
             keep_history: true,
             folders_first: 0,
             natural_sort: true,
+            font: Font::default(),
+            path: None,
+            problem: None,
         }
     }
 }
 
 impl Global for Settings {}
+
+const FONT: &str = "font";
+const FONT_SIZE: &str = "font_size";
+
+/// `$XDG_CONFIG_HOME/grackle/config.toml`
+pub fn path() -> Option<PathBuf> {
+    let dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    let dir = dir.or_else(|| Some(std::env::home_dir()?.join(".config")))?;
+    Some(dir.join("grackle/config.toml"))
+}
+
+/// A file that isn't TOML is set aside, and the settings start afresh. None means that there is a file which
+/// must not be overwritten.
+fn read(path: &Path, problem: &mut Option<Problem>) -> Option<DocumentMut> {
+    let mut report = |title, detail: String| {
+        eprintln!("grackle: {}: {detail}", path.display());
+        *problem = Some(Problem { title, detail });
+    };
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Some(DocumentMut::new()),
+        Err(e) => {
+            let detail = format!("{}: {e}. Grackle uses the default settings, and saves no changes to them.", path.display());
+            report("The settings can't be read", detail);
+            return None;
+        }
+    };
+    let parsed = String::from_utf8(bytes).map_err(|_| "It is not text".to_string()).and_then(|text| {
+        text.parse::<DocumentMut>().map_err(|e| {
+            let line = e.span().map_or(1, |s| text[..s.start].matches('\n').count() + 1);
+            format!("Line {line}: {}", e.message().trim())
+        })
+    });
+    match parsed {
+        Ok(file) => Some(file),
+        Err(mistake) => {
+            let title = "The settings file has a mistake";
+            let aside = free_name(path);
+            match fs::rename(path, &aside) {
+                Ok(()) => {
+                    let aside = aside.display();
+                    report(
+                        title,
+                        format!("{mistake}. The file is now called {aside}, and Grackle uses the default settings."),
+                    );
+                    Some(DocumentMut::new())
+                }
+                Err(e) => {
+                    let detail = format!("{mistake}. Grackle uses the default settings, and saves no changes, because it can't rename the file: {e}.");
+                    report(title, detail);
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// `config.broken.toml`, or with a number if there is one: the user may still want the older one.
+fn free_name(path: &Path) -> PathBuf {
+    let names = std::iter::once("broken.toml".to_string()).chain((2..).map(|n| format!("broken-{n}.toml")));
+    names
+        .map(|extension| path.with_extension(extension))
+        .find(|p| p.symlink_metadata().is_err())
+        .unwrap_or_else(|| path.with_extension("broken.toml"))
+}
+
+/// Whole numbers without decimals, and 10.1 not as 10.100000381.
+fn number(n: f32) -> Value {
+    let text = n.to_string();
+    text.parse::<i64>()
+        .map(Value::from)
+        .unwrap_or_else(|_| text.parse::<f64>().unwrap_or(n.into()).into())
+}
+
+/// None is the default, which isn't in the file.
+fn set(file: &mut DocumentMut, key: &str, value: Option<Value>) {
+    let Some(mut value) = value else {
+        file.remove(key);
+        return;
+    };
+    if let Some(old) = file.get(key).and_then(Item::as_value) {
+        // a comment behind it
+        *value.decor_mut() = old.decor().clone();
+    }
+    file[key] = Item::Value(value);
+}
 
 #[cfg(test)]
 mod tests {
@@ -52,5 +207,86 @@ mod tests {
             };
             assert_eq!((s.folders_first(false), s.folders_first(true)), (up, down));
         }
+    }
+
+    #[test]
+    fn font() {
+        let dir = std::env::temp_dir().join(format!("grackle-settings-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("grackle/config.toml");
+        let open = || Settings::open(Some(path.clone()));
+        let own = Font {
+            family: Some("Noto \"Sans\"".into()),
+            size: Some(10.1),
+        };
+        assert_eq!(open().font, Font::default());
+        open().set_font(own.clone());
+        assert_eq!(open().font, own);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "font = 'Noto \"Sans\"'\nfont_size = 10.1\n");
+        open().set_font(Font::default());
+        assert_eq!(open().font, Font::default());
+
+        // a link stays one
+        let real = dir.join("real.toml");
+        fs::rename(&path, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        open().set_font(own.clone());
+        assert!(path.is_symlink());
+        assert_eq!(open().font, own);
+
+        // the rest of the file stays
+        let text = "# mine\nfont = \"A\" # good\nother = [1,2]\n\n# more\n[table]\nfont = \"B\"\n";
+        fs::write(&real, text).unwrap();
+        assert_eq!(open().font.family.as_deref(), Some("A"));
+        open().set_font(Font {
+            family: Some("C".into()),
+            size: Some(12.),
+        });
+        let expected = text.replace("\"A\"", "\"C\"").replace("[1,2]\n", "[1,2]\nfont_size = 12\n");
+        assert_eq!(fs::read_to_string(&real).unwrap(), expected);
+
+        for bad in ["\"x\"", "-3", "0", "nan", "inf"] {
+            fs::write(&real, format!("font = 1\nfont_size = {bad}\n")).unwrap();
+            assert_eq!((open().font, open().take_problem()), (Font::default(), None));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn broken_file() {
+        let dir = std::env::temp_dir().join(format!("grackle-broken-settings-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let open = || Settings::open(Some(path.clone()));
+        // each is set aside under a name of its own
+        for (content, name, mistake) in [
+            (&b"font = \"A\"\nfont_size = \n"[..], "config.broken.toml", "Line 2: "),
+            (b"font = \xff\n", "config.broken-2.toml", "It is not text"),
+        ] {
+            fs::write(&path, content).unwrap();
+            let mut settings = open();
+            let problem = settings.take_problem().unwrap();
+            assert!(problem.detail.starts_with(mistake) && problem.detail.contains(name), "{problem:?}");
+            assert_eq!((settings.take_problem(), &settings.font), (None, &Font::default()));
+            assert_eq!(fs::read(dir.join(name)).unwrap(), content);
+            assert!(!path.exists());
+        }
+        // it can break while Grackle runs, and the change is saved all the same
+        let mut settings = open();
+        assert_eq!(settings.take_problem(), None);
+        fs::write(&path, "[").unwrap();
+        settings.set_font(Font { family: None, size: Some(12.) });
+        assert!(settings.take_problem().unwrap().detail.contains("config.broken-3.toml"));
+        assert_eq!(open().font.size, Some(12.));
+
+        // what can't even be read stays as it is
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let mut settings = open();
+        assert!(settings.take_problem().is_some());
+        settings.set_font(Font::default());
+        assert!(path.is_dir());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

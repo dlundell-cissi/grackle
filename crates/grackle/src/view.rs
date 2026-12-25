@@ -6,6 +6,7 @@ use crate::client::{Cancel, Conn, Error, Progress};
 use crate::clipboard;
 use crate::columns::{Column, Columns, Dates, Widths};
 use crate::files;
+use crate::font_picker;
 use crate::frame;
 use crate::input::{Edit, SearchInput};
 use crate::menu::{self, Command, Done, Menu, Run, close_popup};
@@ -85,6 +86,7 @@ actions!(
         Quit,
         ClearHistory,
         ChooseTheme,
+        ChooseFont,
         FinishRename,
         CancelRename,
         Undo,
@@ -144,6 +146,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f5", Refresh, c),
         KeyBinding::new("f11", Fullscreen, c),
         KeyBinding::new("alt-t", ChooseTheme, c),
+        KeyBinding::new("alt-f", ChooseFont, c),
         KeyBinding::new("ctrl-n", NewWindow, c),
         KeyBinding::new("escape", Escape, c),
         // the text field has these too
@@ -746,17 +749,17 @@ impl SearchView {
         self.results.as_ref().map_or(0, |r| r.total)
     }
 
-    fn scroll(&self, window: &Window) -> ListScroll {
+    fn scroll(&self, window: &Window, cx: &App) -> ListScroll {
         ListScroll {
             top: self.top.clone(),
             total: self.total(),
-            height: self.list_height(window),
-            row: row_h(window).into(),
+            height: self.list_height(window, cx),
+            row: row_h(window, cx).into(),
         }
     }
 
     fn scroll_to(&mut self, top: f64, window: &Window, cx: &mut Context<Self>) {
-        self.top.set(top.clamp(0., self.scroll(window).max()));
+        self.top.set(top.clamp(0., self.scroll(window, cx).max()));
         cx.notify();
     }
 
@@ -777,7 +780,7 @@ impl SearchView {
     }
 
     fn scroll_to_row(&mut self, ix: usize, window: &Window, cx: &mut Context<Self>) {
-        let visible = self.list_height(window) / row_h(window) as f64;
+        let visible = self.list_height(window, cx) / row_h(window, cx) as f64;
         let top = self.top.get().min(ix as f64).max((ix + 1) as f64 - visible);
         self.scroll_to(top, window, cx);
     }
@@ -807,7 +810,7 @@ impl SearchView {
             self.list.focus(window, cx);
         }
         let Some(last) = self.total().checked_sub(1) else { return };
-        let page = (self.list_height(window) / row_h(window) as f64).max(1.) as isize;
+        let page = (self.list_height(window, cx) / row_h(window, cx) as f64).max(1.) as isize;
         let by = |n| self.cursor.map_or(0, |c| c.saturating_add_signed(n)).min(last);
         let ix = match to {
             To::Up => by(-1),
@@ -1252,8 +1255,9 @@ impl SearchView {
     fn open_menu_at_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.cursor else { return };
         self.scroll_to_row(ix, window, cx);
-        let list = frame::insets(window).0 + SEARCH_H + HEADER_H;
-        let y = list + ((ix + 1) as f64 - self.top.get()) as f32 * row_h(window);
+        let sizes = theme::sizes(cx);
+        let list = frame::insets(window).0 + sizes.high(SEARCH_H) + sizes.high(HEADER_H);
+        let y = list + ((ix + 1) as f64 - self.top.get()) as f32 * row_h(window, cx);
         self.open_menu(point(frame::area(window).left() + px(24.), px(y)), window, cx);
     }
 
@@ -1773,7 +1777,7 @@ impl SearchView {
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
                 window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-                    let row = row_h(window);
+                    let row = row_h(window, cx);
                     let delta = e.delta.pixel_delta(px(row));
                     // sideways is for the table
                     if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) && delta.y.abs() >= delta.x.abs() {
@@ -1796,17 +1800,19 @@ impl SearchView {
     }
 
     /// Whether the columns are too wide for the window.
-    fn too_wide(&self, window: &Window) -> bool {
+    fn too_wide(&self, window: &Window, cx: &App) -> bool {
         let columns: Vec<_> = self.columns.iter().collect();
         // half a pixel is only rounding
-        self.widths.fit(&columns, Self::room(window)).iter().sum::<f32>() > Self::room(window) + 0.5
+        self.widths.fit(&columns, Self::room(window), theme::sizes(cx)).iter().sum::<f32>() > Self::room(window) + 0.5
     }
 
-    /// The parts around the list have fixed heights, so its height follows from the window's.
-    fn list_height(&self, window: &Window) -> f64 {
+    /// The parts around the list have known heights, so its height follows from the window's.
+    fn list_height(&self, window: &Window, cx: &App) -> f64 {
         let (above, below) = frame::insets(window);
-        let bar = if self.too_wide(window) { SCROLLBAR_W } else { 0. };
-        (f32::from(window.viewport_size().height) - above - below - SEARCH_H - HEADER_H - bar - STATUS_H).max(0.) as f64
+        let sizes = theme::sizes(cx);
+        let bars = sizes.high(SEARCH_H) + sizes.high(HEADER_H) + sizes.high(STATUS_H);
+        let bar = if self.too_wide(window, cx) { SCROLLBAR_W } else { 0. };
+        (f32::from(window.viewport_size().height) - above - below - bars - bar).max(0.) as f64
     }
 
     /// Give a column the width that fits again.
@@ -1832,7 +1838,7 @@ impl SearchView {
                 }
             }
             let room = Self::room(window);
-            let widths = self.widths.fit(&columns, room);
+            let widths = self.widths.fit(&columns, room, theme::sizes(cx));
             let delegate = table.delegate_mut();
             if std::mem::replace(&mut delegate.room, room) != room {
                 // the table only draws the titles that were in view the last time, so draw once more
@@ -1845,7 +1851,7 @@ impl SearchView {
                 table.refresh(cx);
             }
             // the rows above are not in the table, so it only scrolls by a part of a row
-            let part = px(-(self.top.get().fract() * row_h(window) as f64) as f32);
+            let part = px(-(self.top.get().fract() * row_h(window, cx) as f64) as f32);
             table.vertical_scroll_handle.0.borrow().base_handle.set_offset(point(px(0.), part));
         });
     }
@@ -1854,7 +1860,8 @@ impl SearchView {
         let empty = self.input.read(cx).text(cx).is_empty();
         let c = theme::colors(cx);
         let any_recent = !cx.global::<Store>().history().is_empty();
-        div().h(px(SEARCH_H)).flex_none().p(px(SEARCH_PADDING)).child(
+        let sizes = theme::sizes(cx);
+        div().h(px(sizes.high(SEARCH_H))).flex_none().p(px(SEARCH_PADDING)).child(
             div()
                 .size_full()
                 .flex()
@@ -1876,7 +1883,7 @@ impl SearchView {
                 )
                 .when(!empty, |d| {
                     let look = Look {
-                        size: size(px(28.), px(ENTRY_H)),
+                        size: size(px(28.), px(sizes.high(ENTRY_H))),
                         icon: 16.,
                         color: c.text,
                         hover: c.hover,
@@ -1886,7 +1893,7 @@ impl SearchView {
                 })
                 .when(cx.global::<Settings>().keep_history, |d| {
                     let look = Look {
-                        size: size(px(24.), px(ENTRY_H)),
+                        size: size(px(24.), px(sizes.high(ENTRY_H))),
                         icon: 16.,
                         color: if any_recent { c.text } else { c.dim_text },
                         hover: if any_recent { c.hover } else { c.base },
@@ -1904,13 +1911,14 @@ impl SearchView {
         let recent = self.recent.as_ref()?;
         let c = theme::colors(cx);
         let area = frame::area(window);
+        let sizes = theme::sizes(cx);
         // over the lower edge of the entry, so that there is one line between them
-        let top = px(frame::insets(window).0 + SEARCH_H - SEARCH_PADDING - 1.);
+        let top = px(frame::insets(window).0 + sizes.high(SEARCH_H) - SEARCH_PADDING - 1.);
         let rows = recent.list.iter().enumerate().map(|(ix, query)| {
             div()
                 .id(ix)
                 .flex_none()
-                .h(px(RECENT_H))
+                .h(px(sizes.high(RECENT_H)))
                 .px(px(6.))
                 .flex()
                 .items_center()
@@ -1931,7 +1939,7 @@ impl SearchView {
             .top(top)
             .w(area.size.width)
             // the whole list, unless the window is very low
-            .max_h((area.bottom() - top).max(px(RECENT_H)))
+            .max_h((area.bottom() - top).max(px(sizes.high(RECENT_H))))
             .flex()
             .flex_col()
             .overflow_y_scroll()
@@ -2066,10 +2074,10 @@ impl SearchView {
             Column::Name => {
                 let c = theme::colors(cx);
                 let (icon, tint) = if hit.dir { ("folder.svg", c.folder) } else { ("file.svg", c.file) };
-                let icon = svg().path(icon).size(px(16.)).flex_none().text_color(tint);
+                let icon = svg().path(icon).size(px(theme::sizes(cx).wide(16.))).flex_none().text_color(tint);
                 let name = match self.renaming.as_ref().filter(|r| r.path == hit.path) {
                     Some(renaming) => part()
-                        .h(px(ROW_H - 4.))
+                        .h(px(theme::sizes(cx).high(ROW_H) - 4.))
                         .px(px(3.))
                         .bg(c.base)
                         .border_1()
@@ -2107,7 +2115,7 @@ impl SearchView {
 
     fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // the window or the result may have shrunk
-        let scroll = self.scroll(window);
+        let scroll = self.scroll(window, cx);
         let top = self.top.get().clamp(0., scroll.max());
         self.top.set(top);
         let first = top as usize;
@@ -2168,8 +2176,8 @@ impl SearchView {
                             .child(Self::wheel_listener(cx))
                             .child(
                                 DataTable::new(&self.table)
-                                    .with_size(Size::Size(px(row_h(window))))
-                                    .header_row_height(px(HEADER_H))
+                                    .with_size(Size::Size(px(row_h(window, cx))))
+                                    .header_row_height(px(theme::sizes(cx).high(HEADER_H)))
                                     .bordered(false)
                                     .scrollbar_visible(false, false)
                                     .scroll_bounce(false)
@@ -2177,7 +2185,7 @@ impl SearchView {
                                     .accessibility_label("Results"),
                             ),
                     )
-                    .when(self.too_wide(window), |d| {
+                    .when(self.too_wide(window, cx), |d| {
                         let bar = bar(Scrollbar::horizontal(&sideways).id("sideways"));
                         d.child(div().relative().flex_none().h(px(SCROLLBAR_W)).bg(c.sorted_column).child(bar))
                     }),
@@ -2188,7 +2196,7 @@ impl SearchView {
                     .w(px(SCROLLBAR_W))
                     .flex()
                     .flex_col()
-                    .child(div().flex_none().h(px(HEADER_H)).border_b_1().border_color(c.border))
+                    .child(div().flex_none().h(px(theme::sizes(cx).high(HEADER_H))).border_b_1().border_color(c.border))
                     .child(
                         div()
                             .relative()
@@ -2201,7 +2209,7 @@ impl SearchView {
                             }))
                             .child(bar(Scrollbar::vertical(&scroll).id("scrollbar"))),
                     )
-                    .when(self.too_wide(window), |d| d.child(div().flex_none().h(px(SCROLLBAR_W)).bg(c.sorted_column))),
+                    .when(self.too_wide(window, cx), |d| d.child(div().flex_none().h(px(SCROLLBAR_W)).bg(c.sorted_column))),
             )
     }
 
@@ -2234,7 +2242,7 @@ impl SearchView {
         });
         let error = error.or_else(|| self.notice.as_deref().map(text::printable));
         div()
-            .h(px(STATUS_H))
+            .h(px(theme::sizes(cx).high(STATUS_H)))
             .flex_none()
             .flex()
             .items_center()
@@ -2305,11 +2313,12 @@ fn path_tooltip(path: SharedString, window: &mut Window, cx: &mut App) -> AnyVie
     // GPUI puts the corner at the mouse, and keeps all of this inside the window. The margin makes
     // room for the pointer, and for the shadow of Grackle's own frame.
     let width = window.viewport_size().width - px(2. * TOOLTIP_GAP);
+    let sizes = theme::sizes(cx);
     Tooltip::new(path)
         .m(px(TOOLTIP_GAP))
         .max_w(width)
-        .text_size(px(14.))
-        .line_height(px(20.))
+        .text_size(px(sizes.text))
+        .line_height(px(sizes.line()))
         .build(window, cx)
 }
 
@@ -2329,8 +2338,8 @@ fn title(query: &str) -> String {
 
 /// The height of a row, in whole pixels of the screen. Otherwise, at a scale such as 125%, there would be
 /// an unpainted line between some rows.
-fn row_h(window: &Window) -> f32 {
-    window.pixel_snap(px(ROW_H)).into()
+fn row_h(window: &Window, cx: &App) -> f32 {
+    window.pixel_snap(px(theme::sizes(cx).high(ROW_H))).into()
 }
 
 impl Focusable for SearchView {
@@ -2361,6 +2370,7 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
             .on_action(|_: &Fullscreen, w, _| w.toggle_fullscreen())
             .on_action(|_: &ChooseTheme, window, cx| theme_picker::open(window, cx))
+            .on_action(|_: &ChooseFont, window, cx| font_picker::open(window, cx))
             .on_action(|_: &NewWindow, _, cx| crate::open_another_window(cx))
             .on_action(|_: &CloseWindow, w, _| w.remove_window())
             .on_action(cx.listener(|this, _: &Open, w, cx| this.run_on_selected(Command::Open, w, cx)))
@@ -3293,6 +3303,62 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn choosing_a_font(cx: &mut TestAppContext) {
+        let file = TempFile::new("font");
+        let config = file.0.with_file_name("config.toml");
+        set_up(file.store(), cx);
+        cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
+        let (view, cx) = open_view("few".into(), cx);
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        let keys = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+        let now = |cx: &mut VisualTestContext| {
+            let shown = cx.update(|window, cx| (window.has_active_dialog(cx), theme::font(cx).size));
+            (shown.0, shown.1, Settings::open(Some(config.clone())).font.size)
+        };
+        let row = |cx: &mut VisualTestContext| cx.update(|window, cx| row_h(window, cx));
+        assert_eq!(row(cx), 25.);
+        // Tab goes to the sizes; one is shown at once, but only Enter keeps it
+        keys("alt-f tab end", cx);
+        assert_eq!(now(cx), (true, Some(24.), None));
+        assert!(row(cx) > 40.);
+        keys("escape", cx);
+        assert_eq!((now(cx), row(cx)), ((false, None, None), 25.));
+        // letters typed in the other list don't count
+        keys("alt-f z z tab 1 2 enter", cx);
+        assert_eq!(now(cx), (false, Some(12.), Some(12.)));
+        view.update_in(cx, |v, window, cx| {
+            assert!(v.focus_handle(cx).is_focused(window));
+            let bars = [SEARCH_H, HEADER_H, STATUS_H].map(|h| theme::sizes(cx).high(h)).iter().sum::<f32>();
+            assert_eq!(v.list_height(window, cx), (600. - bars) as f64);
+        });
+        // a file that broke meanwhile is told about, and then the entry has the keyboard again
+        for close in ["enter", "escape"] {
+            std::fs::write(&config, "[").unwrap();
+            keys("alt-f right 1 2 enter", cx);
+            assert_eq!(now(cx), (true, Some(12.), Some(12.)));
+            keys(close, cx);
+            // OK is a button, which Enter only presses when it is let go
+            let keystroke = gpui_kit::Keystroke::parse(close).unwrap();
+            cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+            cx.run_until_parked();
+            assert_eq!(now(cx), (false, Some(12.), Some(12.)), "after {close}");
+            view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
+        }
+        // back to the desktop's
+        keys("alt-f right home enter", cx);
+        assert_eq!(now(cx), (false, None, None));
+        // a window that closes meanwhile keeps nothing
+        keys("alt-f right down", cx);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        cx.cx.update(|cx| assert_eq!(theme::font(cx), theme::Font::default()));
+    }
+
+    #[gpui_kit::test]
     fn undoing(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
         let (view, cx) = open_view("few".into(), cx);
@@ -3529,10 +3595,10 @@ mod tests {
         assert_eq!(widths(cx), [616., 220., 60.]);
         assert_eq!(request(cx).0, grackle_index::Sort::Name, "a drag doesn't sort");
         // too wide now, so there is a bar below the rows
-        view.update_in(cx, |v, window, _| assert_eq!(v.list_height(window), 600. - 96. - 14.));
+        view.update_in(cx, |v, window, cx| assert_eq!(v.list_height(window, cx), 600. - 96. - 14.));
         drag(615., 415., cx);
         assert_eq!(widths(cx), [416., 220., 150.]);
-        view.update_in(cx, |v, window, _| assert_eq!(v.list_height(window), 600. - 96.));
+        view.update_in(cx, |v, window, cx| assert_eq!(v.list_height(window, cx), 600. - 96.));
         // a double click on the edge gives the width that fits
         for count in [1, 2] {
             let (position, button) = (point(px(415.), px(50.)), MouseButton::Left);
