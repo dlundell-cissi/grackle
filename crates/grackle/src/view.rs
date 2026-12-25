@@ -2,7 +2,7 @@
 
 use crate::activation::{Display, Presses};
 use crate::button::{Look, icon_button};
-use crate::client::{Cancel, Conn, Error, Progress};
+use crate::client::{self, Cancel, Conn, Error, Progress};
 use crate::clipboard;
 use crate::columns::{Column, Columns, Dates, Widths};
 use crate::files;
@@ -13,7 +13,7 @@ use crate::input::{Edit, SearchInput};
 use crate::menu::{self, Command, Done, Menu, Run, close_popup};
 use crate::picker;
 use crate::place;
-use crate::question::Question;
+use crate::question::{self, Question};
 use crate::settings::Settings;
 use crate::state::Store;
 use crate::table::{ListScroll, Rows};
@@ -27,12 +27,13 @@ use gpui_kit::component::table::{DataTable, TableState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{FocusableExt, Selectable, Sizable, Size, WindowExt};
 use gpui_kit::{
-    Action, AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight,
+    Action, AnyView, AnyWindowHandle, App, Bounds, ClickEvent, Context, DispatchPhase, Div, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight,
     HighlightStyle, HitboxBehavior, Hsla, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, ScrollHandle,
     SharedString, Stateful, StyledText, Subscription, Task, UnderlineStyle, Window, WindowBounds, WindowHandle, actions, canvas, div, point,
     popup::PopupNotSupportedError, prelude::*, px, relative, size,
 };
 use grackle_index::proto::{Hit, Request, Response};
+use grackle_index::query::Matching;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -90,6 +91,9 @@ actions!(
         ChooseIcons,
         ChooseFont,
         ChooseContrast,
+        ToggleCase,
+        ToggleRegex,
+        ToggleDiacritics,
         FinishRename,
         CancelRename,
         Undo,
@@ -142,7 +146,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", SwitchFocus, c),
         KeyBinding::new("f6", SwitchFocus, c),
         KeyBinding::new("shift-f6", SwitchFocus, c),
-        KeyBinding::new("alt-d", FocusEntry, c),
         KeyBinding::new("ctrl-e", FocusEntry, c),
         KeyBinding::new("ctrl-l", FocusEntry, c),
         KeyBinding::new("ctrl-f", FocusEntry, c),
@@ -151,7 +154,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-t", ChooseTheme, c),
         KeyBinding::new("alt-i", ChooseIcons, c),
         KeyBinding::new("alt-f", ChooseFont, c),
-        KeyBinding::new("alt-c", ChooseContrast, c),
+        KeyBinding::new("alt-h", ChooseContrast, c),
+        KeyBinding::new("alt-c", ToggleCase, c),
+        KeyBinding::new("alt-r", ToggleRegex, c),
+        KeyBinding::new("alt-d", ToggleDiacritics, c),
         KeyBinding::new("ctrl-n", NewWindow, c),
         KeyBinding::new("escape", Escape, c),
         // the text field has these too
@@ -200,7 +206,7 @@ enum Phase {
 /// The answer on screen. Dropping it closes its connection and any page fetch.
 struct Results {
     req: Request,
-    terms: Vec<Vec<char>>,
+    terms: text::Terms,
     total: usize,
     bytes: u64,
     pages: HashMap<usize, Vec<Hit>>,
@@ -359,6 +365,8 @@ pub struct SearchView {
     /// One that the daemon can sort by.
     sort: Column,
     desc: bool,
+    /// This window's own too.
+    matching: Matching,
     results: Option<Results>,
     error: Option<Error>,
     /// Failed attempts to reach the daemon in a row.
@@ -463,6 +471,7 @@ impl SearchView {
             dates: FileDates::default(),
             sort: Column::Name,
             desc: false,
+            matching: cx.global::<Settings>().matching(),
             results: None,
             error: None,
             failures: 0,
@@ -539,6 +548,9 @@ impl SearchView {
             desc: self.desc,
             folders_first: settings.folders_first(self.desc),
             natural: settings.natural_sort,
+            match_case: self.matching.case,
+            match_regex: self.matching.regex,
+            ignore_diacritics: self.matching.ignore_diacritics,
             offset: page * PAGE,
             limit: Some(PAGE),
             ..Default::default()
@@ -589,6 +601,9 @@ impl SearchView {
             Ok((conn, resp)) => {
                 self.error = None;
                 self.failures = 0;
+                if req.ignore_diacritics && !resp.ignore_diacritics {
+                    self.notice = Some(client::FINDS_EXACT_ACCENTS.into());
+                }
                 if !keep {
                     self.top.set(0.);
                     self.set_selected(None);
@@ -604,7 +619,7 @@ impl SearchView {
                     });
                 }
                 self.results = Some(Results {
-                    terms: text::highlight_terms(&req.q),
+                    terms: text::highlight_terms(&req.q, req.matching()),
                     total: resp.total,
                     bytes: resp.bytes,
                     pages: HashMap::from([(req.offset / PAGE, resp.hits)]),
@@ -753,6 +768,40 @@ impl SearchView {
         cx.notify();
     }
 
+    /// Search again with another way to match, and remember it.
+    fn set_matching(&mut self, matching: Matching, window: &mut Window, cx: &mut Context<Self>) {
+        self.matching = matching;
+        cx.global_mut::<Settings>().set_matching(matching);
+        window.defer(cx, question::tell_problem);
+        self.failures = 0;
+        self.notice = None;
+        self.undone = None;
+        self.go_on = false;
+        // the rows on screen are about to go, as while typing
+        self.set_selected(None);
+        self.start_search(Duration::ZERO, false, cx);
+        cx.notify();
+    }
+
+    fn toggle_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let case = !self.matching.case;
+        self.set_matching(Matching { case, ..self.matching }, window, cx);
+    }
+
+    fn toggle_regex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let regex = !self.matching.regex;
+        self.set_matching(Matching { regex, ..self.matching }, window, cx);
+    }
+
+    fn toggle_diacritics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ignore_diacritics = !self.matching.ignore_diacritics;
+        let matching = Matching {
+            ignore_diacritics,
+            ..self.matching
+        };
+        self.set_matching(matching, window, cx);
+    }
+
     fn total(&self) -> usize {
         self.results.as_ref().map_or(0, |r| r.total)
     }
@@ -793,9 +842,11 @@ impl SearchView {
         self.scroll_to(top, window, cx);
     }
 
-    /// Whether the results are those of the search in the entry.
+    /// Whether the results are those of the search in the entry, matched as it is set now.
     fn is_current(&self, cx: &App) -> bool {
-        self.results.as_ref().is_some_and(|r| r.req.q == self.input.read(cx).text(cx).as_ref())
+        self.results
+            .as_ref()
+            .is_some_and(|r| r.req.matching() == self.matching && r.req.q == self.input.read(cx).text(cx).as_ref())
     }
 
     /// The arrows and their like. In the entry they are for the results too, and go there.
@@ -2250,7 +2301,7 @@ impl SearchView {
         }
     }
 
-    fn render_status(&self, cx: &App) -> impl IntoElement + use<> {
+    fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = theme::colors(cx);
         let count = self
             .results
@@ -2263,13 +2314,38 @@ impl SearchView {
             Error::Query(e) => text::printable(e.lines().last().unwrap_or_default().trim()),
         });
         let error = error.or_else(|| self.notice.as_deref().map(text::printable));
+        // at the right, with a line before each
+        let part = |id: &'static str| div().id(id).h_full().px(px(8.)).flex().items_center().border_l_1().border_color(c.border);
+        // a double click turns it off, as in Everything
+        let on = |id, text: &'static str, off: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            part(id).child(text).on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                if e.click_count() == 2 {
+                    off(this, window, cx);
+                }
+            }))
+        };
+        let parts = div()
+            .ml_auto()
+            .h_full()
+            .flex_none()
+            .flex()
+            .children(self.bytes().map(|b| part("size").child(text::size_short(b))))
+            .when(self.matching.case, |d| d.child(on("case", "CASE", Self::toggle_case)))
+            .when(!self.matching.ignore_diacritics, |d| {
+                d.child(on("diacritics", "DIACRITICS", Self::toggle_diacritics))
+            })
+            .when(self.matching.regex, |d| d.child(on("regex", "REGEX", Self::toggle_regex)))
+            .children(self.progress.get().filter(|_| self.searching).map(|done| {
+                let bar = div().w(px(120.)).h(px(14.)).border_1().border_color(c.border).bg(c.base);
+                part("progress").child(bar.child(div().h_full().w(relative(done)).bg(c.progress)))
+            }));
         div()
             .h(px(theme::sizes(cx).high(STATUS_H)))
             .flex_none()
             .flex()
             .items_center()
             .gap_4()
-            .px(px(8.))
+            .pl(px(8.))
             .border_t_1()
             .border_color(c.border)
             .children(count)
@@ -2283,17 +2359,7 @@ impl SearchView {
             )
             .when(self.cleared, |d| d.child(div().text_color(c.dim_text).child("Search history cleared")))
             .when(self.searching, |d| d.child(div().text_color(c.dim_text).child("Searching…")))
-            .child(div().ml_auto().flex_none().children(self.bytes().map(text::size_short)))
-            .children(self.progress.get().filter(|_| self.searching).map(|part| {
-                div()
-                    .flex_none()
-                    .w(px(120.))
-                    .h(px(14.))
-                    .border_1()
-                    .border_color(c.border)
-                    .bg(c.base)
-                    .child(div().h_full().w(relative(part)).bg(c.progress))
-            }))
+            .child(parts)
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2395,6 +2461,9 @@ impl Render for SearchView {
             .on_action(|_: &ChooseIcons, window, cx| picker::icons(window, cx))
             .on_action(|_: &ChooseFont, window, cx| font_picker::open(window, cx))
             .on_action(|_: &ChooseContrast, window, cx| picker::high_contrast(window, cx))
+            .on_action(cx.listener(|this, _: &ToggleCase, w, cx| this.toggle_case(w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleRegex, w, cx| this.toggle_regex(w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleDiacritics, w, cx| this.toggle_diacritics(w, cx)))
             .on_action(|_: &NewWindow, _, cx| crate::open_another_window(cx))
             .on_action(|_: &CloseWindow, w, _| w.remove_window())
             .on_action(cx.listener(|this, _: &Open, w, cx| this.run_on_selected(Command::Open, w, cx)))
@@ -2471,7 +2540,13 @@ mod tests {
                 std::thread::spawn(move || {
                     for line in BufReader::new(w.try_clone().unwrap()).lines().map_while(Result::ok) {
                         let req: Request = serde_json::from_str(&line).unwrap();
-                        let mut resp = Response::default();
+                        let mut resp = Response {
+                            match_case: req.match_case,
+                            match_regex: req.match_regex,
+                            // one that is too old for this
+                            ignore_diacritics: req.ignore_diacritics && !req.q.contains("old daemon"),
+                            ..Default::default()
+                        };
                         if req.q == "size:>lots" {
                             resp.error = Some("bad size: >lots".into());
                         } else {
@@ -2582,7 +2657,7 @@ mod tests {
             cx.global_mut::<Store>().record("kept");
             cx.global_mut::<Settings>().search_history_enabled = false;
         });
-        keys("alt-d", cx);
+        keys("ctrl-l", cx);
         cx.simulate_input("private");
         keys("enter", cx);
         assert_eq!((text(cx).as_str(), saved()), ("private", vec!["kept".to_string()]));
@@ -2669,12 +2744,12 @@ mod tests {
         view.read_with(cx, |v, _| assert_eq!(v.cursor, None));
 
         // Enter without a row is for what is in the entry
-        keys("alt-d alt-down enter", cx);
+        keys("ctrl-l alt-down enter", cx);
         assert_eq!((open(cx), text(cx).as_str()), (None, "firsts"));
         view.update_in(cx, |v, window, _| assert!(v.list.is_focused(window)));
 
         // Ctrl+Space lists only those with the typed text in them
-        keys("alt-d", cx);
+        keys("ctrl-l", cx);
         cx.simulate_input("SECOND");
         keys("ctrl-space down", cx);
         view.read_with(cx, |v, _| assert_eq!(v.recent.as_ref().unwrap().list, ["content:second"]));
@@ -2685,7 +2760,7 @@ mod tests {
 
         // in a low window the list scrolls
         cx.simulate_resize(size(px(900.), px(100.)));
-        keys("alt-d alt-down up", cx);
+        keys("ctrl-l alt-down up", cx);
         click(200., 100. - 4. - 1. - 13., cx);
         assert_eq!(text(cx), "third");
 
@@ -3290,6 +3365,82 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn matching_case_and_regex(cx: &mut TestAppContext) {
+        let file = TempFile::new("matching");
+        let config = file.0.with_file_name("config.toml");
+        set_up(file.store(), cx);
+        cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
+        let (view, cx) = open_view("few".into(), cx);
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.run_until_parked();
+        // what was asked for and what is saved
+        let asked = |view: &Entity<SearchView>, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let asked = view.read_with(cx, |v, _| v.results.as_ref().unwrap().req.matching());
+            let saved = Settings::open(Some(config.clone()));
+            assert_eq!((asked.case, asked.regex), (saved.match_case, saved.match_regex));
+            (asked.case, asked.regex)
+        };
+        assert_eq!(asked(&view, cx), (false, false));
+        // in the entry and in the results
+        cx.simulate_keystrokes("alt-c");
+        assert_eq!(asked(&view, cx), (true, false));
+        cx.simulate_keystrokes("down down");
+        view.read_with(cx, |v, _| assert_eq!(v.cursor, Some(1)));
+        view.update_in(cx, |v, window, cx| {
+            v.toggle_regex(window, cx);
+            // the old rows are no longer for the keys
+            assert!(v.cursor.is_none() && v.results.is_some() && !v.is_current(cx));
+        });
+        assert_eq!(asked(&view, cx), (true, true));
+        view.read_with(cx, |v, cx| assert!(v.is_current(cx)));
+        cx.simulate_keystrokes("alt-r");
+        assert_eq!(asked(&view, cx), (true, false));
+        cx.simulate_keystrokes("alt-r");
+
+        // a new window begins with them, and then has its own
+        let (other, cx) = open_view("few".into(), cx);
+        assert_eq!(asked(&other, cx), (true, true));
+        cx.simulate_resize(size(px(900.), px(600.)));
+        // one click on REGEX, at the right end, does nothing, and two turn it off
+        for (click_count, regex) in [(1, true), (2, false)] {
+            let position = point(px(880.), px(586.));
+            cx.simulate_event(MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(gpui_kit::MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            assert_eq!(asked(&other, cx), (true, regex));
+        }
+        view.read_with(cx, |v, _| assert!(v.matching.case && v.matching.regex));
+
+        let diacritics = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let asked = other.read_with(cx, |v, _| !v.results.as_ref().unwrap().req.ignore_diacritics);
+            assert_eq!(asked, Settings::open(Some(config.clone())).match_diacritics);
+            asked
+        };
+        assert!(!diacritics(cx));
+        other.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.simulate_keystrokes("alt-d");
+        assert!(diacritics(cx));
+        // the entry has the letters of the key no more than before
+        other.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(cx), "few"));
+        cx.simulate_keystrokes("alt-d");
+        assert!(!diacritics(cx));
+        // an old daemon still finds something
+        cx.simulate_input("few old daemon");
+        cx.run_until_parked();
+        other.read_with(cx, |v, _| assert!(v.notice.is_some() && v.error.is_none() && v.total() == 3));
+    }
+
+    #[gpui_kit::test]
     fn single_and_double_click(cx: &mut TestAppContext) {
         set_up(Store::open(None), cx);
         let (view, cx) = open_view("few".into(), cx);
@@ -3436,10 +3587,10 @@ mod tests {
             let shown = cx.update(|window, cx| (window.has_active_dialog(cx), theme::colors(cx).high_contrast));
             (shown.0, shown.1, Settings::open(Some(config.clone())).high_contrast)
         };
-        assert_eq!(after("alt-c", cx), (true, false, None));
+        assert_eq!(after("alt-h", cx), (true, false, None));
         assert_eq!(after("down", cx), (true, true, None));
         assert_eq!(after("escape", cx), (false, false, None));
-        assert_eq!(after("alt-c down enter", cx), (false, true, Some(true)));
+        assert_eq!(after("alt-h down enter", cx), (false, true, Some(true)));
         view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
         // the desktop doesn't change it now
         let system = theme::System {
@@ -3447,13 +3598,13 @@ mod tests {
             ..Default::default()
         };
         cx.update(|_, cx| theme::apply(&system, cx));
-        assert_eq!(after("alt-c end", cx), (true, false, Some(true)));
+        assert_eq!(after("alt-h end", cx), (true, false, Some(true)));
         assert_eq!(after("up", cx), (true, true, Some(true)));
         assert_eq!(after("down enter", cx), (false, false, Some(false)));
         // back to the desktop's, which has it
-        assert_eq!(after("alt-c home enter", cx), (false, true, None));
+        assert_eq!(after("alt-h home enter", cx), (false, true, None));
         cx.update(|_, cx| theme::apply(&theme::System::default(), cx));
-        assert_eq!(after("alt-c", cx), (true, false, None));
+        assert_eq!(after("alt-h", cx), (true, false, None));
     }
 
     #[gpui_kit::test]
@@ -3586,7 +3737,7 @@ mod tests {
         let in_entry = |cx: &mut VisualTestContext| view.update_in(cx, |v, window, cx| v.focus_handle(cx).is_focused(window));
 
         // these go to the entry and select its text
-        for key in ["alt-d", "ctrl-e", "ctrl-l", "ctrl-f"] {
+        for key in ["ctrl-e", "ctrl-l", "ctrl-f"] {
             cx.simulate_keystrokes("f6");
             assert!(!in_entry(cx));
             cx.simulate_keystrokes(key);

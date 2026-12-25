@@ -1,4 +1,4 @@
-//! The dialogs to choose a theme, on Alt+T, an icon theme, on Alt+I, and high contrast, on Alt+C. Each choice
+//! The dialogs to choose a theme, on Alt+T, an icon theme, on Alt+I, and high contrast, on Alt+H. Each choice
 //! is shown as soon as it is reached.
 
 use crate::icons;

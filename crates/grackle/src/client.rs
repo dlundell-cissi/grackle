@@ -61,6 +61,10 @@ impl Progress {
     }
 }
 
+const OLD_DAEMON: &str = "The search service is too old to match case or regex. Install the new one";
+/// Nothing found is wrong then, so this is no error.
+pub const FINDS_EXACT_ACCENTS: &str = "The search service is too old to ignore diacritics. Install the new one";
+
 pub struct Conn(BufReader<UnixStream>);
 
 impl Conn {
@@ -84,7 +88,7 @@ impl Conn {
     /// bytes. Files behind a linked folder come back with the path that was typed. After
     /// `Error::Down`, drop the connection.
     pub fn ask(&mut self, req: &Request, progress: &Progress) -> Result<Response, Error> {
-        let (q, links) = links::add_real_paths(&units::sizes_to_bytes(&req.q));
+        let (q, links) = links::add_real_paths(&units::sizes_to_bytes(&req.q), req.match_regex);
         let req = Request {
             q,
             progress: true,
@@ -103,6 +107,8 @@ impl Conn {
         }
         match resp.error {
             Some(e) => Err(Error::Query(e)),
+            // it ignored them, so these are the hits of another search
+            None if (resp.match_case, resp.match_regex) != (req.match_case, req.match_regex) => Err(Error::Query(OLD_DAEMON.into())),
             None => {
                 resp.hits.iter_mut().for_each(|h| links.as_typed(&mut h.path));
                 Ok(resp)
@@ -151,6 +157,26 @@ pub mod tests {
         };
         Conn(BufReader::new(ours)).ask(&req, &Progress::default()).unwrap();
         assert_eq!(daemon.join().unwrap(), "size:>1000000");
+    }
+
+    #[test]
+    fn an_old_daemon_cant_match_case() {
+        for (answer, ok) in [
+            (&b"{\"total\":7,\"hits\":[]}\n"[..], false),
+            (b"{\"total\":7,\"case\":true,\"hits\":[]}\n", true),
+        ] {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            (&theirs).write_all(answer).unwrap();
+            let req = Request {
+                match_case: true,
+                ..query("x")
+            };
+            let answer = Conn(BufReader::new(ours)).ask(&req, &Progress::default());
+            match answer {
+                Ok(_) => assert!(ok),
+                Err(e) => assert_eq!((e, ok), (Error::Query(OLD_DAEMON.into()), false)),
+            }
+        }
     }
 
     #[test]
@@ -289,6 +315,28 @@ pub mod tests {
         // decimal: the daemon's own 1 MB would leave only the larger file
         assert_eq!(d.names(&query("size:>=1mb")), ["beta.txt", "gamma.pdf"]);
         assert!(matches!(d.search(&query("size:>lots")), Err(Error::Query(_))));
+    }
+
+    #[test]
+    fn matches_case_and_regex() {
+        let d = Daemon::start("matching", &[("IMG_1.jpg", 1), ("img_2.jpg", 1), ("sub/IMG_x.jpg", 1)]);
+        std::os::unix::fs::symlink("sub", d.files().join("link")).unwrap();
+        let folder = d.files().canonicalize().unwrap().display().to_string();
+        let find = |q: &str, match_case, match_regex| {
+            let req = Request {
+                match_case,
+                match_regex,
+                ..query(&q.replace('~', &folder))
+            };
+            d.names(&req).join(" ")
+        };
+        assert_eq!(find("IMG_ ext:jpg", false, false), "IMG_1.jpg img_2.jpg IMG_x.jpg");
+        assert_eq!(find("IMG_ ext:jpg", true, false), "IMG_1.jpg IMG_x.jpg");
+        assert_eq!(find("^img_\\d", false, true), "IMG_1.jpg img_2.jpg");
+        assert_eq!(find("^img_\\d size:<1kb", true, true), "img_2.jpg");
+        // a path in a regex is left alone, but not the folder of a modifier
+        assert_eq!(find("~/link/.*jpg", false, true), "");
+        assert_eq!(find("under:~/link jpg$", false, true), "IMG_x.jpg");
     }
 
     #[test]

@@ -12,10 +12,13 @@ The names come from voidtools' [INI page](https://www.voidtools.com/support/ever
 | [Icon theme](#icon-theme) | none | `icon_theme` | `"Default"` | `config.toml`, Alt+I |
 | [Font](#font) | `font` | `font` | the desktop's | `config.toml`, Alt+F |
 | [Font size](#font-size) | `font_size`, in pixels | `font_size`, in points | the desktop's | `config.toml`, Alt+F |
-| [High contrast](#high-contrast) | none | `high_contrast` | the desktop's | `config.toml`, Alt+C |
+| [High contrast](#high-contrast) | none | `high_contrast` | the desktop's | `config.toml`, Alt+H |
 | [Open with a single click](#open-with-a-single-click) | `single_click_open` | `single_click_open` | `0` | only in the code |
 | [Folders first](#folders-first) | `folders_first` | `folders_first` | `0` | only in the code |
 | [Natural sort](#natural-sort) | none | `natural_sort` | `true` | only in the code |
+| [Match case](#match-case) | `match_case` | `match_case` | `false` | `config.toml`, Alt+C |
+| [Match regex](#match-regex) | `match_regex` | `match_regex` | `false` | `config.toml`, Alt+R |
+| [Match diacritics](#match-diacritics) | `match_diacritics` | `match_diacritics` | `false` | `config.toml`, Alt+D |
 | [Search history](#search-history) | `search_history_enabled` | `search_history_enabled` | `false` | only in the code |
 | [Esc closes the window](#esc-closes-the-window) | `esc_action`, with other values | `esc_closes` | `true` | only in the code |
 
@@ -87,6 +90,22 @@ Numbers in names are sorted as numbers: `3.mp3`, `20.mp3`, `100.mp3`. With `fals
 The pages have no name for it.
 
 ## Search
+
+### Match case
+
+With `true`, upper and lower case are different, also in `content:`. Each window has its own, which Alt+C switches; the file has the last choice, for new windows.
+
+Everything remembers it too, as 1 or 0.
+
+### Match regex
+
+With `true`, each word of the search is a regular expression. Alt+R switches it, and it is remembered like Match case.
+
+### Match diacritics
+
+With `true`, `e` and `é` are different. With `false`, each finds the other, in names and paths. Alt+D switches it, and it is remembered like Match case.
+
+It is off by default in Everything too.
 
 ### Search history
 

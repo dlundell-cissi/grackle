@@ -1,10 +1,11 @@
-//! What the user can choose. The themes, the font and the contrast have dialogs and are in the settings
-//! file; a Preferences dialog will change the rest, which are always the defaults until then.
+//! What the user can choose. The themes, the font, the contrast and how searches match are in the settings
+//! file, and have dialogs or keys; a Preferences dialog will change the rest, which are always the defaults until then.
 
 use crate::icons::BUILT_IN;
 use crate::state;
 use crate::theme::{Font, SYSTEM};
 use gpui_kit::Global;
+use grackle_index::query::Matching;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,12 @@ pub struct Settings {
     pub font: Font,
     /// `high_contrast` in the file. None is as in the desktop, and isn't there.
     pub high_contrast: Option<bool>,
+    /// `match_case` in the file, only when it is on. For new windows: each has its own from then on.
+    pub match_case: bool,
+    /// `match_regex`, likewise.
+    pub match_regex: bool,
+    /// `match_diacritics`, likewise. When it is off, `e` finds `é` too.
+    pub match_diacritics: bool,
     /// None keeps the settings in memory only.
     path: Option<PathBuf>,
     /// What the user has to know about the file.
@@ -67,18 +74,23 @@ impl Settings {
             }
             size.map(|n| n as f32)
         });
-        let high_contrast = file.get(HIGH_CONTRAST).and_then(|v| {
-            let on = v.as_bool();
-            if on.is_none() {
-                bad(HIGH_CONTRAST);
-            }
-            on
-        });
+        let on = |key| {
+            file.get(key).and_then(|v| {
+                let on = v.as_bool();
+                if on.is_none() {
+                    bad(key);
+                }
+                on
+            })
+        };
         Settings {
             theme: text(THEME),
             icon_theme: text(ICON_THEME),
             font: Font { family: text(FONT), size },
-            high_contrast,
+            high_contrast: on(HIGH_CONTRAST),
+            match_case: on(MATCH_CASE).unwrap_or_default(),
+            match_regex: on(MATCH_REGEX).unwrap_or_default(),
+            match_diacritics: on(MATCH_DIACRITICS).unwrap_or_default(),
             path,
             problem,
             ..Settings::default()
@@ -108,6 +120,28 @@ impl Settings {
     pub fn set_high_contrast(&mut self, high_contrast: Option<bool>) {
         self.high_contrast = high_contrast;
         self.save([(HIGH_CONTRAST, high_contrast.map(Value::from))]);
+    }
+
+    /// Change how searches match and save it.
+    pub fn set_matching(&mut self, matching: Matching) {
+        self.match_case = matching.case;
+        self.match_regex = matching.regex;
+        self.match_diacritics = !matching.ignore_diacritics;
+        let values = [
+            (MATCH_CASE, self.match_case),
+            (MATCH_REGEX, self.match_regex),
+            (MATCH_DIACRITICS, self.match_diacritics),
+        ];
+        self.save(values.map(|(key, on)| (key, on.then(|| on.into()))));
+    }
+
+    /// For a new window.
+    pub fn matching(&self) -> Matching {
+        Matching {
+            case: self.match_case,
+            regex: self.match_regex,
+            ignore_diacritics: !self.match_diacritics,
+        }
     }
 
     /// The rest of the file stays as it is, with its comments.
@@ -160,6 +194,9 @@ impl Default for Settings {
             icon_theme: None,
             font: Font::default(),
             high_contrast: None,
+            match_case: false,
+            match_regex: false,
+            match_diacritics: false,
             path: None,
             problem: None,
         }
@@ -173,6 +210,9 @@ const ICON_THEME: &str = "icon_theme";
 const FONT: &str = "font";
 const FONT_SIZE: &str = "font_size";
 const HIGH_CONTRAST: &str = "high_contrast";
+const MATCH_CASE: &str = "match_case";
+const MATCH_REGEX: &str = "match_regex";
+const MATCH_DIACRITICS: &str = "match_diacritics";
 
 /// `$XDG_CONFIG_HOME/grackle/config.toml`
 pub fn path() -> Option<PathBuf> {
@@ -321,6 +361,26 @@ mod tests {
         }
         fs::write(&real, "high_contrast = 1\n").unwrap();
         assert_eq!(open().high_contrast, None);
+
+        // only what is on is there
+        fs::write(&real, "font_size = 12\n").unwrap();
+        for (case, regex, diacritics, lines) in [
+            (true, false, false, "match_case = true\n"),
+            (true, true, true, "match_case = true\nmatch_regex = true\nmatch_diacritics = true\n"),
+            (false, true, false, "match_regex = true\n"),
+            (false, false, false, ""),
+        ] {
+            let matching = Matching {
+                case,
+                regex,
+                ignore_diacritics: !diacritics,
+            };
+            open().set_matching(matching);
+            assert_eq!(open().matching(), matching);
+            assert_eq!(fs::read_to_string(&real).unwrap(), format!("font_size = 12\n{lines}"));
+        }
+        fs::write(&real, "match_case = 1\nmatch_regex = \"yes\"\n").unwrap();
+        assert_eq!(open().matching(), Settings::default().matching());
         fs::remove_dir_all(&dir).unwrap();
     }
 

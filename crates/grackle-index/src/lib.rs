@@ -9,6 +9,7 @@ pub mod scan;
 pub mod snapshot;
 
 use rayon::prelude::*;
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -22,6 +23,43 @@ pub fn lowercase(name: &[u8]) -> Vec<u8> {
     match std::str::from_utf8(name) {
         Ok(s) if !s.is_ascii() => s.to_lowercase().into_bytes(),
         _ => name.to_ascii_lowercase(),
+    }
+}
+
+/// The letter without its accents: `é` and `å` give `e` and `a`. Nothing for an accent on its own, as in
+/// names that spell `é` with two characters. `æ` and `ø` are what Swedish writes as `ä` and `ö`, so they
+/// give `a` and `o`, and `ß` gives `ss`. Unicode takes none of these three apart. Others that it doesn't
+/// stay, such as `ł`, and so do signs of scripts where a mark makes another letter, such as `が`.
+pub fn base_letters(c: char) -> impl Iterator<Item = char> {
+    let accent = |c| matches!(c, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}');
+    let (mut base, mut accents) = (None, false);
+    if !c.is_ascii() {
+        unicode_normalization::char::decompose_canonical(c, |part| {
+            if accent(part) {
+                accents = true;
+            } else {
+                base = base.or(Some(part));
+            }
+        });
+    }
+    // `ǿ` is an `ø` with an accent
+    let letters = match if accents { base } else { Some(c) } {
+        Some('æ') => [Some('a'), None],
+        Some('Æ') => [Some('A'), None],
+        Some('ø') => [Some('o'), None],
+        Some('Ø') => [Some('O'), None],
+        Some('ß') => [Some('s'); 2],
+        Some('ẞ') => [Some('S'); 2],
+        letter => [letter, None],
+    };
+    letters.into_iter().flatten()
+}
+
+/// Names that aren't UTF-8 stay as they are.
+pub fn without_diacritics(name: &[u8]) -> Cow<'_, [u8]> {
+    match std::str::from_utf8(name) {
+        Ok(s) if !s.is_ascii() => Cow::Owned(s.chars().flat_map(base_letters).collect::<String>().into_bytes()),
+        _ => Cow::Borrowed(name),
     }
 }
 

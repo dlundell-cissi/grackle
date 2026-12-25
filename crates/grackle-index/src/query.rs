@@ -9,13 +9,13 @@
 //! children), `under:/dir` (everything below), `depth:2` `depth:<3`, `empty:` (empty folders),
 //! `content:text` (reads files; slow), `dupe:` (same name), `sizedupe:` (same size),
 //! `namesizedupe:` (both).
-//! `Matching` puts `case:` or `regex:` in front of every term.
+//! `Matching` puts `case:` or `regex:` in front of every term, or ignores diacritics.
 //! A bare `.deb` ranks .deb files first; bare `pdf` `word` `excel` `powerpoint` (and
 //! `spreadsheet` `presentation`) also match files of that type and rank them first.
 //! Ranges: `size:>1gb` `size:1mb..10mb` `size:empty|tiny|small|medium|large|huge|gigantic`,
 //! `dm:today|yesterday|thisweek|thismonth|thisyear|last<N><day|week|month|year>s|2026|2026-10|2026-10-25`.
 
-use crate::{Index, Kind, Viewer};
+use crate::{Index, Kind, Viewer, base_letters, without_diacritics};
 use jiff::civil::Date;
 use jiff::tz::{AmbiguousOffset, TimeZone};
 use jiff::{ToSpan, ZonedDateTime};
@@ -29,6 +29,8 @@ pub struct Matching {
     pub case: bool,
     /// As if `regex:` was in front of every term.
     pub regex: bool,
+    /// `e` matches `é`, and the other way round. Not in regexes and `content:`.
+    pub ignore_diacritics: bool,
 }
 
 pub struct Query {
@@ -109,8 +111,9 @@ enum Node {
 }
 
 enum Leaf {
-    Name(Pat),
-    Path(Pat),
+    /// The flag: without diacritics, which the pattern then doesn't have either.
+    Name(Pat, bool),
+    Path(Pat, bool),
     Ext(Vec<Vec<u8>>),
     Size(i64, i64),
     Mtime(i64, i64),
@@ -166,7 +169,7 @@ impl Query {
         let toks = tokens(s);
         let mut boost = Vec::new();
         // `case:excel` and `regex:excel` are no type words, so neither is `excel` here
-        let types = if matching == Matching::default() { &toks[..] } else { &[] };
+        let types = if !matching.case && !matching.regex { &toks[..] } else { &[] };
         for t in types {
             let t = t.to_lowercase();
             match t.strip_prefix('.') {
@@ -255,8 +258,8 @@ fn seq(toks: &mut std::vec::IntoIter<String>, found: &mut Found, depth: usize) -
 fn cost(n: &Node) -> u8 {
     match n {
         Node::Leaf(Leaf::Content(..)) => 3,
-        Node::Leaf(Leaf::Path(_) | Leaf::Parent(_) | Leaf::Under(_)) => 2,
-        Node::Leaf(Leaf::Name(Pat::Re(_))) => 1,
+        Node::Leaf(Leaf::Path(..) | Leaf::Parent(_) | Leaf::Under(_)) => 2,
+        Node::Leaf(Leaf::Name(Pat::Re(_), _)) => 1,
         Node::Leaf(_) => 0,
         Node::Not(n) => cost(n),
         Node::All(v) | Node::Any(v) => v.iter().map(cost).max().unwrap_or(0),
@@ -286,8 +289,14 @@ fn eval(n: &Node, ix: &Index, i: u32, viewer: Option<&Viewer>, read: Option<u64>
             let folder = || ix.folder(i, viewer);
             let dated = || folder().map_or(e, |f| &ix.entries[f as usize]);
             Some(match l {
-                Leaf::Name(p) => p.is_match(if p.case() { ix.name(i) } else { ix.lname(i) }),
-                Leaf::Path(p) => p.is_match(&if p.case() { ix.path(i) } else { ix.lpath(i) }),
+                Leaf::Name(p, fold) => {
+                    let name = if p.case() { ix.name(i) } else { ix.lname(i) };
+                    if *fold { p.is_match(&without_diacritics(name)) } else { p.is_match(name) }
+                }
+                Leaf::Path(p, fold) => {
+                    let path = if p.case() { ix.path(i) } else { ix.lpath(i) };
+                    if *fold { p.is_match(&without_diacritics(&path)) } else { p.is_match(&path) }
+                }
                 Leaf::Ext(list) => ix.ext(i).is_some_and(|x| list.iter().any(|l| l == x)) && folder().is_none(),
                 Leaf::Size(lo, hi) => (*lo..*hi).contains(&(e.size as i64)) && folder().is_none(),
                 Leaf::Mtime(lo, hi) => (*lo..*hi).contains(&dated().mtime),
@@ -556,6 +565,7 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
     // a bare type word: the name containing it, or a file of that type
     let typed = (!re && !path && !case && leaves.is_empty()).then(|| type_word(&t.to_lowercase())).flatten();
     if !t.is_empty() {
+        let mut fold = false;
         let pat = if re {
             let src = if case { t.to_string() } else { format!("(?i){t}") };
             found.regexes += 1;
@@ -565,7 +575,14 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
             let re = RegexBuilder::new(&src).size_limit(REGEX_SIZE).dfa_size_limit(REGEX_CACHE).build();
             Pat::Re(re.map_err(|e| e.to_string())?)
         } else {
-            let p = if case { t.to_string() } else { t.to_lowercase() };
+            let mut p = if case { t.to_string() } else { t.to_lowercase() };
+            if found.matching.ignore_diacritics {
+                let folded: String = p.chars().flat_map(base_letters).collect();
+                // an accent alone would leave nothing, which is in every name
+                if !folded.is_empty() {
+                    (p, fold) = (folded, true);
+                }
+            }
             if p.contains(['*', '?']) {
                 Pat::Glob(p.into_bytes(), case)
             } else if p.starts_with('/') {
@@ -574,7 +591,7 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
                 Pat::Sub(Finder::new(p.as_bytes()).into_owned(), case)
             }
         };
-        leaves.push(if path || t.contains('/') { Leaf::Path(pat) } else { Leaf::Name(pat) });
+        leaves.push(if path || t.contains('/') { Leaf::Path(pat, fold) } else { Leaf::Name(pat, fold) });
     }
     if leaves.is_empty() {
         return Ok(None); // a pure flag like `dupe:`
@@ -835,9 +852,9 @@ mod tests {
         assert_eq!(names(&ix, "len:<4 folder:"), ["/", "etc"]);
     }
 
-    const CASE: Matching = Matching { case: true, regex: false };
-    const REGEX: Matching = Matching { case: false, regex: true };
-    const BOTH: Matching = Matching { case: true, regex: true };
+    const CASE: Matching = Matching { case: true, regex: false, ignore_diacritics: false };
+    const REGEX: Matching = Matching { case: false, regex: true, ignore_diacritics: false };
+    const BOTH: Matching = Matching { case: true, regex: true, ignore_diacritics: false };
 
     fn names_as(ix: &Index, q: &str, matching: Matching) -> Vec<String> {
         let q = Query::parse_as(q, matching).unwrap_or_else(|e| panic!("{q}: {e}"));
@@ -937,6 +954,52 @@ mod tests {
         assert_eq!(both("^/docs/r"), [""; 0]);
         assert_eq!(both("nocase:^rep"), ["Report.TXT", "report.txt"]);
         assert_eq!(names_as(&ix, "regex:^rep", CASE), ["report.txt"]);
+    }
+
+    #[test]
+    fn ignoring_diacritics() {
+        let mut ix = Index::default();
+        let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
+        let dir = ix.push(root, "Mötén".as_bytes(), Kind::Dir, 0, 0, 0o755, 0, 0);
+        // the third spells é with two characters
+        for name in ["resume.txt", "R\u{e9}sum\u{e9}.txt", "re\u{301}sume\u{301}.odt", "Ångström.pdf", "Smørbrød", "smörgås", "Ærlig", "ärlig", "Straße", "strasse", "Łódź", "が", "か", "각", "table.xlsx"] {
+            ix.push(dir, name.as_bytes(), Kind::File, 1, 0, 0o644, 0, 0);
+        }
+        let run = |q: &str, case, regex| names_as(&ix, q, Matching { case, regex, ignore_diacritics: true });
+        let find = |q: &str| run(q, false, false);
+        for q in ["resume", "résumé", "RÉSUMÉ", "re\u{301}sume\u{301}", "r?s?m?.*"] {
+            assert_eq!(find(q).len(), 3, "{q}");
+        }
+        assert_eq!(names(&ix, "resume"), ["resume.txt"], "without the flag");
+        assert_eq!(names(&ix, "résumé"), ["Résumé.txt"]);
+        assert_eq!(find("angstrom"), ["Ångström.pdf"]);
+        assert_eq!(find("!resume !ang ext:txt;pdf"), [""; 0]);
+        assert_eq!(find("moten/ang"), ["Ångström.pdf"], "paths");
+        assert_eq!(find("/moten/res").len(), 3, "from the root");
+        // letters of their own
+        for q in ["ærlig", "ärlig", "arlig"] {
+            assert_eq!(find(q), ["ärlig", "Ærlig"], "{q}");
+        }
+        for q in ["smø", "smö", "smo", "SMǾ"] {
+            assert_eq!(find(q), ["smörgås", "Smørbrød"], "{q}");
+        }
+        for q in ["straße", "strasse", "STRAẞE", "stras"] {
+            assert_eq!(find(q), ["strasse", "Straße"], "{q}");
+        }
+        assert_eq!(run("Ærl", true, false), ["Ærlig"]);
+        assert_eq!(find("aerlig"), [""; 0]);
+        assert_eq!((find("lodz").len(), find("łodz").len()), (0, 1));
+        assert_eq!((find("か"), find("が"), find("가")), (vec!["か".into()], vec!["が".into()], vec![]));
+        assert_eq!(find("\u{301}"), ["re\u{301}sume\u{301}.odt"], "an accent alone is not in everything");
+        assert_eq!(find("excel"), ["table.xlsx"], "still a type");
+        // with the others
+        assert_eq!(run("Resume", true, false), ["Résumé.txt"]);
+        assert_eq!(run("^resume", false, true), ["resume.txt"], "a regex says exactly what it means");
+        assert_eq!(find("regex:^resume"), ["resume.txt"]);
+        // folders by their name
+        assert_eq!(find("under:/moten"), [""; 0]);
+        let q = Query::parse_as("content:é", Matching { ignore_diacritics: true, ..Matching::default() }).unwrap();
+        assert_eq!(q.texts().next().unwrap().0, "é".as_bytes());
     }
 
     #[test]

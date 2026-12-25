@@ -11,6 +11,13 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 ## Everything's names
 
 - **Everything's setting names are on two pages.** The forum's list for 1.5 has only the new settings, so older ones such as `single_click_open` and `search_history_enabled` are missing there. `font` and `font_size` are only in the forum's list. A name is missing only if neither page has it.
+- **What Everything does without `match_diacritics`** is only told by its author in the forum: `e` finds `é`, and `é` finds `e`. Letters such as `ø` and `ß`, and the text in the status bar, aren't documented.
+
+## Letters
+
+- **`é` can be one character or two**, an `e` and an accent that is drawn over it. Names from macOS often have two. They look the same, but are different names on the disk.
+- **Unicode doesn't take `æ`, `ø` and `ß` apart**, though people expect them to match `ä`, `ö` and `ss`. They are listed by hand, and `ß` is why one character can be two letters.
+- **Taking all of Unicode's marks away goes too far.** `が` would become `か`, and a Korean syllable would fall apart. Only the blocks of accents count (`base_letters` in `grackle-index`).
 
 ## The desktop's settings
 

@@ -46,14 +46,15 @@ impl Links {
     }
 }
 
-/// `query`, where terms with a path through a link also have the path that it leads to.
-pub fn add_real_paths(query: &str) -> (String, Links) {
+/// `query`, where terms with a path through a link also have the path that it leads to. With `regex`, plain
+/// terms are regexes.
+pub fn add_real_paths(query: &str, regex: bool) -> (String, Links) {
     let mut links = Links::default();
     let shares = shares();
     let mut out: Vec<String> = query.chars().map(String::from).collect();
     let terms = terms(query);
     for term in &terms {
-        if let Some(new) = with_real_path(&term.text, &shares, &mut links) {
+        if let Some(new) = with_real_path(&term.text, regex, &shares, &mut links) {
             out[term.span.clone()].fill(String::new());
             out[term.span.start] = new;
         }
@@ -70,7 +71,7 @@ pub fn add_real_paths(query: &str) -> (String, Links) {
     (out, links)
 }
 
-fn with_real_path(term: &str, shares: &[PathBuf], links: &mut Links) -> Option<String> {
+fn with_real_path(term: &str, regex: bool, shares: &[PathBuf], links: &mut Links) -> Option<String> {
     let (not, term) = term.strip_prefix('!').map_or(("", term), |t| ("!", t));
     // nothing is found by what a query excludes
     let mut ignored = Links::default();
@@ -91,6 +92,9 @@ fn with_real_path(term: &str, shares: &[PathBuf], links: &mut Links) -> Option<S
         if key == "regex" || !PREFIXES.contains(&key.as_str()) {
             return None;
         }
+    }
+    if regex {
+        return None;
     }
     let (keys, path) = term.split_at(start);
     let wildcard = path.find(['*', '?']);
@@ -221,7 +225,7 @@ mod tests {
         let dir = dir.to_str().unwrap();
         let find = |q: &str| {
             let q = q.replace('~', dir);
-            assert!(Query::parse(&add_real_paths(&q).0).is_ok(), "{q}");
+            assert!(Query::parse(&add_real_paths(&q, false).0).is_ok(), "{q}");
             let (_, resp) = d.search(&Request { q, ..Default::default() }).unwrap();
             // each of them can be opened under the path that is shown
             assert!(resp.hits.iter().all(|h| Path::new(&h.path).exists()));
@@ -389,12 +393,12 @@ mod tests {
         std::fs::create_dir_all(&inside).unwrap();
         symlink(&inside, dir.join("bin")).unwrap();
         let q = format!("{}/", dir.join("bin").display());
-        let (sent, links) = add_real_paths(&q);
+        let (sent, links) = add_real_paths(&q, false);
         assert_eq!(sent, format!("<\"{q}\"|\"{inside}/\">"));
         let mut path = format!("{inside}/ls");
         links.as_typed(&mut path);
         assert_eq!(path, format!("{q}ls"));
-        assert_eq!(add_real_paths(&format!("{q}|{inside}/")).1, Links::default(), "both were typed");
+        assert_eq!(add_real_paths(&format!("{q}|{inside}/"), false).1, Links::default(), "both were typed");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -426,10 +430,10 @@ mod tests {
             "ext:~/link/",
         ] {
             let q = q.replace('~', dir_text);
-            assert_eq!(add_real_paths(&q), (q.clone(), Links::default()));
+            assert_eq!(add_real_paths(&q, false), (q.clone(), Links::default()));
         }
         let long = format!("{}/link/ {}", dir_text, "a ".repeat((MAX_QUERY - dir_text.len()) / 2 - 10));
-        assert_eq!(add_real_paths(&long), (long.clone(), Links::default()), "it would be too long");
+        assert_eq!(add_real_paths(&long, false), (long.clone(), Links::default()), "it would be too long");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

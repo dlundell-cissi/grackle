@@ -254,6 +254,22 @@ What has been done, oldest first. The newest step goes at the end.
    - `docs/shortcuts.md` lacked Alt+F, and `docs/install.md` still told about windows that use Kestrel's daemon.
    - `docs/preferences.md` and `docs/insights.md` needed no changes. What the insights say about how the desktops behave was not tried again.
 
+51. **Match case and regex in the window.** Alt+C and Alt+R switch them, and the status bar says CASE and REGEX at its right end, with thin lines between the parts, as in Everything. A double click on one turns it off, also as there.
+   - High contrast has moved from Alt+C to Alt+H.
+   - They are remembered in `config.toml` as `match_case` and `match_regex`, because Everything remembers them. Each window has its own, like its columns, so that the status bar always tells how that window's results were found.
+   - The old results stay until the answer is here, but keys such as Enter wait for the new ones, as while typing.
+   - The bold letters in the names follow: they are what the regex matched, and with match case only the same case. That needs the crate `regex` in the window, which the daemon already had.
+   - A path in a regex isn't changed for linked folders, because it can't be told from the rest. `under:` and `parent:` still are.
+   - An older daemon ignores both. Then the status bar says that the search service is too old, instead of showing the hits of another search.
+
+52. **Match diacritics**, on Alt+D, with DIACRITICS in the status bar. It is off by default, as in Everything, so `ars` now finds "Års" and `résumé` finds "resume". That is new: until now they always counted.
+   - Alt+D no longer goes to the search entry. Ctrl+E, Ctrl+L and Ctrl+F still do.
+   - The daemon does it, with a new request field `ignore_diacritics`. It is the opposite of Everything's name, so that a request without it is answered as before.
+   - The bold letters follow, also where a name spells `é` with two characters.
+   - `æ` counts as `ä`, `ø` as `ö` and `ß` as `ss`, as Daniel suggested. Unicode doesn't take those apart. Others, such as `ł`, stay letters of their own. What Everything does with any of them isn't documented.
+   - With an older daemon the search still works, but accents count, and the status bar says why. An error would have stopped every search until the new one is installed.
+   - What the status bar says in Everything isn't documented either. DIACRITICS is a guess, after CASE and REGEX.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

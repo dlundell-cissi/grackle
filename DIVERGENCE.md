@@ -67,6 +67,8 @@ Any local user can talk to the daemon, and it runs as root. These are changes fo
 
 - **Match case and regex for a whole search**: the request fields `case` and `regex`, which the response repeats when they were applied ([docs/protocol.md](docs/protocol.md#match-case-and-regex)). They are the starting values of what `case:` and `regex:` switch on in `query.rs` (`Matching`, `Query::parse_as`). The key of a page has both. The user's last search (`LAST` in `main.rs`) is only narrowed with the same `case`, and never with `regex`. Without the fields, the searches and replies are the same as before.
 
+- **Ignoring diacritics**: the request field `ignore_diacritics`, which works in the same way ([docs/protocol.md](docs/protocol.md#diacritics)). `without_diacritics` in `lib.rs` takes the accents out of a name while it is compared, with the crate `unicode-normalization`. The index doesn't keep names without them, because most are ASCII and have none. On 690,000 files in `/usr`, `share/lib` took 52 ms instead of 47, and names took as long as before.
+
 ## Removed from the daemon
 
 - **The HTTP interface** (`--http`, `http.rs`). It was a network service in a root process, and the systemd unit blocked it anyway.

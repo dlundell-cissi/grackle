@@ -16,7 +16,7 @@ A number leads to [Decisions](#decisions).
 
 | Key | What it does | State |
 |---|---|---|
-| Alt+D, Ctrl+E, Ctrl+L | goes to the search entry and selects its text | Done |
+| Ctrl+E, Ctrl+L | goes to the search entry and selects its text | Done. Everything also has Alt+D for this: [decision 8](#decisions) |
 | Ctrl+F | the same, until there is something to find within the results | Done: [decision 3](#decisions) |
 | F6, Shift+F6 | goes to the next or previous part of the window | Done. There are only two parts, so it does the same as Tab |
 | Tab, Shift+Tab | switches between the search entry and the results | Done. Not in the 1.5 list |
@@ -29,7 +29,10 @@ A number leads to [Decisions](#decisions).
 | Alt+T | chooses a theme | Done. Grackle's own |
 | Alt+I | chooses an icon theme | Done. Grackle's own |
 | Alt+F | chooses a font and its size | Done. Grackle's own |
-| Alt+C | chooses high contrast: as the desktop, on or off | Done. Grackle's own |
+| Alt+H | chooses high contrast: as the desktop, on or off | Done. Grackle's own |
+| Alt+C | matches case, or no longer | Done. Grackle's own: [decision 8](#decisions) |
+| Alt+R | searches with regular expressions, or no longer | Done. Grackle's own: [decision 8](#decisions) |
+| Alt+D | matches diacritics, so that `e` and `é` differ, or no longer | Done. Grackle's own: [decision 8](#decisions) |
 | Ctrl+Shift+Delete | clears the search history | Done. Grackle's own |
 
 ## In the search entry
@@ -95,12 +98,13 @@ The mouse does the same: Shift+click extends the selection, Ctrl+click selects o
 5. **Jumping to a name by typing** comes later, if at all. The daemon would have to find the row, which it can't do today.
 6. **Shift+Delete** always asks first, and says how many files.
 7. **Undo and redo** are for the trash, renaming and pasting only. Everything's Alt+Backspace for undo is left out, because it is an odd key for it. What Shift+Delete deleted can't come back. Undoing a pasted copy moves the copy to the trash, so that nothing is lost if it was changed in the meantime.
+8. **Match case, regex and diacritics** have Alt+C, Alt+R and Alt+D. Everything 1.5 has no keys for them, and in 1.4 they were Ctrl+I, Ctrl+R and Ctrl+M. In Everything, Alt+D goes to the search entry; Grackle has Ctrl+E, Ctrl+L and Ctrl+F for that.
 
 ## Changed since 1.4
 
 The manual on the website is still for 1.4. In the 1.5 list:
 
-- Ctrl+I, Ctrl+B, Ctrl+M and Ctrl+R no longer switch matching of case, whole words, accents and regular expressions. Those have no keys, so Grackle has none for them either. Ctrl+B now selects a bookmark.
+- Ctrl+I, Ctrl+B, Ctrl+M and Ctrl+R no longer switch matching of case, whole words, accents and regular expressions. Those have no keys any more. Grackle has its own for case, accents and regular expressions: [decision 8](#decisions). Ctrl+B now selects a bookmark.
 - Ctrl+E now goes to the search entry. Reading sizes and dates again is Ctrl+Shift+E.
 - F3 no longer goes to the search entry.
 

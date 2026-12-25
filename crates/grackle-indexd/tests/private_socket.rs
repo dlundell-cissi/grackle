@@ -158,6 +158,7 @@ fn case_and_regex_are_confirmed() {
         ("alpha", r#""case":true"#, "alpha.md", r#""case":true,"#),
         ("^a.*t$", r#""regex":true"#, "Alpha.txt", r#""regex":true,"#),
         ("^a", r#""regex":true,"case":true"#, "alpha.md", r#""case":true,"regex":true,"#),
+        ("álpha", r#""ignore_diacritics":true"#, "alpha.md Alpha.txt", r#""ignore_diacritics":true,"#),
     ] {
         let (reply, found) = raw(&s, &format!(r#"{{"q":"{q}",{fields}}}"#));
         assert_eq!(found, names, "{q}");
@@ -180,12 +181,12 @@ fn case_and_regex_are_confirmed() {
 fn case_and_regex_get_their_own_results() {
     // enough others that the last search is used at all
     let mut files: Vec<String> = (0..40).map(|i| format!("other-{i}")).collect();
-    files.extend(["Leaf(b)c", "leaf(b)c", "leafbc", "Leafbc"].map(String::from));
+    files.extend(["Leaf(b)c", "leaf(b)c", "leafbc", "Leafbc", "léaf(b)c"].map(String::from));
     let f = Folder::new("toggle", &files.iter().map(String::as_str).collect::<Vec<_>>());
     let d = Daemon::start(&f.0);
     d.search("leaf");
-    let modes = ["", r#","case":true"#, r#","regex":true"#, r#","case":true,"regex":true"#];
-    let expected = ["Leaf(b)c leaf(b)c", "leaf(b)c", "Leafbc leafbc", "leafbc"];
+    let modes = ["", r#","case":true"#, r#","regex":true"#, r#","case":true,"regex":true"#, r#","ignore_diacritics":true"#];
+    let expected = ["Leaf(b)c leaf(b)c", "leaf(b)c", "Leafbc leafbc", "leafbc", "Leaf(b)c leaf(b)c léaf(b)c"];
     let sorted = |names: String| {
         let mut v: Vec<_> = names.split(' ').collect();
         v.sort();
@@ -562,7 +563,7 @@ fn links_open_no_folders() {
     for q in ["treasure", "content:treasure", "file: treasure", "regex:treasure-[0-9]", "~/ treasure"] {
         assert_eq!(paths(q), "~/open/inside/treasure-0", "{q}");
     }
-    for fields in [r#""case":true"#, r#""regex":true"#, r#""case":true,"regex":true"#] {
+    for fields in [r#""case":true"#, r#""regex":true"#, r#""case":true,"regex":true"#, r#""ignore_diacritics":true"#] {
         for q in ["treasure", "/treasure", "content:treasure"] {
             let r = ask(&connect_as_user(&d.sock), &format!(r#"{{"q":"{q}",{fields}}}"#)).unwrap();
             // from the root there is no /treasure

@@ -30,6 +30,10 @@ pub struct Request {
     /// Every plain term as if `regex:` was in front of it.
     #[serde(default, rename = "regex")]
     pub match_regex: bool,
+    /// Plain terms match with and without accents: `e` and `é`. The opposite of Everything's
+    /// `match_diacritics`, so that a request without it gets what it always got.
+    #[serde(default)]
+    pub ignore_diacritics: bool,
     #[serde(default)]
     pub offset: usize,
     /// `None` = all hits.
@@ -57,6 +61,7 @@ impl Request {
         Matching {
             case: self.match_case,
             regex: self.match_regex,
+            ignore_diacritics: self.ignore_diacritics,
         }
     }
 }
@@ -79,12 +84,14 @@ pub struct Response {
     /// The daemon is up but its first scan hasn't finished; retry shortly.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub indexing: bool,
-    /// The request's `case` and `regex`, when they were applied. An older daemon ignores them, and
-    /// doesn't send these.
+    /// The request's `case`, `regex` and `ignore_diacritics`, when they were applied. An older daemon
+    /// ignores them, and doesn't send these.
     #[serde(default, rename = "case", skip_serializing_if = "std::ops::Not::not")]
     pub match_case: bool,
     #[serde(default, rename = "regex", skip_serializing_if = "std::ops::Not::not")]
     pub match_regex: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_diacritics: bool,
 }
 
 // ponytail: paths go over the wire lossy-UTF-8; non-UTF-8 filenames show U+FFFD. Send bytes if that bites.

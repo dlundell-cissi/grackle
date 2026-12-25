@@ -84,6 +84,7 @@ At a connection limit, `connect()` still succeeds and the daemon closes the sock
 | `natural` | bool | `false` | Numbers in names and paths count as numbers: 3, 20, 100. |
 | `case` | bool | `false` | Match case, see [Match case and regex](#match-case-and-regex). |
 | `regex` | bool | `false` | Plain terms are regular expressions, see the same place. |
+| `ignore_diacritics` | bool | `false` | `e` and `é` match each other, see [Diacritics](#diacritics). |
 | `offset` | integer ≥ 0 | `0` | Hits to skip. |
 | `limit` | integer ≥ 0 or `null` | `null` | Most hits to return. `null` returns all of them; `0` returns only the totals. |
 | `more` | bool | `false` | Reuse this connection's previous result, see [Paging](#paging). |
@@ -113,7 +114,7 @@ Unknown fields are ignored. Only `limit` accepts `null`. A wrong type, a negativ
 | `hits` | array | always | The requested page. |
 | `error` | string | on failure | Human-readable reason, see [Fault handling](#fault-handling). |
 | `indexing` | bool | only when `true` | The first scan hasn't finished. `error` is set as well. |
-| `case`, `regex` | bool | only when `true` | The request had this field and the daemon applied it, see [Match case and regex](#match-case-and-regex). |
+| `case`, `regex`, `ignore_diacritics` | bool | only when `true` | The request had this field and the daemon applied it, see [Match case and regex](#match-case-and-regex). |
 
 Treat a missing field as its empty value, and ignore fields you don't know.
 
@@ -168,7 +169,7 @@ The daemon remembers the last search result **on each connection**. To fetch the
 {"q":"invoice","sort":"name","limit":500,"offset":1000,"more":true}
 ```
 
-The stored result is reused only if `q`, `case`, `regex`, `sort`, `desc`, `folders_first` and `natural` are identical and the index hasn't been replaced since. `limit` may change. Otherwise the daemon silently runs the search again and answers from the new result. That makes `more: true` safe to send, but it has consequences:
+The stored result is reused only if `q`, `case`, `regex`, `ignore_diacritics`, `sort`, `desc`, `folders_first` and `natural` are identical and the index hasn't been replaced since. `limit` may change. Otherwise the daemon silently runs the search again and answers from the new result. That makes `more: true` safe to send, but it has consequences:
 
 - **Keep the first reply's `bytes`.** Every `more` reply says `0`, even when the search was run again.
 - **A different `total` means the search was run again.** Drop your cached pages and restart from offset 0. The index is replaced after a full rescan, for example the one that follows every daemon start. A rerun with an unchanged `total` can't be detected.
@@ -187,7 +188,7 @@ Grackle works like this, and the daemon is built for it:
 4. Keep the winning connection open for paging.
 5. On a query error, keep the last good results on screen and show the error text. Half-typed queries are normal.
 
-New connections don't lose speed: the daemon remembers each user's last plain-word search across connections, so going from `repo` to `repor` filters the previous hits when it can. It doesn't do this with `regex: true`, or when `case` has changed.
+New connections don't lose speed: the daemon remembers each user's last plain-word search across connections, so going from `repo` to `repor` filters the previous hits when it can. It doesn't do this with `regex: true`, or when `case` or `ignore_diacritics` has changed.
 
 Do socket I/O off the UI thread. In a GPUI client that means the background executor. Dropping an async task does not interrupt a blocking read that has already started, so cancel by shutting down the socket.
 
@@ -238,7 +239,7 @@ Dates are `today`, `yesterday`, `thisweek`, `thismonth`, `thisyear`, `last7days`
 Details that surprise people:
 
 - Units in `size:` are binary, but a plain number is bytes. Grackle shows decimal sizes, so it sends `size:>1mb` as `size:>1000000` (`crates/grackle/src/units.rs`).
-- Paths are real paths. Nothing is found below a symbolic link, so a client has to look up where it leads. Grackle sends `path:/home/me/link/` as `<"path:/home/me/link/"|"path:/real/">`, and only the real path in `under:` and `parent:`. In the hits it puts the typed path back in place of the real one (`crates/grackle/src/links.rs`).
+- Paths are real paths. Nothing is found below a symbolic link, so a client has to look up where it leads. Grackle sends `path:/home/me/link/` as `<"path:/home/me/link/"|"path:/real/">`, and only the real path in `under:` and `parent:`. With `regex: true` it changes only those two. In the hits it puts the typed path back in place of the real one (`crates/grackle/src/links.rs`).
 - A modifier with no value yet (`ext:`, `size:`) is ignored, so results don't vanish while typing. An unknown one (`foo:bar`) is literal text.
 - Quotes only protect spaces and `|<>`. `"!a"` still negates, and `"ext:pdf"` is still a modifier.
 - Quote a regex that contains `|`, spaces, or `<` or `>`: `"regex:^(a|b)"`.
@@ -264,7 +265,19 @@ With `regex: true`:
 - **A term with a `/` matches the full path**, anywhere in it. One that begins with `/` doesn't count from the root, as a plain term does. For that, write `^/home/me/`.
 - **Each term is a regex of its own, and there can be 4.** A query with five words is an error.
 
-**The response repeats the fields that were applied**, before `hits`, and also when it is an error, except for `bad request:`. A daemon from before these fields ignores them and answers as if they weren't there. So if you sent `true` and it doesn't come back, the hits are for an ordinary search.
+**The response repeats the fields that were applied**, before `hits`, and also when it is an error, except for `bad request:`. A daemon from before these fields ignores them and answers as if they weren't there. So if you sent `true` and it doesn't come back, the hits are for an ordinary search. Grackle then shows an error instead.
+
+### Diacritics
+
+With `ignore_diacritics: true`, plain terms match with and without accents, both ways: `resume` finds `Résumé`, and `résumé` finds `resume`. It goes together with `case` and `regex`. The response repeats it in the same way, after those two.
+
+This is the opposite of Everything's `match_diacritics`, so that a request without the field gets what it always got. Grackle sends `true` unless the user chose otherwise.
+
+- It holds for names and paths, also with wildcards. A `?` then stands for `é` too; otherwise it is one byte.
+- An `é` can be one character or an `e` with an accent behind it. Without the field these two are different, and with it they are the same.
+- It doesn't hold for regexes, `content:`, `ext:`, `under:` and `parent:`.
+- Only what Unicode takes apart into a letter and an accent counts: `å`, `ç`, `ñ`, `ő`, `й`, `ế`. Three more are added: `æ` counts as `a`, like `ä`; `ø` as `o`, like `ö`; and `ß` as `ss`. Others, such as `ł` and `œ`, stay letters of their own, and so do marks of other scripts, such as those of `が`.
+- An older daemon ignores the field, and then finds too little rather than something wrong.
 
 ### Limiting a query to a folder
 

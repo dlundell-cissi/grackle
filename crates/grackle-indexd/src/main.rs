@@ -589,6 +589,7 @@ fn search(ix: &RwLock<Index>, req: &Request, cred: &Cred, out: &mut UnixStream, 
         error: Some(error),
         match_case: req.match_case,
         match_regex: req.match_regex,
+        ignore_diacritics: req.ignore_diacritics,
         ..Default::default()
     };
     // also for reading the query: a `regex:` takes megabytes
@@ -638,7 +639,11 @@ fn send_hits(out: &mut impl Write, ix: &RwLock<Index>, found: &Found, req: &Requ
     let page = &page[..req.limit.unwrap_or(usize::MAX).min(page.len())];
     let mut buf = format!("{{\"total\":{},\"bytes\":{bytes},", found.hits.len()).into_bytes();
     // only when applied, as in `Response`
-    for (on, field) in [(req.match_case, "\"case\":true,"), (req.match_regex, "\"regex\":true,")] {
+    for (on, field) in [
+        (req.match_case, "\"case\":true,"),
+        (req.match_regex, "\"regex\":true,"),
+        (req.ignore_diacritics, "\"ignore_diacritics\":true,"),
+    ] {
         if on {
             buf.extend(field.as_bytes());
         }
@@ -698,8 +703,7 @@ fn poll_hangup(fd: std::os::fd::RawFd, ms: i32) -> bool {
 struct LastHits {
     gids: Vec<u32>,
     q: String,
-    /// The request's `case`.
-    case: bool,
+    matching: Matching,
     epoch: u64,
     hits: Vec<u32>,
     /// Index length then: entries added since (new files) are candidates too.
@@ -718,7 +722,7 @@ fn narrow_from(cred: &Cred, req: &Request, ix: &Index) -> Option<Vec<u32>> {
     let last = LAST.lock().unwrap();
     let l = last.get(&cred.uid)?;
     // filtering a quarter of the index or more is slower than scanning it in order
-    if l.gids != cred.gids || l.epoch != ix.epoch || l.hits.len() > ix.len() / 4 || l.case != req.match_case || !grackle_index::query::narrows(&l.q, &req.q) {
+    if l.gids != cred.gids || l.epoch != ix.epoch || l.hits.len() > ix.len() / 4 || l.matching != req.matching() || !grackle_index::query::narrows(&l.q, &req.q) {
         return None;
     }
     let mut v = l.hits.clone();
@@ -741,7 +745,7 @@ fn remember_hits(cred: &Cred, req: &Request, ix: &Index, hits: &[u32]) {
         LastHits {
             gids: cred.gids.clone(),
             q: req.q.clone(),
-            case: req.match_case,
+            matching: req.matching(),
             epoch: ix.epoch,
             hits,
             len: ix.len() as u32,

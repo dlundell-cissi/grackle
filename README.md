@@ -21,14 +21,17 @@ In both:
 | Key | What |
 |---|---|
 | Tab, Shift+Tab, F6, Shift+F6 | switches between the search entry and the results |
-| Alt+D, Ctrl+E, Ctrl+L, Ctrl+F | goes to the search entry and selects its text |
+| Ctrl+E, Ctrl+L, Ctrl+F | goes to the search entry and selects its text |
 | F4, Shift+F4 | goes to the next or previous selected file |
 | F5 | searches again |
 | F11 | switches full screen on or off |
 | Alt+T | chooses a [theme](#themes) |
 | Alt+I | chooses an [icon theme](#icons) |
 | Alt+F | chooses a [font](#font) and its size |
-| Alt+C | chooses [high contrast](#high-contrast): as the desktop, on or off |
+| Alt+H | chooses [high contrast](#high-contrast): as the desktop, on or off |
+| Alt+C | [matches case](#match-case-and-regex), or no longer |
+| Alt+R | [searches with regular expressions](#match-case-and-regex), or no longer |
+| Alt+D | [tells `é` from `e`](#diacritics), or no longer |
 | Ctrl+N | opens another window |
 | Ctrl+Shift+Delete | clears the search history |
 | Esc, Ctrl+W | closes the window |
@@ -113,7 +116,7 @@ The title bar follows the theme only where Grackle draws it itself, as on GNOME.
 
 With high contrast, text is black or white, lines and the selection are stronger, the icons are darker or lighter where they need it, and the letters that match the search are underlined. It works with every theme, and makes its colours stronger.
 
-Alt+C opens a dialog with System, On and Off. Like with the themes, each one is shown at once; Enter keeps it, and Esc goes back. System is the default and does what the desktop asks for, which is High Contrast in GNOME's accessibility settings. KDE has no such switch, so System means off there, unless another part of the desktop asks for it. On KDE the lines in the System theme are as strong as the colour settings say.
+Alt+H opens a dialog with System, On and Off. Like with the themes, each one is shown at once; Enter keeps it, and Esc goes back. System is the default and does what the desktop asks for, which is High Contrast in GNOME's accessibility settings. KDE has no such switch, so System means off there, unless another part of the desktop asks for it. On KDE the lines in the System theme are as strong as the colour settings say.
 
 The choice is `high_contrast = true` or `false` in the same [settings file](#font) as the font. Without it, it is System.
 
@@ -150,11 +153,30 @@ The daemon itself counts in 1024s, so Grackle turns the units into bytes before 
 
 A word with a `/` in it is looked for in the whole path. If it begins with `/`, the path has to begin with it: `/data/` finds what is in the folder `data` at the root, and not in `/home/me/data/`. `/home/me/Doc` finds everything that begins like that, `Documents` as well as `Docs-old`. To find a folder anywhere, leave out the first slash, as in `data/`, or write `*/data/*`.
 
+## Match case and regex
+
+Alt+C switches between matching case and ignoring it, and Alt+R switches regular expressions on or off, for the whole search. The status bar says CASE and REGEX at the right while they are on, as in Everything, and a double click on one of these turns it off.
+
+Each window has its own, and a new one begins with what was chosen last, also after a restart. That is `match_case = true` and `match_regex = true` in the same [settings file](#font) as the font; off isn't in the file.
+
+- Case also counts in `content:`. `nocase:` in front of a word still ignores it.
+- With regular expressions, each word is one of its own, and a search can have 4. Put quotes around one with a space, `|`, `<` or `>` in it: `"^(a|b)"`. Filters such as `ext:` and `size:` work as always. [docs/protocol.md](docs/protocol.md#match-case-and-regex) has the details.
+- One with a `/` in it is looked for anywhere in the path. For the start of the path, write `^/home/`.
+- The search service has to be as new as the window for this. An older one can't do it, and the status bar then says so.
+
+## Diacritics
+
+Accents, and the dots and rings above letters, make no difference: `ars` finds "Års", and `résumé` finds "resume". Everything does the same to begin with. Alt+D makes them count, and the status bar then says DIACRITICS. It works like the two above: each window has its own, a double click turns it off, and the last choice is remembered, as `match_diacritics = true`.
+
+- It holds for names and paths. Regular expressions and `content:` always tell `é` from `e`, and `under:` and `parent:` need the folder's exact name.
+- `æ` counts as `ä` and `ø` as `ö`, so `smör` finds "Smørrebrød", and `ß` counts as `ss`. Other letters that Unicode has no accent in, such as `ł`, are only found as themselves.
+- An older search service always tells them apart. The status bar then says so, and the rest of the search still works.
+
 ## Linked folders
 
 A link to a folder is treated as a folder. It has a folder's icon and date, is sorted with the folders, and is found with `folder:` and not with `file:`. That needs a folder that is in the index and that you can see; other links are shown as files.
 
-The daemon lists every file once, under its real path. If `~/Documents` is a link to another folder, `/home/me/Documents` and `/home/me/Documents/` also find what is in that folder, and the results show it as `/home/me/Documents/…`. For this, Grackle adds the real path before it sends a search. It works for absolute paths, also with `path:`, `under:` and `parent:`, but not in a `regex:`. Only links in the path you type count: a search for `/home/me/` doesn't go into the links in there. Links on a network share itself aren't followed, so that a share that doesn't answer can't stop a search. Sorting by path goes by the real paths.
+The daemon lists every file once, under its real path. If `~/Documents` is a link to another folder, `/home/me/Documents` and `/home/me/Documents/` also find what is in that folder, and the results show it as `/home/me/Documents/…`. For this, Grackle adds the real path before it sends a search. It works for absolute paths, also with `path:`, `under:` and `parent:`, but not in a regular expression. Only links in the path you type count: a search for `/home/me/` doesn't go into the links in there. Links on a network share itself aren't followed, so that a share that doesn't answer can't stop a search. Sorting by path goes by the real paths.
 
 ## Search history and window
 
