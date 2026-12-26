@@ -20,21 +20,20 @@ A number leads to [Decisions](#decisions).
 | Ctrl+F | the same, until there is something to find within the results | Done: [decision 3](#decisions) |
 | F6, Shift+F6 | goes to the next or previous part of the window | Done. There are only two parts, so it does the same as Tab |
 | Tab, Shift+Tab | switches between the search entry and the results | Done. Not in the 1.5 list |
-| Esc | closes the window | Done. It closes an open list or menu first |
+| Esc | closes the window | Done. It closes an open list or menu first. It clears the search instead if Exit on Escape is off |
 | Ctrl+W | closes the window | Done |
 | Ctrl+Shift+Q | quits, with all windows | Done, like Ctrl+Q: [decision 4](#decisions) |
 | Ctrl+N | opens a new window | Done |
-| F5 | reads the results again | Done |
+| F5, Ctrl+R | reads the results again | Done. Ctrl+R is Grackle's own, as in browsers |
 | F11 | switches full screen on or off | Done |
-| Alt+T | chooses a theme | Done. Grackle's own |
-| Alt+I | chooses an icon theme | Done. Grackle's own |
-| Alt+F | chooses a font and its size | Done. Grackle's own |
-| Alt+H | chooses high contrast: as the desktop, on or off | Done. Grackle's own |
-| Alt+P | corrects a theme's colours where they are hard to see, or no longer | Done. Grackle's own: [decision 9](#decisions) |
+| Alt+U | corrects a theme's colours where they are hard to see, or no longer | Done. Grackle's own |
 | Alt+C | matches case, or no longer | Done. Grackle's own: [decision 8](#decisions) |
 | Alt+R | searches with regular expressions, or no longer | Done. Grackle's own: [decision 8](#decisions) |
 | Alt+D | matches diacritics, so that `e` and `é` differ, or no longer | Done. Grackle's own: [decision 8](#decisions) |
-| Ctrl+Shift+Delete | clears the search history | Done. Grackle's own |
+| Alt+P | matches the whole path, or no longer | Done. Grackle's own: [decision 9](#decisions) |
+| Alt+W | matches whole words only, or no longer | Done. Grackle's own: [decision 8](#decisions) |
+| Ctrl+H | shows hidden files, or no longer | Done, as in file managers. In Everything it opens the search history |
+| Ctrl+, | opens the preferences | Done. Everything has Ctrl+P |
 
 ## In the search entry
 
@@ -92,21 +91,21 @@ The mouse does the same: Shift+click extends the selection, Ctrl+click selects o
 
 ## Decisions
 
-1. **Enter in the search entry** goes to the first result. It also saves the search in the history, if that is on, and starts a `content:` search that still waits. F5 repeats a search.
+1. **Enter in the search entry** goes to the first result. It also saves the search in the history, if that is on, and starts a `content:` search that still waits. F5 and Ctrl+R repeat a search.
 2. **Up, Down, Page Up and Page Down in the search entry** are for the results, as in Everything. They used to step through older searches; Alt+Up and Alt+Down open the list of those. The 1.5 list doesn't say whether the focus moves along. In Grackle it does, so that Delete, Ctrl+C and the other file keys then work.
 3. **Ctrl+F** goes to the search entry, as it did in 1.4. In 1.5 it finds something within the results, with F3 and Shift+F3 for the next and previous match. Grackle has no such thing.
 4. **Quit** is both Ctrl+Shift+Q, as in 1.5, and Ctrl+Q, as in most programs on Linux.
 5. **Jumping to a name by typing** comes later, if at all. The daemon would have to find the row, which it can't do today.
 6. **Shift+Delete** always asks first, and says how many files.
 7. **Undo and redo** are for the trash, renaming and pasting only. Everything's Alt+Backspace for undo is left out, because it is an odd key for it. What Shift+Delete deleted can't come back. Undoing a pasted copy moves the copy to the trash, so that nothing is lost if it was changed in the meantime.
-8. **Match case, regex and diacritics** have Alt+C, Alt+R and Alt+D. Everything 1.5 has no keys for them, and in 1.4 they were Ctrl+I, Ctrl+R and Ctrl+M. In Everything, Alt+D goes to the search entry; Grackle has Ctrl+E, Ctrl+L and Ctrl+F for that.
-9. **Alt+P** turns the corrections of a theme's colours on and off. In Everything it shows the preview, which Grackle doesn't have.
+8. **The five ways to match** have Alt+C for case, Alt+D for diacritics, Alt+P for the path, Alt+W for whole words and Alt+R for regular expressions. Everything 1.5 has no keys for them, and in 1.4 they were Ctrl+I, Ctrl+M, Ctrl+U, Ctrl+B and Ctrl+R. In Everything, Alt+D goes to the search entry; Grackle has Ctrl+E, Ctrl+L and Ctrl+F for that. They are in the menu beside the search entry too.
+9. **Alt+P** matches the path. In Everything it shows the preview, which Grackle doesn't have. The corrections of a theme's colours had this key first, and have Alt+U now.
 
 ## Changed since 1.4
 
 The manual on the website is still for 1.4. In the 1.5 list:
 
-- Ctrl+I, Ctrl+B, Ctrl+M and Ctrl+R no longer switch matching of case, whole words, accents and regular expressions. Those have no keys any more. Grackle has its own for case, accents and regular expressions: [decision 8](#decisions). Ctrl+B now selects a bookmark.
+- Ctrl+I, Ctrl+B, Ctrl+M and Ctrl+R no longer switch matching of case, whole words, accents and regular expressions. Those have no keys any more. Grackle has its own, and Ctrl+R searches again: [decision 8](#decisions). Ctrl+B now selects a bookmark.
 - Ctrl+E now goes to the search entry. Reading sizes and dates again is Ctrl+Shift+E.
 - F3 no longer goes to the search entry.
 
@@ -115,7 +114,7 @@ The manual on the website is still for 1.4. In the 1.5 list:
 Grackle doesn't have these features, or not yet:
 
 - Ctrl+J: run history
-- F1, Ctrl+F1: help and About
+- F1, Ctrl+F1: help and About. About is in the menu beside the search entry
 - Ctrl+Num + and Ctrl+Shift+Num +: fit the columns
 - Alt+1 to Alt+4: window sizes
 - Alt+P (something else in Grackle: [decision 9](#decisions)), Ctrl+Shift+1 to 3 and 6, Ctrl+Shift+= and Ctrl+Shift+-: preview and thumbnails
@@ -124,9 +123,9 @@ Grackle doesn't have these features, or not yet:
 - Ctrl+K, Ctrl+Shift+K, Ctrl+[ and Ctrl+]: filters
 - Ctrl+B, Ctrl+D, Ctrl+Shift+B: bookmarks
 - Ctrl+O, Ctrl+S: file lists and export
-- Ctrl+P: options
+- Ctrl+P: options. It is Ctrl+, in Grackle
 - Alt+Home, Alt+Left, Alt+Right and the browser keys: home search, previous and next search
-- Ctrl+H, Ctrl+Shift+H: search history. Alt+Down shows it
+- Ctrl+H (something else in Grackle), Ctrl+Shift+H: search history. Alt+Down shows it
 - Ctrl+Shift+J, Ctrl+~: debug console
 
 New in the 1.5 list, or without a use in Grackle, and left out as well:

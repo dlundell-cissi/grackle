@@ -6,13 +6,12 @@ mod client;
 mod clipboard;
 mod columns;
 mod files;
-mod font_picker;
 mod frame;
 mod icons;
 mod input;
 mod menu;
-mod picker;
 mod place;
+mod preferences;
 mod question;
 mod searches;
 mod settings;
@@ -33,12 +32,13 @@ use std::borrow::Cow;
 
 struct Assets;
 
-const ASSETS: [(&str, &[u8]); 9] = [
+const ASSETS: [(&str, &[u8]); 10] = [
     ("minimize.svg", include_bytes!("../assets/minimize.svg")),
     ("maximize.svg", include_bytes!("../assets/maximize.svg")),
     ("restore.svg", include_bytes!("../assets/restore.svg")),
     ("clear.svg", include_bytes!("../assets/clear.svg")),
     ("close.svg", include_bytes!("../assets/close.svg")),
+    ("menu.svg", include_bytes!("../assets/menu.svg")),
     ("search.svg", include_bytes!("../assets/search.svg")),
     ("check.svg", include_bytes!("../assets/check.svg")),
     ("down.svg", include_bytes!("../assets/down.svg")),
@@ -50,6 +50,14 @@ const ASSETS: [(&str, &[u8]); 9] = [
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        // gpui-kit's own names, for the ones in its lists and dialogs
+        let path = match path {
+            "icons/check.svg" => "check.svg",
+            "icons/chevron-down.svg" => "down.svg",
+            "icons/close.svg" => "close.svg",
+            "icons/search.svg" => "search.svg",
+            _ => path,
+        };
         let own = ASSETS.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes));
         own.map_or_else(|| LucideAssetSource.load(path), |bytes| Ok(Some(bytes)))
     }
@@ -81,10 +89,14 @@ fn main() {
         icons::init(cx);
         let settings = cx.global::<settings::Settings>();
         let icon_theme = settings.icon_theme.clone().unwrap_or(icons::BUILT_IN.into());
-        let chosen = settings.theme.clone().unwrap_or(theme::SYSTEM.into());
-        let (font, high_contrast, correct) = (settings.font.clone(), settings.high_contrast, settings.correct_colors);
+        let chosen = theme::Chosen {
+            name: settings.theme.clone().unwrap_or(theme::SYSTEM.into()).into(),
+            dark: settings.dark,
+            font: settings.font.clone(),
+            correct: settings.correct_colors,
+        };
         icons::choose(&icon_theme, cx);
-        let theme = theme::follow_system(&chosen, font, high_contrast, correct, cx);
+        let theme = theme::follow_system(chosen, cx);
         cx.spawn(async move |cx| {
             theme.await;
             let opened = cx.update(|cx| open_window(query, true, cx));

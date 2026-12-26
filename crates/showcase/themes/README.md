@@ -7,10 +7,22 @@
 | `gogh/` | Gogh's files, unchanged |
 | `generated/` | a gpui-kit theme file for each of them. `cargo xtask themes` writes these, so changes by hand are lost |
 | `overrides/` | hand-made changes to them |
+| `gpui-kit/` | gpui-kit's own themes, unchanged except for the name of one |
 | `showcase/` | themes that are made by hand as a whole |
 | `REPORT.md` | what may need an override: light colours that Gogh doesn't have, and blues that aren't blue. `cargo xtask themes` writes this too |
 | `.theme-schema.json` | gpui-kit's schema for theme files, unchanged |
 | `ATTRIBUTION.md` | who made the themes, and their licences. `cargo xtask themes` writes this too |
+
+## The themes of gpui-kit
+
+They are the files in [themes](https://github.com/longbridge/gpui-kit/tree/v1.1.0/themes) of gpui-kit 1.1.0, commit `69b14e8f8481e4e675b179c38dfff33e29b304f5`. Copyright 2024 - 2026 Longbridge, Apache License 2.0. Each file names who made its colours. `default.json` is `src/theme/default-theme.json` from the crate `gpui-component` 1.1.0, the colours gpui-kit has without a theme. Only its name is changed, from Default to gpui-kit, because a list of themes can have another default. For newer ones, copy the files again and change the commit here.
+
+- They leave out many colours, have some keys that the schema lacks, and are often weaker than what is asked for below. So they are neither checked nor changed, and take no override. To change one, put a copy with another name into `showcase/`.
+- A theme of Gogh with the same name as one of them, or as one of the files with two styles, is left out: 18 of them on 2026-12-26. Its files stay where they are.
+
+## Light and dark
+
+If a file has exactly one light and one dark theme, they are two styles of one theme, and `name` at the top of the file is what it is called (`family` in the code). This holds for files in `showcase/` too. Themes in different files are never put together, so Gogh's have one style each.
 
 ## Newer themes from Gogh
 
@@ -47,7 +59,7 @@ The file is called like the one in `generated/`, with `-override` behind the nam
 - Colours are written `#rrggbb`, `#rgb`, or with the opacity behind them. gpui-kit also knows names such as `neutral-800` and gradients, but their contrast can't be checked here, so they are errors.
 - Keys that aren't in the schema are errors. gpui-kit 1.1 knows a few that its schema lacks, such as `button.primary.background` and `status_bar.background`. Those can't be used, and follow others.
 
-Not every program shows every colour. Grackle uses `background`, `title_bar.background`, `foreground`, `muted.foreground`, `border`, `primary.background`, `selection.background`, `list.highlight.foreground`, `danger.background` and `warning.background`, and makes the rest from these. It shows them as they are here, unless Alt+P has turned on its corrections of what is hard to see.
+Not every program shows every colour. Grackle uses `background`, `title_bar.background`, `foreground`, `muted.foreground`, `border`, `primary.background`, `selection.background`, `list.highlight.foreground`, `danger.background` and `warning.background`, and makes the rest from these. It shows them as they are here, unless Alt+U has turned on its corrections of what is hard to see.
 
 ## Adding a theme of one's own
 

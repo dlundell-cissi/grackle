@@ -2,19 +2,18 @@
 
 use crate::activation::{Display, Presses};
 use crate::button::{Look, icon_button};
-use crate::client::{self, Cancel, Conn, Error, Progress};
+use crate::client::{Cancel, Conn, Error, Progress};
 use crate::clipboard;
 use crate::columns::{Column, Columns, Dates, Widths};
 use crate::files;
-use crate::font_picker;
 use crate::frame;
 use crate::icons;
 use crate::input::{Edit, SearchInput};
 use crate::menu::{self, Command, Done, Menu, Run, close_popup};
-use crate::picker;
 use crate::place;
+use crate::preferences;
 use crate::question::{self, Question};
-use crate::settings::Settings;
+use crate::settings::{Match, Settings, Switch};
 use crate::state::Store;
 use crate::table::{ListScroll, Rows};
 use crate::text;
@@ -55,6 +54,8 @@ const SEARCH_PADDING: f32 = 4.;
 const ENTRY_H: f32 = SEARCH_H - 2. * SEARCH_PADDING - 2.;
 /// A row in the list of recent searches.
 const RECENT_H: f32 = 27.;
+/// The button for the menu, beside the entry.
+const MENU_W: f32 = 32.;
 const MIN_THUMB_H: f32 = 28.;
 /// Between the scroll bar's thumb and its edges.
 const THUMB_GAP: f32 = 4.;
@@ -86,15 +87,14 @@ actions!(
         Escape,
         CloseWindow,
         Quit,
-        ClearHistory,
-        ChooseTheme,
-        ChooseIcons,
-        ChooseFont,
-        ChooseContrast,
+        ShowPreferences,
+        ToggleHidden,
         ToggleCorrections,
         ToggleCase,
         ToggleRegex,
         ToggleDiacritics,
+        TogglePath,
+        ToggleWholeWords,
         FinishRename,
         CancelRename,
         Undo,
@@ -151,25 +151,26 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-l", FocusEntry, c),
         KeyBinding::new("ctrl-f", FocusEntry, c),
         KeyBinding::new("f5", Refresh, c),
+        KeyBinding::new("ctrl-r", Refresh, c),
         KeyBinding::new("f11", Fullscreen, c),
-        KeyBinding::new("alt-t", ChooseTheme, c),
-        KeyBinding::new("alt-i", ChooseIcons, c),
-        KeyBinding::new("alt-f", ChooseFont, c),
-        KeyBinding::new("alt-h", ChooseContrast, c),
-        KeyBinding::new("alt-p", ToggleCorrections, c),
+        KeyBinding::new("ctrl-,", ShowPreferences, c),
+        KeyBinding::new("ctrl-h", ToggleHidden, c),
+        KeyBinding::new("alt-u", ToggleCorrections, c),
         KeyBinding::new("alt-c", ToggleCase, c),
         KeyBinding::new("alt-r", ToggleRegex, c),
         KeyBinding::new("alt-d", ToggleDiacritics, c),
+        KeyBinding::new("alt-p", TogglePath, c),
+        KeyBinding::new("alt-w", ToggleWholeWords, c),
         KeyBinding::new("ctrl-n", NewWindow, c),
         KeyBinding::new("escape", Escape, c),
         // the text field has these too
         KeyBinding::new("tab", SwitchFocus, Some("Grackle > Input")),
         KeyBinding::new("shift-tab", SwitchFocus, Some("Grackle > Input")),
         KeyBinding::new("ctrl-f", FocusEntry, Some("Grackle > Input")),
+        KeyBinding::new("ctrl-h", ToggleHidden, Some("Grackle > Input")),
         KeyBinding::new("ctrl-w", CloseWindow, c),
         KeyBinding::new("ctrl-q", Quit, c),
         KeyBinding::new("ctrl-shift-q", Quit, c),
-        KeyBinding::new("ctrl-shift-delete", ClearHistory, c),
     ]);
 }
 
@@ -203,6 +204,24 @@ enum Phase {
     },
     /// The daemon has the query.
     Running,
+}
+
+/// The preferences that a search depends on.
+#[derive(Clone, Copy, PartialEq)]
+struct Asked {
+    folders_first: bool,
+    natural_sort: bool,
+    hidden: bool,
+}
+
+impl Asked {
+    fn of(settings: &Settings) -> Asked {
+        Asked {
+            folders_first: settings.folders_first,
+            natural_sort: settings.natural_sort,
+            hidden: settings.show_hidden_files,
+        }
+    }
 }
 
 /// The answer on screen. Dropping it closes its connection and any page fetch.
@@ -249,6 +268,8 @@ enum Target {
     Entry,
     /// The columns. The focus goes back to the results or to the entry.
     Columns { from_results: bool },
+    /// Grackle itself, from the button. The focus goes back likewise.
+    Window { from_results: bool },
     /// The row it was opened on: by the time a command is picked, other files may have taken that row.
     File { path: String, marked: Option<Arc<Marked>> },
 }
@@ -369,6 +390,8 @@ pub struct SearchView {
     desc: bool,
     /// This window's own too.
     matching: Matching,
+    /// By the last search, whether its answer is here or not.
+    asked: Asked,
     results: Option<Results>,
     error: Option<Error>,
     /// Failed attempts to reach the daemon in a row.
@@ -416,7 +439,7 @@ pub struct SearchView {
     bounds: Option<Bounds<Pixels>>,
     /// The window was made to fit its screen.
     fitted: bool,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl SearchView {
@@ -447,7 +470,11 @@ impl SearchView {
             cx.defer_in(window, |this, _, cx| this.close_recent(cx));
             this.go_on = false;
             // its own menu takes the keyboard, but that doesn't end the search
-            if !this.menu.as_ref().is_some_and(|m| matches!(m.target, Target::Entry | Target::Columns { .. })) {
+            if !this
+                .menu
+                .as_ref()
+                .is_some_and(|m| matches!(m.target, Target::Entry | Target::Columns { .. } | Target::Window { .. }))
+            {
                 this.record(cx);
             }
         });
@@ -474,6 +501,7 @@ impl SearchView {
             sort: Column::Name,
             desc: false,
             matching: cx.global::<Settings>().matching(),
+            asked: Asked::of(cx.global()),
             results: None,
             error: None,
             failures: 0,
@@ -507,6 +535,12 @@ impl SearchView {
                 left,
                 // every way to close the window ends here
                 cx.on_release(|this, cx| this.save(cx)),
+                // from the Preferences dialog or another window
+                cx.observe_global::<Settings>(|this, cx| {
+                    if this.asked != Asked::of(cx.global()) {
+                        this.search_afresh(cx);
+                    }
+                }),
                 window.observe_button_layout_changed(|window, _| window.refresh()),
                 cx.observe_window_activation(window, |this, window, cx| {
                     // by now the desktop has told on which screen it is, and the scale there
@@ -548,15 +582,19 @@ impl SearchView {
             q: self.input.read(cx).text(cx).to_string(),
             sort: self.sort.sort().unwrap_or_default(),
             desc: self.desc,
-            folders_first: settings.folders_first(self.desc),
+            folders_first: settings.folders_first,
             natural: settings.natural_sort,
             match_case: self.matching.case,
             match_regex: self.matching.regex,
-            ignore_diacritics: self.matching.ignore_diacritics,
+            match_diacritics: self.matching.diacritics,
+            match_path: self.matching.path,
+            match_whole_words: self.matching.whole_words,
+            skip_hidden: !settings.show_hidden_files,
             offset: page * PAGE,
             limit: Some(PAGE),
             ..Default::default()
         };
+        self.asked = Asked::of(settings);
         self.phase = if delay.is_zero() { Phase::Running } else { Phase::Waiting { keep } };
         self.search = cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
@@ -603,9 +641,6 @@ impl SearchView {
             Ok((conn, resp)) => {
                 self.error = None;
                 self.failures = 0;
-                if req.ignore_diacritics && !resp.ignore_diacritics {
-                    self.notice = Some(client::FINDS_EXACT_ACCENTS.into());
-                }
                 if !keep {
                     self.top.set(0.);
                     self.set_selected(None);
@@ -775,6 +810,18 @@ impl SearchView {
         self.matching = matching;
         cx.global_mut::<Settings>().set_matching(matching);
         window.defer(cx, question::tell_problem);
+        self.search_afresh(cx);
+    }
+
+    /// Ctrl+H, for all windows.
+    fn toggle_hidden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.global_mut::<Settings>();
+        settings.switch(Switch::HiddenFiles, !settings.show_hidden_files);
+        window.defer(cx, question::tell_problem);
+    }
+
+    /// Search for the same in another way.
+    fn search_afresh(&mut self, cx: &mut Context<Self>) {
         self.failures = 0;
         self.notice = None;
         self.undone = None;
@@ -785,23 +832,9 @@ impl SearchView {
         cx.notify();
     }
 
-    fn toggle_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let case = !self.matching.case;
-        self.set_matching(Matching { case, ..self.matching }, window, cx);
-    }
-
-    fn toggle_regex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let regex = !self.matching.regex;
-        self.set_matching(Matching { regex, ..self.matching }, window, cx);
-    }
-
-    fn toggle_diacritics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ignore_diacritics = !self.matching.ignore_diacritics;
-        let matching = Matching {
-            ignore_diacritics,
-            ..self.matching
-        };
-        self.set_matching(matching, window, cx);
+    /// For the keys, the menu and the status bar.
+    fn toggle(&mut self, how: Match, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_matching(how.switched(self.matching), window, cx);
     }
 
     fn total(&self) -> usize {
@@ -1216,14 +1249,38 @@ impl SearchView {
         self.show_menu(menu, target, Task::ready(None), window, cx);
     }
 
+    /// Open the menu of the button beside the search entry, below it.
+    fn open_window_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_recent(cx);
+        let target = Target::Window {
+            from_results: self.list.is_focused(window),
+        };
+        let bottom = frame::insets(window).0 + theme::sizes(cx).high(SEARCH_H) - SEARCH_PADDING;
+        let at = point(frame::area(window).right(), px(bottom));
+        // without the history, none is saved
+        let any_history = !cx.global::<Store>().history().is_empty();
+        let menu = cx.new(|cx| Menu::for_window(at, self.matching, any_history, cx));
+        self.show_menu(menu, target, Task::ready(None), window, cx);
+    }
+
     fn show_menu(&mut self, menu: Entity<Menu>, target: Target, presses: Task<Option<Presses>>, window: &mut Window, cx: &mut Context<Self>) {
         let done = cx.subscribe_in(&menu, window, |this, _, Done(command), window, cx| {
+            // several boxes can be ticked in one go
+            if let Some(Command::Match(how, _)) = command {
+                return this.toggle_in_menu(*how, window, cx);
+            }
             let Some(mut opened) = this.menu.take() else { return };
             // before the menu closes: only a click lets another program come to the front, and the
             // desktop forgets the click with the popup
             match (command, &opened.target) {
                 (Some(Command::Edit(edit)), Target::Entry) => this.input.update(cx, |i, cx| i.run(*edit, window, cx)),
                 (Some(Command::ShowColumn(column, show)), Target::Columns { .. }) => this.show_column(*column, *show, cx),
+                (Some(command), Target::Window { .. }) => {
+                    let command = command.clone();
+                    // the focus first, for a dialog to give it back
+                    this.menu_closed(opened, window, cx);
+                    return this.run_on_window(command, window, cx);
+                }
                 (Some(command), Target::File { path, marked }) => {
                     let presses = std::mem::replace(&mut opened.presses, Task::ready(None));
                     this.run(command.clone(), path.clone(), marked.clone(), presses, window, cx);
@@ -1275,6 +1332,26 @@ impl SearchView {
             _subscriptions: [done, closed],
         });
         cx.notify();
+    }
+
+    /// The menu stays open, and shows the change.
+    fn toggle_in_menu(&mut self, how: Match, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle(how, window, cx);
+        let any_history = !cx.global::<Store>().history().is_empty();
+        if let Some(opened) = &self.menu {
+            opened.menu.update(cx, |menu, cx| menu.set_matching(self.matching, any_history, cx));
+        }
+    }
+
+    fn run_on_window(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::NewWindow => crate::open_another_window(cx),
+            Command::Refresh => self.refresh(cx),
+            Command::ClearHistory => self.clear_history(cx),
+            Command::Preferences => preferences::open(window, cx),
+            Command::About => question::about(window, cx),
+            _ => {}
+        }
     }
 
     fn finish_open_menu(&mut self, menu: EntityId, popup: gpui_kit::Result<WindowHandle<Menu>>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1333,10 +1410,11 @@ impl SearchView {
             close_popup(popup, cx);
         }
         match opened.target {
-            Target::Entry | Target::Columns { from_results: false } => self.focus_handle(cx).focus(window, cx),
             // its command may have opened something that has the keyboard now
-            Target::File { .. } if window.has_active_dialog(cx) || self.renaming.is_some() => {}
-            Target::File { .. } | Target::Columns { from_results: true } => self.list.focus(window, cx),
+            _ if window.has_active_dialog(cx) => {}
+            Target::File { .. } if self.renaming.is_some() => {}
+            Target::Entry | Target::Columns { from_results: false } | Target::Window { from_results: false } => self.focus_handle(cx).focus(window, cx),
+            Target::File { .. } | Target::Columns { from_results: true } | Target::Window { from_results: true } => self.list.focus(window, cx),
         }
         cx.notify();
     }
@@ -1653,7 +1731,8 @@ impl SearchView {
                     this.update(cx, |this, cx| this.after_change(cx)).ok();
                     done
                 }
-                (Command::OpenFolder | Command::SelectAll | Command::SelectType | Command::Rename | Command::Edit(_) | Command::ShowColumn(..), _) => Ok(()),
+                // done above, or not for files
+                _ => Ok(()),
             };
             if changes {
                 cx.update(|cx| cx.global_mut::<History>().finish(back));
@@ -1922,9 +2001,29 @@ impl SearchView {
         let c = theme::colors(cx);
         let any_recent = !cx.global::<Store>().history().is_empty();
         let sizes = theme::sizes(cx);
-        div().h(px(sizes.high(SEARCH_H))).flex_none().p(px(SEARCH_PADDING)).child(
+        let look = Look {
+            size: size(px(MENU_W), px(sizes.high(SEARCH_H) - 2. * SEARCH_PADDING)),
+            icon: 16.,
+            color: c.text,
+            hover: c.hover,
+        };
+        let open = matches!(&self.menu, Some(m) if matches!(m.target, Target::Window { .. }));
+        let menu = icon_button("menu", "menu.svg", "Menu", look, cx)
+            .selected(open)
+            .aria_expanded(open)
+            // a popup needs the press, and the click comes only after it
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, w, cx| this.open_window_menu(w, cx)));
+        let row = div()
+            .h(px(sizes.high(SEARCH_H)))
+            .flex_none()
+            .p(px(SEARCH_PADDING))
+            .flex()
+            .gap(px(SEARCH_PADDING));
+        row.child(
             div()
-                .size_full()
+                .flex_1()
+                .min_w_0()
+                .h_full()
                 .flex()
                 .items_center()
                 .bg(c.base)
@@ -1965,6 +2064,7 @@ impl SearchView {
                     d.child(button.on_click(cx.listener(|this, _, w, cx| this.toggle_recent(w, cx))))
                 }),
         )
+        .child(menu)
     }
 
     /// The list of recent searches, below the entry and as wide.
@@ -1998,7 +2098,7 @@ impl SearchView {
             .absolute()
             .left(area.left())
             .top(top)
-            .w(area.size.width)
+            .w(area.size.width - px(MENU_W + SEARCH_PADDING))
             // the whole list, unless the window is very low
             .max_h((area.bottom() - top).max(px(sizes.high(RECENT_H))))
             .flex()
@@ -2121,7 +2221,7 @@ impl SearchView {
                 }),
             )
             .on_click(cx.listener(|this, e: &gpui_kit::ClickEvent, window, cx| {
-                let single = cx.global::<Settings>().single_click(theme::single_click(cx));
+                let single = theme::system(cx).single_click;
                 // the click that ends a change of a name does only that
                 let opens = if single {
                     e.click_count() == 1 && !this.leaves_name
@@ -2141,6 +2241,10 @@ impl SearchView {
         let part = || div().flex_1().min_w_0();
         let (name, dir) = text::split_path(&hit.path);
         let dates = self.dates.known.get(&hit.path).map(|(_, dates)| *dates).unwrap_or_default();
+        let date = |seconds| {
+            let twelve = cx.global::<Settings>().twelve_hours.unwrap_or(theme::system(cx).twelve_hours);
+            text::date(seconds, twelve)
+        };
         let content = match column {
             Column::Name => {
                 let c = theme::colors(cx);
@@ -2172,7 +2276,7 @@ impl SearchView {
                         part().truncate().child(StyledText::new(name).with_highlights(marks))
                     }
                 };
-                return Some(cell.gap(px(5.)).child(icon).child(name));
+                return Some(cell.gap(px(5.)).children(icon).child(name));
             }
             Column::Path => text::printable(dir),
             Column::Extension => match text::kind(&hit.path, hit.dir) {
@@ -2181,9 +2285,9 @@ impl SearchView {
             },
             Column::Type => text::type_name(&text::kind(&hit.path, hit.dir)),
             Column::Size => file_size(hit).map(text::size_kb).unwrap_or_default(),
-            Column::Modified => text::date(hit.mtime),
-            Column::Created => text::date(dates.created),
-            Column::Accessed => text::date(dates.accessed),
+            Column::Modified => date(hit.mtime),
+            Column::Created => date(dates.created),
+            Column::Accessed => date(dates.accessed),
         };
         Some(cell.child(part().truncate().when(column == Column::Size, |d| d.text_right()).child(content)))
     }
@@ -2319,10 +2423,17 @@ impl SearchView {
         // at the right, with a line before each
         let part = |id: &'static str| div().id(id).h_full().px(px(8.)).flex().items_center().border_l_1().border_color(c.border);
         // a double click turns it off, as in Everything
-        let on = |id, text: &'static str, off: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-            part(id).child(text).on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+        let on = |how| {
+            let text = match how {
+                Match::Case => "CASE",
+                Match::Diacritics => "DIACRITICS",
+                Match::Path => "PATH",
+                Match::WholeWords => "WHOLE WORDS",
+                Match::Regex => "REGEX",
+            };
+            part(text).child(text).on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 if e.click_count() == 2 {
-                    off(this, window, cx);
+                    this.toggle(how, window, cx);
                 }
             }))
         };
@@ -2332,11 +2443,7 @@ impl SearchView {
             .flex_none()
             .flex()
             .children(self.bytes().map(|b| part("size").child(text::size_short(b))))
-            .when(self.matching.case, |d| d.child(on("case", "CASE", Self::toggle_case)))
-            .when(!self.matching.ignore_diacritics, |d| {
-                d.child(on("diacritics", "DIACRITICS", Self::toggle_diacritics))
-            })
-            .when(self.matching.regex, |d| d.child(on("regex", "REGEX", Self::toggle_regex)))
+            .children(Match::ALL.into_iter().filter(|m| m.is_on(self.matching)).map(on))
             .children(self.progress.get().filter(|_| self.searching).map(|done| {
                 let bar = div().w(px(120.)).h(px(14.)).border_1().border_color(c.border).bg(c.base);
                 part("progress").child(bar.child(div().h_full().w(relative(done)).bg(c.progress)))
@@ -2366,8 +2473,8 @@ impl SearchView {
 
     /// In every window, because the theme is the same in all of them.
     fn toggle_corrections(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let correct = !theme::corrects_colors(cx);
-        theme::correct_colors(correct, cx);
+        let correct = !theme::chosen(cx).correct;
+        theme::change(|c| c.correct = correct, cx);
         cx.global_mut::<Settings>().set_correct_colors(correct);
     }
 
@@ -2466,14 +2573,14 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &PreviousSelected, w, cx| this.find_marked(false, w, cx)))
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
             .on_action(|_: &Fullscreen, w, _| w.toggle_fullscreen())
-            .on_action(|_: &ChooseTheme, window, cx| picker::themes(window, cx))
-            .on_action(|_: &ChooseIcons, window, cx| picker::icons(window, cx))
-            .on_action(|_: &ChooseFont, window, cx| font_picker::open(window, cx))
-            .on_action(|_: &ChooseContrast, window, cx| picker::high_contrast(window, cx))
+            .on_action(|_: &ShowPreferences, window, cx| preferences::open(window, cx))
+            .on_action(cx.listener(|this, _: &ToggleHidden, w, cx| this.toggle_hidden(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleCorrections, w, cx| this.toggle_corrections(w, cx)))
-            .on_action(cx.listener(|this, _: &ToggleCase, w, cx| this.toggle_case(w, cx)))
-            .on_action(cx.listener(|this, _: &ToggleRegex, w, cx| this.toggle_regex(w, cx)))
-            .on_action(cx.listener(|this, _: &ToggleDiacritics, w, cx| this.toggle_diacritics(w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleCase, w, cx| this.toggle(Match::Case, w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleRegex, w, cx| this.toggle(Match::Regex, w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleDiacritics, w, cx| this.toggle(Match::Diacritics, w, cx)))
+            .on_action(cx.listener(|this, _: &TogglePath, w, cx| this.toggle(Match::Path, w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleWholeWords, w, cx| this.toggle(Match::WholeWords, w, cx)))
             .on_action(|_: &NewWindow, _, cx| crate::open_another_window(cx))
             .on_action(|_: &CloseWindow, w, _| w.remove_window())
             .on_action(cx.listener(|this, _: &Open, w, cx| this.run_on_selected(Command::Open, w, cx)))
@@ -2493,7 +2600,6 @@ impl Render for SearchView {
             .on_action(cx.listener(|this, _: &FinishRename, w, cx| this.finish_rename(w, cx)))
             .on_action(cx.listener(|this, _: &CancelRename, w, cx| this.cancel_rename(w, cx)))
             .on_action(|_: &Quit, _, cx| cx.quit())
-            .on_action(cx.listener(|this, _: &ClearHistory, _, cx| this.clear_history(cx)))
             .child(self.render_search(cx))
             .child(self.render_list(window, cx))
             .child(self.render_status(cx));
@@ -2553,8 +2659,10 @@ mod tests {
                         let mut resp = Response {
                             match_case: req.match_case,
                             match_regex: req.match_regex,
-                            // one that is too old for this
-                            ignore_diacritics: req.ignore_diacritics && !req.q.contains("old daemon"),
+                            match_diacritics: req.match_diacritics,
+                            match_path: req.match_path,
+                            match_whole_words: req.match_whole_words,
+                            skip_hidden: req.skip_hidden,
                             ..Default::default()
                         };
                         if req.q == "size:>lots" {
@@ -2659,7 +2767,8 @@ mod tests {
         assert_eq!(saved()[0], "other");
 
         // clearing empties the file, and what is in the entry doesn't come back
-        keys("ctrl-shift-delete enter", cx);
+        view.update(cx, |v, cx| v.clear_history(cx));
+        keys("enter", cx);
         assert_eq!(saved(), [""; 0]);
 
         // switched off, nothing is saved
@@ -2709,7 +2818,7 @@ mod tests {
             cx.simulate_click(point(px(x), px(y)), Default::default());
             cx.run_until_parked();
         };
-        let button = (884., 19.);
+        let button = (848., 19.);
 
         // the button opens and closes the list, and gives the entry the focus
         keys("tab", cx);
@@ -2775,7 +2884,9 @@ mod tests {
         assert_eq!(text(cx), "third");
 
         // there is nothing to open without a history
-        keys("alt-down ctrl-shift-delete", cx);
+        keys("alt-down", cx);
+        view.update(cx, |v, cx| v.clear_history(cx));
+        cx.run_until_parked();
         assert_eq!(open(cx), None);
         keys("alt-down", cx);
         assert_eq!(open(cx), None);
@@ -2916,10 +3027,14 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(shown(&view, cx), "content:abcd");
 
-        // F5 repeats the search and leaves the row; Enter goes to the results, and there it doesn't search
+        // F5 and Ctrl+R repeat the search and leave the row; Enter goes to the results, and there it doesn't search
         let ran_at = |view: &Entity<SearchView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.results.as_ref().unwrap().at);
         let before = ran_at(&view, cx);
         cx.simulate_keystrokes("down down f5");
+        cx.run_until_parked();
+        assert_ne!(ran_at(&view, cx), before);
+        let before = ran_at(&view, cx);
+        cx.simulate_keystrokes("ctrl-r");
         cx.run_until_parked();
         assert_ne!(ran_at(&view, cx), before);
         view.read_with(cx, |v, _| assert_eq!(v.cursor, Some(1)));
@@ -2942,7 +3057,7 @@ mod tests {
         assert_eq!((shown(&view, cx).as_str(), focus(cx)), ("content:xy", (true, false)));
 
         // the clear button empties the entry and lists everything again
-        cx.simulate_click(point(px(858.), px(19.)), Default::default());
+        cx.simulate_click(point(px(822.), px(19.)), Default::default());
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert_eq!((v.error.clone(), v.results.as_ref().unwrap().req.q.as_str()), (None, "")));
 
@@ -2953,6 +3068,7 @@ mod tests {
                     Target::File { path, .. } => path.clone(),
                     Target::Entry => "entry".into(),
                     Target::Columns { .. } => "columns".into(),
+                    Target::Window { .. } => "window".into(),
                 })
             })
         };
@@ -3369,9 +3485,13 @@ mod tests {
             })
         };
         assert_eq!(asked(cx), (true, true, false));
-        // the largest first: the folders have no size and don't go in front
         view.update(cx, |v, cx| v.sort_by(Column::Size, cx));
+        assert_eq!(asked(cx), (true, true, true));
+        // a change searches again
+        cx.update(|_, cx| cx.global_mut::<Settings>().switch(Switch::FoldersFirst, false));
         assert_eq!(asked(cx), (false, true, true));
+        cx.update(|_, cx| cx.global_mut::<Settings>().switch(Switch::NaturalSort, false));
+        assert_eq!(asked(cx), (false, false, true));
     }
 
     #[gpui_kit::test]
@@ -3399,7 +3519,7 @@ mod tests {
         cx.simulate_keystrokes("down down");
         view.read_with(cx, |v, _| assert_eq!(v.cursor, Some(1)));
         view.update_in(cx, |v, window, cx| {
-            v.toggle_regex(window, cx);
+            v.toggle(Match::Regex, window, cx);
             // the old rows are no longer for the keys
             assert!(v.cursor.is_none() && v.results.is_some() && !v.is_current(cx));
         });
@@ -3432,7 +3552,7 @@ mod tests {
 
         let diacritics = |cx: &mut VisualTestContext| {
             cx.run_until_parked();
-            let asked = other.read_with(cx, |v, _| !v.results.as_ref().unwrap().req.ignore_diacritics);
+            let asked = other.read_with(cx, |v, _| v.results.as_ref().unwrap().req.match_diacritics);
             assert_eq!(asked, Settings::open(Some(config.clone())).match_diacritics);
             asked
         };
@@ -3444,10 +3564,6 @@ mod tests {
         other.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(cx), "few"));
         cx.simulate_keystrokes("alt-d");
         assert!(!diacritics(cx));
-        // an old daemon still finds something
-        cx.simulate_input("few old daemon");
-        cx.run_until_parked();
-        other.read_with(cx, |v, _| assert!(v.notice.is_some() && v.error.is_none() && v.total() == 3));
     }
 
     #[gpui_kit::test]
@@ -3506,116 +3622,118 @@ mod tests {
         assert!(!opens(1, none, cx));
         cx.run_until_parked();
         assert!(opens(1, none, cx));
-        // the setting goes before the desktop
-        cx.update(|_, cx| cx.global_mut::<Settings>().single_click_open = 2);
-        assert_eq!([1, 2].map(|n| opens(n, none, cx)), [false, true]);
+        // it changes with the desktop
         desktop(false, cx);
-        cx.update(|_, cx| cx.global_mut::<Settings>().single_click_open = 1);
-        assert_eq!([1, 2].map(|n| opens(n, none, cx)), [true, false]);
+        assert_eq!([1, 2].map(|n| opens(n, none, cx)), [false, true]);
     }
 
     #[gpui_kit::test]
-    fn choosing_icons(cx: &mut TestAppContext) {
-        let file = TempFile::new("icons");
+    fn hidden_files(cx: &mut TestAppContext) {
+        let file = TempFile::new("hidden");
         let config = file.0.with_file_name("config.toml");
         set_up(file.store(), cx);
         cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
-        let (view, cx) = open_view("few".into(), cx);
-        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
-        let now = |keys: &str, cx: &mut VisualTestContext| {
-            cx.simulate_keystrokes(keys);
-            cx.run_until_parked();
-            let shown = cx.update(|window, cx| (window.has_active_dialog(cx), icons::current(cx).to_string()));
-            (shown.0, shown.1, Settings::open(Some(config.clone())).icon_theme)
-        };
-        let is = |open: bool, shown: &str, saved: Option<&str>| (open, shown.to_string(), saved.map(String::from));
-        assert_eq!(now("alt-i", cx), is(true, "Default", None));
-        assert_eq!(now("down", cx), is(true, "System", None));
-        assert_eq!(now("escape", cx), is(false, "Default", None));
-        assert_eq!(now("alt-i down enter", cx), is(false, "System", Some("System")));
-        assert_eq!(now("alt-i home enter", cx), is(false, "Default", None));
-        // the theme for the colours is another matter
-        assert_eq!(Settings::open(Some(config.clone())).theme, None);
-        view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
-    }
-
-    #[gpui_kit::test]
-    fn choosing_a_theme(cx: &mut TestAppContext) {
-        let file = TempFile::new("theme");
-        let config = file.0.with_file_name("config.toml");
-        set_up(file.store(), cx);
-        cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
-        let (view, cx) = open_view("few".into(), cx);
-        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
-        let keys = |keys: &str, cx: &mut VisualTestContext| {
-            cx.simulate_keystrokes(keys);
-            cx.run_until_parked();
-        };
-        let now = |cx: &mut VisualTestContext| {
-            let shown = cx.update(|window, cx| (window.has_active_dialog(cx), theme::current(cx).to_string()));
-            (shown.0, shown.1, Settings::open(Some(config.clone())).theme)
-        };
-        let is = |open: bool, shown: &str, saved: Option<&str>| (open, shown.to_string(), saved.map(String::from));
-        let first = theme::names()[1].to_string();
-        keys("alt-t", cx);
-        assert_eq!(now(cx), is(true, "System", None));
-        // it is shown at once, but only Enter keeps it
-        keys("up down", cx);
-        assert_eq!(now(cx), is(true, &first, None));
-        keys("escape", cx);
-        assert_eq!(now(cx), is(false, "System", None));
-        keys("alt-t end", cx);
-        let last = theme::names().last().unwrap().to_string();
-        assert_eq!(now(cx), is(true, &last, None));
-        keys("home down enter", cx);
-        assert_eq!(now(cx), is(false, &first, Some(&first)));
-        // the next time it begins with that one, and the entry has the keyboard again
-        keys("alt-t down", cx);
-        assert_eq!(now(cx).1, theme::names()[2]);
-        keys("escape", cx);
-        assert_eq!(now(cx), is(false, &first, Some(&first)));
-        view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
-        // a window that closes meanwhile keeps nothing
-        keys("alt-t down", cx);
-        cx.update(|window, _| window.remove_window());
-        cx.run_until_parked();
-        cx.cx.update(|cx| assert_eq!(theme::current(cx), first));
-    }
-
-    #[gpui_kit::test]
-    fn choosing_high_contrast(cx: &mut TestAppContext) {
-        let file = TempFile::new("contrast");
-        let config = file.0.with_file_name("config.toml");
-        set_up(file.store(), cx);
-        cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
+        let (other, _) = open_view("few".into(), cx);
         let (view, cx) = open_view("few".into(), cx);
         cx.simulate_resize(size(px(900.), px(600.)));
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
-        // whether the dialog is open, what is shown and what is saved
-        let after = |keys: &str, cx: &mut VisualTestContext| {
+        // in the entry and in the results, and for the other window too
+        for (keys, shown) in [("", true), ("ctrl-h", false), ("down ctrl-h", true)] {
             cx.simulate_keystrokes(keys);
             cx.run_until_parked();
-            let shown = cx.update(|window, cx| (window.has_active_dialog(cx), theme::colors(cx).high_contrast));
-            (shown.0, shown.1, Settings::open(Some(config.clone())).high_contrast)
+            for view in [&view, &other] {
+                view.read_with(cx, |v, _| assert_eq!(v.results.as_ref().unwrap().req.skip_hidden, !shown));
+            }
+            assert_eq!(Settings::open(Some(config.clone())).show_hidden_files, shown);
+        }
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(cx), "few"));
+    }
+
+    #[gpui_kit::test]
+    fn preferences(cx: &mut TestAppContext) {
+        let file = TempFile::new("preferences");
+        let config = file.0.with_file_name("config.toml");
+        set_up(file.store(), cx);
+        cx.update(|cx| {
+            let mut settings = Settings::open(Some(config.clone()));
+            settings.switch(Switch::History, true);
+            cx.set_global(settings);
+            cx.global_mut::<Store>().record("old");
+        });
+        let (view, cx) = open_view("few".into(), cx);
+        cx.simulate_resize(size(px(900.), px(700.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let keys = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            cx.update(|window, cx| window.has_active_dialog(cx))
         };
-        assert_eq!(after("alt-h", cx), (true, false, None));
-        assert_eq!(after("down", cx), (true, true, None));
-        assert_eq!(after("escape", cx), (false, false, None));
-        assert_eq!(after("alt-h down enter", cx), (false, true, Some(true)));
+        // a switch waits until the key goes up, which `simulate_keystrokes` leaves out
+        let switch_next = |cx: &mut VisualTestContext| {
+            assert!(keys("tab space", cx));
+            let keystroke = gpui_kit::Keystroke::parse("space").unwrap();
+            cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+            cx.run_until_parked();
+        };
+        let saved = || std::fs::read_to_string(&config).unwrap();
+        assert!(keys("ctrl-,", cx));
+        // the lists: font, size, icons, theme, style and time
+        assert!(keys("tab tab enter up enter", cx));
+        assert_eq!(saved(), "search_history_enabled = true\nicon_theme = \"None\"\n");
+        assert!(cx.update(|_, cx| icons::icon("/d/a", false, 16., 1., cx).is_none()));
+        assert!(keys("tab tab enter down down enter", cx));
+        assert!(cx.update(|_, cx| theme::is_dark(cx)) && saved().ends_with("style = \"Dark\"\n"));
+        assert!(keys("enter up enter", cx));
+        assert!(!cx.update(|_, cx| theme::is_dark(cx)) && saved().ends_with("style = \"Light\"\n"));
+        // Escape closes only the open list
+        assert!(keys("tab enter escape", cx));
+        assert!(keys("enter down down enter", cx));
+        assert!(saved().ends_with("time_format = \"12h\"\n"));
+        // the switches: folders, numbers, hidden files, Escape and history
+        for (n, key) in ["folders_first", "natural_sort", "show_hidden_files", "esc_closes"].into_iter().enumerate() {
+            switch_next(cx);
+            assert!(saved().ends_with(&format!("{key} = false\n")), "{}", saved());
+            let req = view.read_with(cx, |v, _| v.results.as_ref().unwrap().req.clone());
+            assert_eq!([req.folders_first, req.natural, !req.skip_hidden], [false, n < 1, n < 2]);
+        }
+        // the entry lost the focus to the dialog, which saves the search in it
+        assert_eq!(file.store().history(), ["few", "old"]);
+        switch_next(cx);
+        assert_eq!((file.store().history(), saved().contains("search_history_enabled")), (&[][..], false));
+
+        // the focus goes back, and Escape clears the search now
+        assert!(!keys("escape", cx));
         view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
-        // the desktop doesn't change it now
-        let system = theme::System {
-            high_contrast: true,
-            ..Default::default()
-        };
-        cx.update(|_, cx| theme::apply(&system, cx));
-        assert_eq!(after("alt-h end", cx), (true, false, Some(true)));
-        assert_eq!(after("up", cx), (true, true, Some(true)));
-        assert_eq!(after("down enter", cx), (false, false, Some(false)));
-        // back to the desktop's, which has it
-        assert_eq!(after("alt-h home enter", cx), (false, true, None));
-        cx.update(|_, cx| theme::apply(&theme::System::default(), cx));
-        assert_eq!(after("alt-h", cx), (true, false, None));
+        assert!(!keys("escape", cx));
+        view.read_with(cx, |v, cx| assert_eq!(v.input.read(cx).text(cx), ""));
+
+        // a theme has one style, so Tab skips the list of them; the one for System is still saved
+        assert!(keys("ctrl-, tab tab tab enter down enter", cx));
+        assert_eq!(cx.update(|_, cx| theme::chosen(cx).name.clone()), theme::groups().concat()[1]);
+        // Up and Down show themes and icons at once, also after a search, and Escape goes back
+        let shown = |cx: &mut VisualTestContext| cx.update(|_, cx| (theme::chosen(cx).name.clone(), icons::current(cx)));
+        let (themes, before, file) = (theme::groups().concat(), shown(cx), saved());
+        assert!(keys("enter down", cx));
+        assert_eq!((shown(cx).0, saved()), (themes[2].clone(), file.clone()));
+        assert!(keys("up up", cx) && shown(cx).0 == themes[0]);
+        assert!(keys("escape", cx) && shown(cx) == before);
+        assert!(keys("enter d r a c u l a down up", cx) && shown(cx).0 == "Dracula");
+        assert!(keys("escape", cx) && shown(cx) == before);
+        assert!(keys("shift-tab enter down", cx) && shown(cx).1 != before.1);
+        assert!(keys("escape tab", cx) && shown(cx) == before && saved() == file);
+        // searching goes through all groups: here the last one, when the first two have nothing that fits
+        assert!(keys("enter d r a c u l a enter", cx));
+        assert_eq!(cx.update(|_, cx| theme::chosen(cx).name.clone()), "Dracula");
+        let before = saved();
+        assert!(keys("tab enter up enter", cx));
+        assert_eq!(saved(), before.replace("12h", "24h"));
+        // a window that closes with the list open keeps nothing
+        assert!(keys("shift-tab enter down", cx) && shown(cx).0 != "Dracula");
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        cx.cx.update(|cx| assert_eq!(theme::chosen(cx).name, "Dracula"));
     }
 
     #[gpui_kit::test]
@@ -3629,18 +3747,18 @@ mod tests {
         view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
         cx.run_until_parked();
         // in the entry and in the results; what is shown is also saved
-        for (keys, on) in [("alt-p", true), ("alt-p", false), ("down down alt-p", true)] {
+        for (keys, on) in [("alt-u", true), ("alt-u", false), ("down down alt-u", true)] {
             cx.simulate_keystrokes(keys);
             cx.run_until_parked();
             let saved = Settings::open(Some(config.clone())).correct_colors;
-            assert_eq!((cx.update(|_, cx| theme::corrects_colors(cx)), saved), (on, on), "{keys}");
+            assert_eq!((cx.update(|_, cx| theme::chosen(cx).correct), saved), (on, on), "{keys}");
             assert_eq!(std::fs::read_to_string(&config).unwrap().contains("correct_colors = true"), on);
         }
         view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(cx), v.cursor), ("few".into(), Some(1))));
         // another theme, and the desktop, leave it as it is
-        cx.update(|_, cx| theme::choose("Dracula", cx));
+        cx.update(|_, cx| theme::change(|c| c.name = "Dracula".into(), cx));
         cx.update(|_, cx| theme::apply(&theme::System::default(), cx));
-        assert!(cx.update(|_, cx| theme::corrects_colors(cx)));
+        assert!(cx.update(|_, cx| theme::chosen(cx).correct));
     }
 
     #[gpui_kit::test]
@@ -3657,46 +3775,57 @@ mod tests {
             cx.run_until_parked();
         };
         let now = |cx: &mut VisualTestContext| {
-            let shown = cx.update(|window, cx| (window.has_active_dialog(cx), theme::font(cx).size));
+            let shown = cx.update(|window, cx| (window.has_active_dialog(cx), theme::chosen(cx).font.size));
             (shown.0, shown.1, Settings::open(Some(config.clone())).font.size)
         };
         let row = |cx: &mut VisualTestContext| cx.update(|window, cx| row_h(window, cx));
         assert_eq!(row(cx), 25.);
-        // Tab goes to the sizes; one is shown at once, but only Enter keeps it
-        keys("alt-f tab end", cx);
-        assert_eq!(now(cx), (true, Some(24.), None));
+        // the fonts are first, then the sizes. A size is shown when Enter chooses it. Up from the first is the last
+        keys("ctrl-, tab enter up", cx);
+        assert_eq!((now(cx), row(cx)), ((true, None, None), 25.));
+        keys("enter", cx);
+        assert_eq!(now(cx), (true, Some(24.), Some(24.)));
         assert!(row(cx) > 40.);
+        keys("enter 1 2 enter", cx);
+        assert_eq!(now(cx), (true, Some(12.), Some(12.)));
         keys("escape", cx);
-        assert_eq!((now(cx), row(cx)), ((false, None, None), 25.));
-        // letters typed in the other list don't count
-        keys("alt-f z z tab 1 2 enter", cx);
-        assert_eq!(now(cx), (false, Some(12.), Some(12.)));
-        view.update_in(cx, |v, window, cx| {
-            assert!(v.focus_handle(cx).is_focused(window));
-            let bars = [SEARCH_H, HEADER_H, STATUS_H].map(|h| theme::sizes(cx).high(h)).iter().sum::<f32>();
-            assert_eq!(v.list_height(window, cx), (600. - bars) as f64);
+        // what is chosen in the file is in the lists too: a font that isn't installed, and an unusual size
+        let own = theme::Font {
+            family: Some("Own".into()),
+            size: Some(12.5),
+        };
+        cx.update(|_, cx| {
+            theme::change(|c| c.font = own.clone(), cx);
+            cx.global_mut::<Settings>().set_font(own.clone());
         });
-        // a file that broke meanwhile is told about, and then the entry has the keyboard again
+        let fonts = |cx: &mut VisualTestContext| (cx.update(|_, cx| theme::chosen(cx).font.clone()), Settings::open(Some(config.clone())).font);
+        keys("ctrl-, enter up", cx);
+        assert_eq!(fonts(cx), (theme::Font { family: None, ..own.clone() }, own.clone()));
+        keys("escape", cx);
+        assert_eq!(fonts(cx), (own.clone(), own));
+        // one leaves the other as it is
+        keys("enter up enter", cx);
+        assert_eq!(now(cx), (true, Some(12.5), Some(12.5)));
+        assert_eq!(fonts(cx).1.family, None);
+        keys("tab enter up enter escape", cx);
+        assert_eq!(now(cx), (false, Some(12.), Some(12.)));
+        // a file that broke meanwhile is told about, in a dialog over this one
         for close in ["enter", "escape"] {
             std::fs::write(&config, "[").unwrap();
-            keys("alt-f right 1 2 enter", cx);
-            assert_eq!(now(cx), (true, Some(12.), Some(12.)));
+            keys("ctrl-, tab enter down enter", cx);
             keys(close, cx);
             // OK is a button, which Enter only presses when it is let go
             let keystroke = gpui_kit::Keystroke::parse(close).unwrap();
             cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
             cx.run_until_parked();
-            assert_eq!(now(cx), (false, Some(12.), Some(12.)), "after {close}");
+            assert!(now(cx).0);
+            keys("escape", cx);
+            assert!(!now(cx).0, "after {close}");
             view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
         }
         // back to the desktop's
-        keys("alt-f right home enter", cx);
+        keys("ctrl-, tab enter s y s t e m enter escape", cx);
         assert_eq!(now(cx), (false, None, None));
-        // a window that closes meanwhile keeps nothing
-        keys("alt-f right down", cx);
-        cx.update(|window, _| window.remove_window());
-        cx.run_until_parked();
-        cx.cx.update(|cx| assert_eq!(theme::font(cx), theme::Font::default()));
     }
 
     #[gpui_kit::test]
@@ -3842,6 +3971,102 @@ mod tests {
         cx.run_until_parked();
         assert_eq!((text(cx).as_str(), cx.windows().len()), ("report", 2), "a key opens it too");
         view.read_with(cx, |v, _| assert!(matches!(v.menu.as_ref().unwrap().target, Target::Entry)));
+    }
+
+    #[gpui_kit::test]
+    fn window_menu(cx: &mut TestAppContext) {
+        let file = TempFile::new("window-menu");
+        let config = file.0.with_file_name("config.toml");
+        let mut store = file.store();
+        store.record("old");
+        set_up(store, cx);
+        cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
+        let (view, cx) = open_view("few".into(), cx);
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let in_menu = |keys: &str, cx: &mut VisualTestContext| {
+            let popup = view.read_with(cx, |v, _| match v.menu.as_ref().unwrap().place {
+                MenuPlace::Popup(w) => w,
+                _ => panic!("no popup"),
+            });
+            VisualTestContext::from_window(popup.into(), cx).simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+        // opens the menu with the button and presses keys in it
+        let pick = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_click(point(px(880.), px(19.)), Default::default());
+            cx.run_until_parked();
+            in_menu(keys, cx);
+        };
+        let matching = |cx: &mut VisualTestContext| {
+            let asked = view.read_with(cx, |v, _| v.results.as_ref().unwrap().req.matching());
+            assert_eq!(asked, Settings::open(Some(config.clone())).matching(), "it is saved");
+            Match::ALL.map(|m| m.is_on(asked))
+        };
+
+        // each of the five, from the fourth item on
+        for n in 0..5 {
+            let mut only = [false; 5];
+            only[n] = true;
+            pick(&("down ".repeat(n + 4) + "enter"), cx);
+            assert_eq!(matching(cx), only);
+            // the menu is still there, on the same item
+            in_menu("enter", cx);
+            assert_eq!(matching(cx), [false; 5]);
+            in_menu("escape", cx);
+            assert_eq!(cx.windows().len(), 1);
+        }
+        // the keys switch the same
+        for (n, key) in ["alt-c", "alt-d", "alt-p", "alt-w", "alt-r"].into_iter().enumerate() {
+            let mut only = [false; 5];
+            only[n] = true;
+            for wanted in [only, [false; 5]] {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+                assert_eq!(matching(cx), wanted, "{key}");
+            }
+        }
+        cx.simulate_keystrokes("alt-c");
+        cx.run_until_parked();
+        assert!(matching(cx)[0]);
+        pick("down down down down enter down enter", cx);
+        assert_eq!(matching(cx), [false, true, false, false, false], "two in one go");
+        in_menu("enter escape", cx);
+        assert_eq!(matching(cx), [false; 5]);
+
+        // the focus goes back to where it was
+        view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
+        cx.simulate_keystrokes("tab");
+        pick("escape", cx);
+        view.update_in(cx, |v, window, _| assert!(v.list.is_focused(window)));
+
+        // Refresh searches again
+        let ran_at = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.results.as_ref().unwrap().at);
+        let before = ran_at(cx);
+        pick("down down enter", cx);
+        assert_ne!(ran_at(cx), before);
+        assert_eq!(cx.windows().len(), 1);
+
+        // when it is cleared, that item is skipped
+        pick("down down down enter", cx);
+        assert_eq!(file.store().history(), [""; 0]);
+        pick("down down down enter escape", cx);
+        assert!(matching(cx)[0]);
+
+        pick("up up enter", cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "Preferences");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        pick("up enter", cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "About");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        pick("down enter", cx);
+        assert_eq!(cx.windows().len(), 2);
     }
 
     #[gpui_kit::test]

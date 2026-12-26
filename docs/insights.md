@@ -12,6 +12,7 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 
 - **Everything's setting names are on two pages.** The forum's list for 1.5 has only the new settings, so older ones such as `single_click_open` and `search_history_enabled` are missing there. `font` and `font_size` are only in the forum's list. A name is missing only if neither page has it.
 - **What Everything does without `match_diacritics`** is only told by its author in the forum: `e` finds `é`, and `é` finds `e`. Letters such as `ø` and `ß`, and the text in the status bar, aren't documented.
+- **In Everything 1.5, `_` divides words**, so that Match Whole Word finds `rep` in `my_rep`. In most regular expressions `\b` says otherwise, because `_` is a letter there. Its setting `filename_underscore_word_character` changes that. Regular expressions switch whole words off. Both are only in the forum.
 
 ## Letters
 
@@ -31,6 +32,7 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **GNOME's settings can be there on KDE too, but out of date.** KDE's go first.
 - **Fonts are in points on the desktops and in pixels in GPUI.** 1 point is 96/72 pixels.
 - **KDE's SVG icons name colours of the colour scheme** in a style sheet with the id `current-color-scheme`. A program has to put its own colours in, or Breeze's folders are black on a dark theme.
+- **KDE has no setting for 12 or 24 hours**, only the language settings. GNOME has `clock-format`, and its portal can be there on KDE too, where nothing sets it, so Grackle asks for it only on GNOME.
 - **Adwaita is marked as hidden** in its `index.theme`, though it is GNOME's default. A list of icon themes that leaves out all hidden ones lacks it.
 
 ## GPUI and gpui-kit
@@ -43,7 +45,14 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **`cx.notify()` in an `on_blur` listener does nothing**, because the listener runs during the drawing. `cx.defer_in` works.
 - **Positions are 32-bit numbers of pixels**, too coarse for a list of millions of rows. Grackle keeps the position in the list itself.
 - **gpui-kit follows the desktop's reduced motion by itself**, since `gpui_kit::init`, also when it changes. Its dialogs then don't slide. Nothing in Grackle does that, so an animation of our own has to ask `cx.reduce_motion()`. `set_reduce_motion_preference` could overrule the desktop.
-- **The round boxes of a `RadioGroup` only take the arrow keys while one of them has the focus.** In a dialog, `picker.rs` has the focus itself and moves the choice. The check mark in a chosen box needs an icon that Grackle doesn't have, so the box is just filled.
+- **A popup has to be opened when the mouse button goes down**, as `on_mouse_down` does. Wayland only lets a popup take the mouse and keys for a press, and a button's `on_click` comes when it is let go.
+- **gpui-kit's components ask for icons by its own names**, such as `icons/chevron-down.svg`. Without them, the arrow, the search icon and the check mark of a `Select`, and a dialog's X, take up room but can't be seen, and nothing says so. `main.rs` gives them Grackle's icons.
+- **A `Select` can have lines between its items**, but only as the header of a section, with a delegate of our own (`Groups` in `preferences.rs`). All headers get the height of the first one, so that can't be left out.
+- **A `Select` only tells what is chosen**, not what the arrow keys are on. `SelectState::selected_index` does say that while the list is open, and `observe_keystrokes` comes after the list has moved, so the Preferences ask then (`preview` in `preferences.rs`).
+- **An open `Select` doesn't scroll again when its rows get higher**, so the line that the arrow keys are on goes out of sight. That is why the Preferences show a font size only when it is chosen, and not already with Up and Down.
+- **Ctrl+H is Replace in gpui-kit's text entry**, so Grackle binds it there too.
+- **A dialog's normal text is larger than the results.** gpui-kit's normal text is 16/14 of the desktop's size in Grackle, and `text_sm` is the desktop's.
+- **gpui-kit draws its menus inside the window**, so they are cut off at its edge. Grackle's own (`menu.rs`) are popups on Wayland.
 - **Keys of gpui-kit's components win over Grackle's**, unless they are bound for the component by name, as in `SearchInput > Input`.
 - **gpui-kit's `TitleBar` doesn't fit Grackle** (1.1.0). It is 34 pixels high, with square buttons and the title to the left, unlike GNOME's. It can carry Grackle's look, and was tried so, but then its buttons, height, padding, line and background all have to be overruled, to save some 20 lines for the mouse. So `frame.rs` keeps its own.
 
@@ -56,6 +65,8 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **Text with little contrast leaves no room for a dimmed one.** About 30 of the themes have text just above 4.5, so that dimmed text with 4.5 looks the same. Where the two must be told apart, as for "Search..." in the empty entry, the dimmed one has to go below 4.5 (`hint_text` in `theme.rs`).
 - **Move a colour towards the text to make it stronger, not towards white or black**, unless it is the text itself. Otherwise it loses the theme's hue.
 - **gpui-kit's structs for a theme have private fields**, those of the base colours. They can only be set through its JSON format, which is what showcase's files have.
+- **gpui-kit's own themes leave out most colours**, and gpui-kit fills them in for its components. Of the 36 in its `themes` folder, only five say what the selection is, and none what the letters that match are. Grackle makes those from the main colour (`Palette::of_theme`). Colours can be transparent or gradients there, unlike in the generated themes.
+- **The colours of code in a theme file have some of the same keys** as those of the window, such as `warning.background`, so a search in the text of the file can find the wrong one.
 - **gpui-kit's schema for themes isn't complete.** It lacks the keys `button.*` and `status_bar.*`, which gpui-kit reads, has `accordion.hover.background`, which it doesn't read, and doesn't refuse unknown keys. gpui-kit itself ignores those without a word.
 - **gpui-kit shows at most 20% of `list.active.background` and `table.active.background`**, whatever opacity a theme gives them. What can be read on a selected row has to be measured with that.
 - **A colour that went through GPUI's `Hsla` isn't quite the same any more.** That can push a contrast of 4.50 below the limit. Rounded to 8 bits for each channel it is the one from the file again.
@@ -87,4 +98,6 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **A nested session needs its own `XDG_RUNTIME_DIR` and D-Bus**, set outside `dbus-run-session`. Otherwise helpers write into the real session.
 - **In nested GNOME, the overview has the keyboard at the start**, and keys don't reach the window until it is hidden and `global.stage.set_key_focus(null)` was called.
 - **In nested GNOME, `Main.overview.hide()` does nothing while the shell is still starting.** Ask for `Main.overview.visible` until it is false. The mouse can be driven through `org.gnome.Shell.Eval`, with a virtual pointer from Clutter's `create_virtual_device`.
+- **In nested GNOME, the first click of a new virtual pointer can get lost.** Click once on the title bar before testing, or a button seems to be broken.
+- **A stand-in for the portal has to respect the filter of `ReadAll`.** Grackle takes any answer to `org.kde.kdeglobals.*` for KDE.
 - **A small stand-in for the settings portal is enough to try live changes, but it can hide faults.** Only KDE's real portal showed that no signal comes for the icon theme.

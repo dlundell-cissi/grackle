@@ -57,6 +57,14 @@ pub fn base_letters(c: char) -> impl Iterator<Item = char> {
     letters.into_iter().flatten()
 }
 
+/// Are two characters that stand side by side in the same word? If not, a whole word can begin or end
+/// between them. Letters and digits make words, and `_` divides them, as in Everything 1.5.
+pub fn same_word(before: char, after: char) -> bool {
+    // an accent on its own belongs to its letter
+    let in_word = |c: char| c.is_alphanumeric() || base_letters(c).next().is_none();
+    in_word(before) && in_word(after)
+}
+
 /// Names that aren't UTF-8 stay as they are.
 pub fn without_diacritics(name: &[u8]) -> Cow<'_, [u8]> {
     match std::str::from_utf8(name) {
@@ -258,9 +266,8 @@ fn above(root: &Path, cred: &Cred) -> (bool, bool) {
     let Ok(parent) = parent.canonicalize() else {
         return (false, false);
     };
-    let can = |dir: &Path, bits: u32| {
-        std::fs::symlink_metadata(dir).is_ok_and(|m| cred.can((m.mode(), m.uid(), m.gid()), scan::read_acl(dir).as_deref(), bits))
-    };
+    let can =
+        |dir: &Path, bits: u32| std::fs::symlink_metadata(dir).is_ok_and(|m| cred.can((m.mode(), m.uid(), m.gid()), scan::read_acl(dir).as_deref(), bits));
     let pass = parent.ancestors().all(|d| can(d, 1));
     (pass && can(&parent, 5), pass)
 }
@@ -340,7 +347,8 @@ pub fn filter<G: std::ops::Deref<Target = Index>>(
             }
             let viewer = cred.map(|c| ix.viewer(c));
             hits.extend(
-                found.into_iter()
+                found
+                    .into_iter()
                     .filter(|&(i, bits)| ix.shows(i, viewer.as_ref()) && q.matches(&ix, i, viewer.as_ref(), &through, Some(bits)) == Some(true))
                     .map(|(i, _)| i),
             );
@@ -513,7 +521,11 @@ impl Index {
     pub fn viewer<'a>(&self, cred: &'a Cred) -> Viewer<'a> {
         let above = match cred.uid {
             0 => Default::default(),
-            _ => self.roots.iter().map(|&r| (r, above(Path::new(OsStr::from_bytes(self.name(r))), cred))).collect(),
+            _ => self
+                .roots
+                .iter()
+                .map(|&r| (r, above(Path::new(OsStr::from_bytes(self.name(r))), cred)))
+                .collect(),
         };
         Viewer { cred, above }
     }
@@ -542,6 +554,22 @@ impl Index {
     pub(crate) fn lists(&self, dir: u32, viewer: Option<&Viewer>) -> bool {
         let e = &self.entries[dir as usize];
         viewer.is_none_or(|v| v.cred.uid == 0 || v.cred.can((e.mode, e.uid, e.gid), self.acls.get(&dir).map(|a| &a[..]), 4))
+    }
+
+    /// Does its name, or that of a folder it is in, begin with a dot? Where it really is counts, not the
+    /// link it is found through.
+    pub fn is_hidden(&self, mut i: u32) -> bool {
+        loop {
+            let (name, parent) = (self.name(i), self.entries[i as usize].parent);
+            if parent == NO_PARENT {
+                // a whole path
+                return memchr::memmem::find(name, b"/.").is_some();
+            }
+            if name.starts_with(b".") {
+                return true;
+            }
+            i = parent;
+        }
     }
 
     /// Still there, and visible (to anyone, without a viewer)?
@@ -617,7 +645,7 @@ impl Index {
                     return None;
                 }
                 let sure = q.matches(self, i, viewer.as_ref(), through, None);
-                (sure != Some(false) && self.shows(i, viewer.as_ref())).then_some((i, sure.is_some()))
+                (sure != Some(false) && !(q.skip_hidden && self.is_hidden(i)) && self.shows(i, viewer.as_ref())).then_some((i, sure.is_some()))
             })
             .partition(|&(_, sure)| sure);
         let ids = |v: Vec<(u32, bool)>| v.into_iter().map(|(i, _)| i).collect();
@@ -714,7 +742,10 @@ impl Index {
             let Some(rest) = rest else { continue };
             let mut level = vec![r];
             for part in rest.split(|&c| c == b'/').filter(|p| !p.is_empty()) {
-                level = level.iter().flat_map(|&d| self.children(d).filter(|&c| self.lname(c) == part).collect::<Vec<_>>()).collect();
+                level = level
+                    .iter()
+                    .flat_map(|&d| self.children(d).filter(|&c| self.lname(c) == part).collect::<Vec<_>>())
+                    .collect();
             }
             dirs.extend(level);
         }
@@ -724,7 +755,11 @@ impl Index {
         let mut out: Vec<u32> = self.roots.iter().copied().filter(mounted).collect();
         for &d in &dirs {
             let path = self.path(d);
-            let below = |&r: &u32| self.name(r).strip_prefix(&path[..]).is_some_and(|rest| rest.len() > 1 && (path == b"/" || rest[0] == b'/'));
+            let below = |&r: &u32| {
+                self.name(r)
+                    .strip_prefix(&path[..])
+                    .is_some_and(|rest| rest.len() > 1 && (path == b"/" || rest[0] == b'/'))
+            };
             out.extend(self.roots.iter().copied().filter(below));
         }
         dirs.extend(&out);
@@ -761,7 +796,18 @@ impl Index {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return (Vec::new(), 0);
         }
-        self.rank(hits, q, &Order { sort, desc, ..Default::default() }, cred, &through, top)
+        self.rank(
+            hits,
+            q,
+            &Order {
+                sort,
+                desc,
+                ..Default::default()
+            },
+            cred,
+            &through,
+            top,
+        )
     }
 
     /// Put the hits of `filter` in order, as `search_top` promises.
@@ -805,7 +851,11 @@ impl Index {
         };
         let shown = |&i: &u32| Some((folder(lowercase(&q.through_link(self, i, through)?)), i, true));
         // each folder once, and each hit with a place of its own
-        let mut paths: Vec<_> = if through.is_empty() { Vec::new() } else { hits.par_iter().filter_map(shown).collect() };
+        let mut paths: Vec<_> = if through.is_empty() {
+            Vec::new()
+        } else {
+            hits.par_iter().filter_map(shown).collect()
+        };
         let linked: std::collections::HashSet<u32> = paths.iter().map(|p| p.1).collect();
         for &i in hits {
             let parent = self.entries[i as usize].parent;
@@ -860,7 +910,13 @@ impl Index {
         links: &'a std::collections::HashMap<u32, u32>,
         places: &'a Places,
     ) -> impl Fn(&u32, &u32) -> std::cmp::Ordering + Sync + 'a {
-        let real = |i: u32| if self.entries[i as usize].kind == Kind::Symlink { *links.get(&i).unwrap_or(&i) } else { i };
+        let real = |i: u32| {
+            if self.entries[i as usize].kind == Kind::Symlink {
+                *links.get(&i).unwrap_or(&i)
+            } else {
+                i
+            }
+        };
         let entry = move |i: u32| &self.entries[real(i) as usize];
         let ext = move |i: u32| if real(i) == i { self.ext(i) } else { None };
         let file = move |i: u32| entry(i).kind != Kind::Dir;
@@ -872,7 +928,11 @@ impl Index {
         // a root's name is its whole path
         let name = move |i: u32| {
             let name = self.lname(i);
-            if self.entries[i as usize].parent == NO_PARENT { &name[memchr::memrchr(b'/', name).map_or(0, |at| at + 1)..] } else { name }
+            if self.entries[i as usize].parent == NO_PARENT {
+                &name[memchr::memrchr(b'/', name).map_or(0, |at| at + 1)..]
+            } else {
+                name
+            }
         };
         move |&a, &b| {
             let base = match order.sort {
@@ -883,7 +943,11 @@ impl Index {
                 Sort::Path => order.text(name(a), name(b)),
             }
             .then(a.cmp(&b));
-            let folders = if order.folders_first { file(a).cmp(&file(b)) } else { std::cmp::Ordering::Equal };
+            let folders = if order.folders_first {
+                file(a).cmp(&file(b))
+            } else {
+                std::cmp::Ordering::Equal
+            };
             let place = place(a).cmp(&place(b));
             let turn = |o: std::cmp::Ordering| if order.desc { o.reverse() } else { o };
             self.boosted(q, b).cmp(&self.boosted(q, a)).then(turn(place)).then(folders).then(turn(base))

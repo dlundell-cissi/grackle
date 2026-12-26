@@ -1,5 +1,5 @@
-//! What the user can choose. The themes, the font, the contrast and how searches match are in the settings
-//! file, and have dialogs or keys; a Preferences dialog will change the rest, which are always the defaults until then.
+//! What the user can choose, and the settings file that it is in. It is chosen in the Preferences dialog, in dialogs of
+//! its own, in the menu and with keys.
 
 use crate::icons::BUILT_IN;
 use crate::state;
@@ -12,28 +12,29 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, Value};
 
 pub struct Settings {
+    /// `folders_first` in the file, likewise for the next four. Folders come before files, also when descending.
+    pub folders_first: bool,
+    /// Numbers in names are sorted as numbers: 3, 20, 100.
+    pub natural_sort: bool,
+    /// Also files whose name, or that of a folder they are in, begins with a dot.
+    pub show_hidden_files: bool,
     /// Esc closes the window. Otherwise it clears the search.
     pub esc_closes: bool,
     /// Remember the last searches. Off to begin with, because they can be private. When it is off, all that
     /// were saved are deleted (`Store::delete_history`), at the latest at the next start.
     pub search_history_enabled: bool,
-    /// When folders come before files, with Everything's numbers: 0 when ascending, 1 always, 2 never,
-    /// 3 when descending.
-    pub folders_first: u8,
-    /// Numbers in names are sorted as numbers: 3, 20, 100.
-    pub natural_sort: bool,
-    /// What opens a file, with Everything's numbers: 0 as on the desktop, 1 a single click, 2 a double click.
-    pub single_click_open: u8,
     /// `theme` in the file, by its name. None is `SYSTEM`, and isn't there.
     pub theme: Option<String>,
     /// `icon_theme` in the file: the folder name of the icon theme, or one of the names in icons.rs. None is
     /// `BUILT_IN`, and isn't there.
     pub icon_theme: Option<String>,
+    /// `style` in the file, "Light" or "Dark": whether themes with two styles are dark. None is as in the desktop, and isn't there.
+    pub dark: Option<bool>,
+    /// `time_format` in the file, "12h" or "24h". None is as in the desktop, and isn't there.
+    pub twelve_hours: Option<bool>,
     /// `font` and `font_size` in the file. The names are Everything's, but the size is in points, as in
     /// the desktop's own settings.
     pub font: Font,
-    /// `high_contrast` in the file. None is as in the desktop, and isn't there.
-    pub high_contrast: Option<bool>,
     /// `correct_colors` in the file, only when it is on. Whether a theme's colours are changed where they are hard to
     /// see.
     pub correct_colors: bool,
@@ -43,10 +44,89 @@ pub struct Settings {
     pub match_regex: bool,
     /// `match_diacritics`, likewise. When it is off, `e` finds `é` too.
     pub match_diacritics: bool,
+    /// `match_path`, likewise.
+    pub match_path: bool,
+    /// `match_whole_words`, likewise.
+    pub match_whole_words: bool,
     /// None keeps the settings in memory only.
     path: Option<PathBuf>,
     /// What the user has to know about the file.
     problem: Option<Problem>,
+}
+
+/// What is only on or off in the Preferences dialog.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Switch {
+    FoldersFirst,
+    NaturalSort,
+    HiddenFiles,
+    EscCloses,
+    History,
+}
+
+impl Switch {
+    const ALL: [Switch; 5] = [
+        Switch::FoldersFirst,
+        Switch::NaturalSort,
+        Switch::HiddenFiles,
+        Switch::EscCloses,
+        Switch::History,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Switch::FoldersFirst => "folders_first",
+            Switch::NaturalSort => "natural_sort",
+            Switch::HiddenFiles => "show_hidden_files",
+            Switch::EscCloses => "esc_closes",
+            Switch::History => "search_history_enabled",
+        }
+    }
+
+    fn of(self, settings: &mut Settings) -> &mut bool {
+        match self {
+            Switch::FoldersFirst => &mut settings.folders_first,
+            Switch::NaturalSort => &mut settings.natural_sort,
+            Switch::HiddenFiles => &mut settings.show_hidden_files,
+            Switch::EscCloses => &mut settings.esc_closes,
+            Switch::History => &mut settings.search_history_enabled,
+        }
+    }
+}
+
+/// The ways to match that can be switched on and off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Match {
+    Case,
+    Diacritics,
+    Path,
+    WholeWords,
+    Regex,
+}
+
+impl Match {
+    /// In the order of the menu and the status bar.
+    pub const ALL: [Match; 5] = [Match::Case, Match::Diacritics, Match::Path, Match::WholeWords, Match::Regex];
+
+    fn of(self, matching: &mut Matching) -> &mut bool {
+        match self {
+            Match::Case => &mut matching.case,
+            Match::Diacritics => &mut matching.diacritics,
+            Match::Path => &mut matching.path,
+            Match::WholeWords => &mut matching.whole_words,
+            Match::Regex => &mut matching.regex,
+        }
+    }
+
+    pub fn is_on(self, mut matching: Matching) -> bool {
+        *self.of(&mut matching)
+    }
+
+    pub fn switched(self, mut matching: Matching) -> Matching {
+        let on = self.of(&mut matching);
+        *on = !*on;
+        matching
+    }
 }
 
 /// For a dialog.
@@ -86,19 +166,56 @@ impl Settings {
                 on
             })
         };
-        Settings {
+        let one_of = |key, no: &str, yes: &str| {
+            text(key).and_then(|t| {
+                let found = [no, yes].iter().position(|name| *name == t);
+                if found.is_none() && t != SYSTEM {
+                    bad(key);
+                }
+                found.map(|n| n == 1)
+            })
+        };
+        let mut settings = Settings {
             theme: text(THEME),
             icon_theme: text(ICON_THEME),
+            dark: one_of(STYLE, LIGHT, DARK),
+            twelve_hours: one_of(TIME_FORMAT, HOURS_24, HOURS_12),
             font: Font { family: text(FONT), size },
-            high_contrast: on(HIGH_CONTRAST),
             correct_colors: on(CORRECT_COLORS).unwrap_or_default(),
             match_case: on(MATCH_CASE).unwrap_or_default(),
             match_regex: on(MATCH_REGEX).unwrap_or_default(),
             match_diacritics: on(MATCH_DIACRITICS).unwrap_or_default(),
+            match_path: on(MATCH_PATH).unwrap_or_default(),
+            match_whole_words: on(MATCH_WHOLE_WORDS).unwrap_or_default(),
             path,
             problem,
             ..Settings::default()
+        };
+        for switch in Switch::ALL {
+            if let Some(on) = on(switch.key()) {
+                *switch.of(&mut settings) = on;
+            }
         }
+        settings
+    }
+
+    /// Change one of them and save it, unless it is as it is by default.
+    pub fn switch(&mut self, switch: Switch, on: bool) {
+        *switch.of(self) = on;
+        let default = *switch.of(&mut Settings::default());
+        self.save([(switch.key(), (on != default).then(|| on.into()))]);
+    }
+
+    /// Change whether themes with two styles are dark and save it.
+    pub fn set_dark(&mut self, dark: Option<bool>) {
+        self.dark = dark;
+        self.save([(STYLE, dark.map(|dark| if dark { DARK } else { LIGHT }.into()))]);
+    }
+
+    /// Change how times are written and save it.
+    pub fn set_twelve_hours(&mut self, twelve: Option<bool>) {
+        self.twelve_hours = twelve;
+        self.save([(TIME_FORMAT, twelve.map(|twelve| if twelve { HOURS_12 } else { HOURS_24 }.into()))]);
     }
 
     /// Change the theme and save it.
@@ -120,12 +237,6 @@ impl Settings {
         self.save([(FONT, family), (FONT_SIZE, size)]);
     }
 
-    /// Change the contrast and save it.
-    pub fn set_high_contrast(&mut self, high_contrast: Option<bool>) {
-        self.high_contrast = high_contrast;
-        self.save([(HIGH_CONTRAST, high_contrast.map(Value::from))]);
-    }
-
     /// Change whether themes are corrected and save it.
     pub fn set_correct_colors(&mut self, correct: bool) {
         self.correct_colors = correct;
@@ -136,11 +247,15 @@ impl Settings {
     pub fn set_matching(&mut self, matching: Matching) {
         self.match_case = matching.case;
         self.match_regex = matching.regex;
-        self.match_diacritics = !matching.ignore_diacritics;
+        self.match_diacritics = matching.diacritics;
+        self.match_path = matching.path;
+        self.match_whole_words = matching.whole_words;
         let values = [
             (MATCH_CASE, self.match_case),
             (MATCH_REGEX, self.match_regex),
             (MATCH_DIACRITICS, self.match_diacritics),
+            (MATCH_PATH, self.match_path),
+            (MATCH_WHOLE_WORDS, self.match_whole_words),
         ];
         self.save(values.map(|(key, on)| (key, on.then(|| on.into()))));
     }
@@ -150,7 +265,9 @@ impl Settings {
         Matching {
             case: self.match_case,
             regex: self.match_regex,
-            ignore_diacritics: !self.match_diacritics,
+            diacritics: self.match_diacritics,
+            path: self.match_path,
+            whole_words: self.match_whole_words,
         }
     }
 
@@ -172,42 +289,27 @@ impl Settings {
     pub fn take_problem(&mut self) -> Option<Problem> {
         self.problem.take()
     }
-
-    pub fn folders_first(&self, desc: bool) -> bool {
-        match self.folders_first {
-            0 => !desc,
-            1 => true,
-            2 => false,
-            _ => desc,
-        }
-    }
-
-    /// `desktop` is what the desktop does.
-    pub fn single_click(&self, desktop: bool) -> bool {
-        match self.single_click_open {
-            1 => true,
-            2 => false,
-            _ => desktop,
-        }
-    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            folders_first: true,
+            natural_sort: true,
+            show_hidden_files: true,
             esc_closes: true,
             search_history_enabled: false,
-            folders_first: 0,
-            natural_sort: true,
-            single_click_open: 0,
             theme: None,
             icon_theme: None,
+            dark: None,
+            twelve_hours: None,
             font: Font::default(),
-            high_contrast: None,
             correct_colors: false,
             match_case: false,
             match_regex: false,
             match_diacritics: false,
+            match_path: false,
+            match_whole_words: false,
             path: None,
             problem: None,
         }
@@ -218,13 +320,20 @@ impl Global for Settings {}
 
 const THEME: &str = "theme";
 const ICON_THEME: &str = "icon_theme";
+const STYLE: &str = "style";
+const LIGHT: &str = "Light";
+const DARK: &str = "Dark";
+const TIME_FORMAT: &str = "time_format";
+const HOURS_12: &str = "12h";
+const HOURS_24: &str = "24h";
 const FONT: &str = "font";
 const FONT_SIZE: &str = "font_size";
-const HIGH_CONTRAST: &str = "high_contrast";
 const CORRECT_COLORS: &str = "correct_colors";
 const MATCH_CASE: &str = "match_case";
 const MATCH_REGEX: &str = "match_regex";
 const MATCH_DIACRITICS: &str = "match_diacritics";
+const MATCH_PATH: &str = "match_path";
+const MATCH_WHOLE_WORDS: &str = "match_whole_words";
 
 /// `$XDG_CONFIG_HOME/grackle/config.toml`
 pub fn path() -> Option<PathBuf> {
@@ -314,14 +423,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn folders() {
-        for (folders_first, up, down) in [(0, true, false), (1, true, true), (2, false, false), (3, false, true)] {
-            let s = Settings {
-                folders_first,
-                ..Default::default()
-            };
-            assert_eq!((s.folders_first(false), s.folders_first(true)), (up, down));
+    fn preferences() {
+        let dir = std::env::temp_dir().join(format!("grackle-preferences-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        let open = || Settings::open(Some(path.clone()));
+        let text = || fs::read_to_string(&path).unwrap();
+
+        // only what isn't the default is there
+        for switch in Switch::ALL {
+            let default = *switch.of(&mut open());
+            assert_eq!(default, switch != Switch::History);
+            open().switch(switch, !default);
+            assert_eq!((*switch.of(&mut open()), text()), (!default, format!("{} = {}\n", switch.key(), !default)));
+            open().switch(switch, default);
+            assert_eq!((*switch.of(&mut open()), text()), (default, String::new()));
         }
+        for (chosen, lines) in [
+            (Some(true), "style = \"Dark\"\ntime_format = \"12h\"\n"),
+            (Some(false), "style = \"Light\"\ntime_format = \"24h\"\n"),
+            (None, ""),
+        ] {
+            open().set_dark(chosen);
+            open().set_twelve_hours(chosen);
+            assert_eq!((open().dark, open().twelve_hours, text().as_str()), (chosen, chosen, lines));
+        }
+        fs::write(&path, "style = \"dim\"\ntime_format = 12\nfolders_first = 1\n").unwrap();
+        assert_eq!((open().dark, open().twelve_hours, open().folders_first), (None, None, true));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -364,28 +493,25 @@ mod tests {
             fs::write(&real, format!("font = 1\nfont_size = {bad}\n")).unwrap();
             assert_eq!((open().font, open().take_problem()), (Font::default(), None));
         }
-        // the contrast is on its own, and what isn't chosen isn't there
-        fs::write(&real, "font_size = 12\n").unwrap();
-        for (chosen, line) in [(Some(true), "high_contrast = true\n"), (Some(false), "high_contrast = false\n"), (None, "")] {
-            open().set_high_contrast(chosen);
-            assert_eq!((open().high_contrast, open().font.size), (chosen, Some(12.)));
-            assert_eq!(fs::read_to_string(&real).unwrap(), format!("font_size = 12\n{line}"));
-        }
-        fs::write(&real, "high_contrast = 1\n").unwrap();
-        assert_eq!(open().high_contrast, None);
-
         // only what is on is there
         fs::write(&real, "font_size = 12\n").unwrap();
-        for (case, regex, diacritics, lines) in [
+        for (case, regex, others, lines) in [
             (true, false, false, "match_case = true\n"),
-            (true, true, true, "match_case = true\nmatch_regex = true\nmatch_diacritics = true\n"),
+            (
+                true,
+                true,
+                true,
+                "match_case = true\nmatch_regex = true\nmatch_diacritics = true\nmatch_path = true\nmatch_whole_words = true\n",
+            ),
             (false, true, false, "match_regex = true\n"),
             (false, false, false, ""),
         ] {
             let matching = Matching {
                 case,
                 regex,
-                ignore_diacritics: !diacritics,
+                diacritics: others,
+                path: others,
+                whole_words: others,
             };
             open().set_matching(matching);
             assert_eq!(open().matching(), matching);

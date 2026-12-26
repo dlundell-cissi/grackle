@@ -61,9 +61,7 @@ impl Progress {
     }
 }
 
-const OLD_DAEMON: &str = "The search service is too old to match case or regex. Install the new one";
-/// Nothing found is wrong then, so this is no error.
-pub const FINDS_EXACT_ACCENTS: &str = "The search service is too old to ignore diacritics. Install the new one";
+const OLD_DAEMON: &str = "The search service is too old for this search. Install the new one";
 
 pub struct Conn(BufReader<UnixStream>);
 
@@ -106,7 +104,7 @@ impl Conn {
         match resp.error {
             Some(e) => Err(Error::Query(e)),
             // it ignored them, so these are the hits of another search
-            None if (resp.match_case, resp.match_regex) != (req.match_case, req.match_regex) => Err(Error::Query(OLD_DAEMON.into())),
+            None if resp.matching() != req.matching() || resp.skip_hidden != req.skip_hidden => Err(Error::Query(OLD_DAEMON.into())),
             None => Ok(resp),
         }
     }
@@ -157,15 +155,15 @@ pub mod tests {
     }
 
     #[test]
-    fn an_old_daemon_cant_match_case() {
+    fn an_old_daemon_cant_match_whole_words() {
         for (answer, ok) in [
             (&b"{\"total\":7,\"hits\":[]}\n"[..], false),
-            (b"{\"total\":7,\"case\":true,\"hits\":[]}\n", true),
+            (b"{\"total\":7,\"whole_words\":true,\"hits\":[]}\n", true),
         ] {
             let (ours, theirs) = UnixStream::pair().unwrap();
             (&theirs).write_all(answer).unwrap();
             let req = Request {
-                match_case: true,
+                match_whole_words: true,
                 ..query("x")
             };
             let answer = Conn(BufReader::new(ours)).ask(&req, &Progress::default());

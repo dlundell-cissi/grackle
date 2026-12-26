@@ -1,7 +1,7 @@
 //! Turning hits into display text.
 
-use grackle_index::base_letters;
 use grackle_index::query::Matching;
+use grackle_index::{base_letters, same_word};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use regex::{Regex, RegexBuilder};
@@ -100,25 +100,26 @@ pub fn size_short(bytes: u64) -> String {
     format!("{n:.decimals$} {unit}")
 }
 
-/// Local time; empty for 0, which the daemon uses for unknown.
-pub fn date(seconds: i64) -> String {
+/// Local time; empty for 0, which the daemon uses for unknown. `twelve` is with AM and PM.
+pub fn date(seconds: i64, twelve: bool) -> String {
     if seconds == 0 {
         return String::new();
     }
+    let format = if twelve { "%Y-%m-%d %-I:%M %p" } else { "%Y-%m-%d %H:%M" };
     Timestamp::from_second(seconds)
-        .map(|t| t.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string())
+        .map(|t| t.to_zoned_datetime(TimeZone::system()).strftime(format).to_string())
         .unwrap_or_default()
 }
 
 /// What to show in bold in the names.
 #[derive(Default)]
 pub struct Terms {
-    /// Lowercased, unless `case`.
-    words: Vec<Vec<char>>,
+    /// Lowercased, unless `case`, and whether only a whole word matches.
+    words: Vec<(Vec<char>, bool)>,
     regexes: Vec<Regex>,
     case: bool,
-    /// The words have none.
-    ignore_diacritics: bool,
+    /// The words have theirs.
+    diacritics: bool,
 }
 
 /// The plain words of a query, or its regexes. Modifiers, negations and path terms don't say which part of
@@ -146,22 +147,28 @@ pub fn highlight_terms(query: &str, matching: Matching) -> Terms {
     }
     let words = terms
         .filter(|t| !t.contains(':'))
-        .flat_map(|t| t.split(['*', '?']).map(str::to_string).collect::<Vec<_>>());
-    let words = words.filter(|t| !t.is_empty()).map(|t| t.chars().flat_map(|c| letters(c, matching)).collect());
+        // wildcards are for the whole name, so what is between them can be a part of a word
+        .flat_map(|t| {
+            let whole = matching.whole_words && !t.contains(['*', '?']);
+            t.split(['*', '?']).map(|t| (t.to_string(), whole)).collect::<Vec<_>>()
+        });
+    let words = words
+        .filter(|(t, _)| !t.is_empty())
+        .map(|(t, whole)| (t.chars().flat_map(|c| letters(c, matching)).collect(), whole));
     Terms {
         words: words.collect(),
         case,
-        ignore_diacritics: matching.ignore_diacritics,
+        diacritics: matching.diacritics,
         ..Terms::default()
     }
 }
 
 /// As it is compared. None for an accent that is ignored, and two for `ß`.
 fn letters(c: char, matching: Matching) -> impl Iterator<Item = char> {
-    let (without, same) = if matching.ignore_diacritics {
-        (Some(base_letters(c)), None)
-    } else {
+    let (without, same) = if matching.diacritics {
         (None, Some(c))
+    } else {
+        (Some(base_letters(c)), None)
     };
     let letters = without.into_iter().flatten().chain(same);
     letters.map(move |c| if matching.case { c } else { lower(c) })
@@ -176,7 +183,7 @@ fn lower(c: char) -> char {
 pub fn highlights(name: &str, terms: &Terms) -> Vec<Range<usize>> {
     let matching = Matching {
         case: terms.case,
-        ignore_diacritics: terms.ignore_diacritics,
+        diacritics: terms.diacritics,
         ..Matching::default()
     };
     // each letter with the place of its character
@@ -193,10 +200,12 @@ pub fn highlights(name: &str, terms: &Terms) -> Vec<Range<usize>> {
         }
     }
     let mut hit = vec![false; chars.len()];
-    for t in &terms.words {
+    let edge = |at: usize| at == 0 || at == chars.len() || !same_word(chars[at - 1].1, chars[at].1);
+    for (t, whole) in &terms.words {
         for start in 0..(chars.len() + 1).saturating_sub(t.len()) {
-            if chars[start..start + t.len()].iter().map(|(_, c)| c).eq(t.iter()) {
-                hit[start..start + t.len()].fill(true);
+            let end = start + t.len();
+            if chars[start..end].iter().map(|(_, c)| c).eq(t.iter()) && (!whole || edge(start) && edge(end)) {
+                hit[start..end].fill(true);
             }
         }
     }
@@ -230,7 +239,8 @@ mod tests {
             Matching {
                 case,
                 regex,
-                ignore_diacritics: false,
+                diacritics: true,
+                ..Default::default()
             },
         );
         highlights(name, &terms).into_iter().map(|r| name[r].to_string()).collect()
@@ -270,11 +280,7 @@ mod tests {
     #[test]
     fn highlighting_without_diacritics() {
         let bold = |name: &str, query: &str| {
-            let matching = Matching {
-                ignore_diacritics: true,
-                ..Default::default()
-            };
-            highlights(name, &highlight_terms(query, matching))
+            highlights(name, &highlight_terms(query, Matching::default()))
                 .into_iter()
                 .map(|r| name[r].to_string())
                 .collect::<Vec<_>>()
@@ -293,6 +299,21 @@ mod tests {
     }
 
     #[test]
+    fn highlighting_whole_words() {
+        let bold = |name: &str, query: &str| {
+            let matching = Matching {
+                whole_words: true,
+                ..Default::default()
+            };
+            let found = highlights(name, &highlight_terms(query, matching));
+            found.into_iter().map(|r| name[r].to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(bold("report my_Rep.txt", "rep"), ["Rep"]);
+        assert_eq!(bold("report rep\u{301}", "rep"), ["rep\u{301}"]);
+        assert_eq!(bold("report.txt", "rep*.txt"), ["rep", ".txt"]);
+    }
+
+    #[test]
     fn paths() {
         assert_eq!(split_path("/home/me/a.txt"), ("a.txt", "/home/me"));
         assert_eq!(split_path("/home"), ("home", "/"));
@@ -301,11 +322,13 @@ mod tests {
 
     #[test]
     fn dates() {
-        assert_eq!(date(0), "");
+        assert_eq!(date(0, false), "");
         // the time zone is the computer's, so only what is the same in all of them
-        assert_eq!(date(1_798_200_000).len(), "2026-12-25 13:00".len());
-        assert!(date(1_798_200_000).starts_with("2026-12-2"));
-        assert_eq!(date(i64::MAX), "");
+        assert_eq!(date(1_798_200_000, false).len(), "2026-12-25 13:00".len());
+        let twelve = date(1_798_200_000, true);
+        assert!(twelve.ends_with(" AM") || twelve.ends_with(" PM"), "{twelve}");
+        assert!(date(1_798_200_000, false).starts_with("2026-12-2"));
+        assert_eq!(date(i64::MAX, false), "");
     }
 
     #[test]

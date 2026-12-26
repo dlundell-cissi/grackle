@@ -156,6 +156,7 @@ mod files {
         fs::create_dir_all(dir.join("generated")).unwrap();
         fs::create_dir_all(dir.join("overrides")).unwrap();
         fs::create_dir_all(dir.join("showcase")).unwrap();
+        fs::create_dir_all(dir.join("gpui-kit")).unwrap();
         for file in [".theme-schema.json", "generated/adventure.json", "generated/nord.json"] {
             fs::copy(themes().join(file), dir.join(file)).unwrap();
         }
@@ -182,7 +183,14 @@ mod files {
         let all = load(&themes()).unwrap_or_else(|problems| panic!("{}", problems.join("\n")));
         assert!(all.themes.iter().any(|t| t.name == "Adventure" && t.dark));
         for theme in all.themes {
-            // those in showcase/ only get a warning
+            // gpui-kit's aren't checked, and those in showcase/ only get a warning
+            let kit = fs::read_dir(themes().join("gpui-kit")).unwrap().map(|f| f.unwrap().path());
+            if kit
+                .into_iter()
+                .any(|f| fs::read_to_string(f).unwrap().contains(&format!("\"name\": \"{}\"", theme.name)))
+            {
+                continue;
+            }
             let problems = validate(&theme.config).into_iter().map(|p| format!("{}: {p}", theme.name));
             assert_eq!(problems.filter(|p| !all.warnings.contains(p)).collect::<Vec<_>>(), [""; 0]);
         }
@@ -192,7 +200,7 @@ mod files {
     #[test]
     fn hand_made_themes() {
         let dir = std::env::temp_dir().join(format!("showcase-test-{}-own", std::process::id()));
-        for folder in ["generated", "overrides", "showcase"] {
+        for folder in ["generated", "gpui-kit", "overrides", "showcase"] {
             fs::create_dir_all(dir.join(folder)).unwrap();
         }
         fs::copy(themes().join(".theme-schema.json"), dir.join(".theme-schema.json")).unwrap();
@@ -211,6 +219,24 @@ mod files {
         assert_eq!(with(&own).unwrap_err(), ["showcase/my-own.json: My own: colors.lnik is an unknown key"]);
         own = serde_json::from_str(&nord).unwrap();
         assert_eq!(with(&own).unwrap_err(), ["two themes are called Nord"]);
+
+        // a light and a dark one in a file are two styles of the same theme, and gpui-kit's goes before Gogh's
+        fs::remove_file(dir.join("showcase/my-own.json")).unwrap();
+        let pair = json!({ "name": "Nord", "author": "me", "themes": [
+            { "name": "Nord Dark", "mode": "dark", "colors": { "not.in.the.schema": "red-600" } },
+            { "name": "Nord Light", "mode": "light", "colors": {} },
+        ] });
+        fs::write(dir.join("gpui-kit/nord.json"), pair.to_string()).unwrap();
+        let loaded = load(&dir).unwrap();
+        let found: Vec<_> = loaded.themes.iter().map(|t| (&*t.family, &*t.name, t.dark)).collect();
+        assert_eq!(found, [("Nord", "Nord Light", false), ("Nord", "Nord Dark", true)]);
+        assert_eq!((loaded.themes[0].author.as_deref(), loaded.warnings.len()), (Some("me"), 0));
+        let over = json!({ "themes": [{ "name": "Nord", "mode": "dark" }] });
+        fs::write(dir.join("overrides/nord-override.json"), over.to_string()).unwrap();
+        assert_eq!(
+            load(&dir).unwrap_err(),
+            ["overrides/nord-override.json: gpui-kit has a theme with this name, and that is the one used"]
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

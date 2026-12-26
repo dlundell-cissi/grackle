@@ -26,7 +26,9 @@ Grackle is a project of its own. It is not made or endorsed by Kestrel's author.
 
 The files in `crates/showcase/themes/gogh/` are unchanged copies from [Gogh](https://github.com/Gogh-Co/Gogh). Copyright (c) 2024 Gogh, MIT OR Apache-2.0, used under the [Apache License 2.0](LICENSE-APACHE). The themes in the window are made from them. [crates/showcase/themes/ATTRIBUTION.md](https://github.com/dlundell-cissi/grackle/blob/main/crates/showcase/themes/ATTRIBUTION.md) has the commit and the authors, and the README.md beside it what is known about their licences.
 
-`crates/showcase/themes/.theme-schema.json` is an unchanged copy from [gpui-kit](https://github.com/longbridge/gpui-kit), under the Apache License 2.0. It is only used while Grackle is built.
+The files in `crates/showcase/themes/gpui-kit/` are unchanged copies from [gpui-kit](https://github.com/longbridge/gpui-kit/tree/v1.1.0/themes), commit `69b14e8f8481e4e675b179c38dfff33e29b304f5`, and are built into the window. In `default.json`, which is gpui-kit's default theme, the name was changed. Copyright 2024 - 2026 Longbridge, [Apache License 2.0](LICENSE-APACHE). Each file names the author of its colours.
+
+`crates/showcase/themes/.theme-schema.json` is an unchanged copy from the same place, under the same licence. It is only used while Grackle is built.
 
 ## Icons for files
 

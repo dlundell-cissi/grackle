@@ -3218,6 +3218,7 @@ dependencies = [
  "gpui-kit",
  "grackle-index",
  "jiff 1.1.1",
+ "libc",
  "raw-window-handle",
  "regex",
  "rustix",

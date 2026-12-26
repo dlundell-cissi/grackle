@@ -1,4 +1,5 @@
-//! The context menus of a search result, of the search entry and of the column headers. GPUI has no menu of its own. On Wayland this one gets
+//! The context menus of a search result, of the search entry and of the column headers, and the menu of the button
+//! beside the entry. GPUI has no menu of its own. On Wayland this one gets
 //! native popups, which can reach outside the window. GPUI has no popups on X11, so there it is
 //! drawn inside the window.
 //!
@@ -8,6 +9,7 @@ use crate::columns::{Column, Columns};
 use crate::files::{self, Program, Script};
 use crate::icons;
 use crate::input::Edit;
+use crate::settings::Match;
 use crate::theme::{self, Sizes};
 use gpui_kit::{
     Action, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseMoveEvent, Pixels, Point,
@@ -17,6 +19,7 @@ use gpui_kit::{
     prelude::*,
     px, size, svg,
 };
+use grackle_index::query::Matching;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -61,8 +64,16 @@ pub enum Command {
     Properties,
     /// On the text in the search entry.
     Edit(Edit),
-    /// Show or hide a column of the results. All but these last two are for files.
+    /// Show or hide a column of the results. All up to these two are for files.
     ShowColumn(Column, bool),
+    /// These are in the menu of the button.
+    NewWindow,
+    Refresh,
+    ClearHistory,
+    /// Switch a way to match on or off.
+    Match(Match, bool),
+    Preferences,
+    About,
 }
 
 impl Command {
@@ -81,6 +92,14 @@ impl Command {
             Command::Delete => "shift-delete",
             Command::Properties => "alt-enter",
             Command::Edit(edit) => return edit.keys(),
+            Command::NewWindow => "ctrl-n",
+            Command::Refresh => "ctrl-r",
+            Command::Match(Match::Case, _) => "alt-c",
+            Command::Match(Match::Diacritics, _) => "alt-d",
+            Command::Match(Match::Path, _) => "alt-p",
+            Command::Match(Match::WholeWords, _) => "alt-w",
+            Command::Match(Match::Regex, _) => "alt-r",
+            Command::Preferences => "ctrl-,",
             _ => return None,
         })
     }
@@ -175,6 +194,15 @@ fn column_entries(shown: &Columns) -> Vec<Entry> {
     Column::ALL.map(entry).into()
 }
 
+/// The menu of the button. Clearing the history needs one.
+fn window_entries(matching: Matching, any_history: bool) -> Vec<Entry> {
+    let clear = if any_history { Item } else { Disabled };
+    let mut entries = vec![Item(Command::NewWindow), Item(Command::Refresh), clear(Command::ClearHistory), Separator];
+    entries.extend(Match::ALL.map(|m| Item(Command::Match(m, !m.is_on(matching)))));
+    entries.extend([Separator, Item(Command::Preferences), Item(Command::About)]);
+    entries
+}
+
 fn script_entries(scripts: &[Script]) -> Vec<Entry> {
     let entry = |script: &Script| match script {
         Script::File(path) => Item(Command::Script(path.clone())),
@@ -231,6 +259,16 @@ fn label(command: &Command, count: usize) -> SharedString {
         Command::Edit(Edit::Delete) => "Delete".into(),
         Command::Edit(Edit::SelectAll) => "Select All".into(),
         Command::ShowColumn(column, _) => column.title().into(),
+        Command::NewWindow => "New Window".into(),
+        Command::Refresh => "Refresh".into(),
+        Command::ClearHistory => "Clear History".into(),
+        Command::Match(Match::Case, _) => "Match Case".into(),
+        Command::Match(Match::Diacritics, _) => "Match Diacritics".into(),
+        Command::Match(Match::Path, _) => "Match Path".into(),
+        Command::Match(Match::WholeWords, _) => "Match Whole Words".into(),
+        Command::Match(Match::Regex, _) => "Regular Expressions".into(),
+        Command::Preferences => "Preferences".into(),
+        Command::About => "About Grackle".into(),
     }
 }
 
@@ -263,13 +301,15 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(commands.filter_map(|command| Some(KeyBinding::new(command.keys()?, Run(command), Some("Results")))));
 }
 
-/// The menu is done: a command was picked, or it was closed without one.
+/// The menu is done: a command was picked, or it was closed without one. A way to match leaves it open.
 pub struct Done(pub Option<Command>);
 
 pub struct Menu {
     focus: FocusHandle,
     /// Where it was asked for, in the main window.
     at: Point<Pixels>,
+    /// It goes to the left from there, and not to the right.
+    to_left: bool,
     count: usize,
     /// The menu itself, and the submenus that are open.
     levels: Vec<Level>,
@@ -310,9 +350,9 @@ impl Focusable for Menu {
 /// GPUI has no popups; then draw the menu inside the window.
 pub fn open_popup(menu: Entity<Menu>, parent: AnyWindowHandle, cx: &mut App) -> Task<gpui_kit::Result<WindowHandle<Menu>>> {
     let margin = point(px(MARGIN), px(MARGIN));
-    let (at, panel) = menu.update(cx, |menu, cx| {
+    let (at, to_left, panel) = menu.update(cx, |menu, cx| {
         menu.in_popup = true;
-        (menu.at, panel_size(&menu.levels[0].entries, 0, theme::sizes(cx)))
+        (menu.at, menu.to_left, panel_size(&menu.levels[0].entries, 0, theme::sizes(cx)))
     });
     let options = popup_options(
         panel,
@@ -321,8 +361,8 @@ pub fn open_popup(menu: Entity<Menu>, parent: AnyWindowHandle, cx: &mut App) -> 
             // The desktop puts the popup's corner on a corner of this. With the margin on all sides,
             // the corner of the visible panel is at the mouse, whichever way the menu opens.
             anchor_rect: Bounds::from_corners(at - margin, at + margin),
-            anchor: PopupAnchor::TopLeft,
-            gravity: PopupGravity::BottomRight,
+            anchor: if to_left { PopupAnchor::TopRight } else { PopupAnchor::TopLeft },
+            gravity: if to_left { PopupGravity::BottomLeft } else { PopupGravity::BottomRight },
             constraint_adjustment: PopupConstraintAdjustment::FLIP_X
                 | PopupConstraintAdjustment::FLIP_Y
                 | PopupConstraintAdjustment::SLIDE_X
@@ -396,10 +436,23 @@ impl Menu {
         Self::with_entries(at, column_entries(shown), 1, Task::ready(()), cx)
     }
 
+    /// For the button beside the search entry. `at` is its lower right corner.
+    pub fn for_window(at: Point<Pixels>, matching: Matching, any_history: bool, cx: &mut Context<Self>) -> Self {
+        let menu = Self::with_entries(at, window_entries(matching, any_history), 1, Task::ready(()), cx);
+        Menu { to_left: true, ..menu }
+    }
+
+    /// For the button: show what is on now, and stay open.
+    pub fn set_matching(&mut self, matching: Matching, any_history: bool, cx: &mut Context<Self>) {
+        self.levels[0].entries = window_entries(matching, any_history);
+        cx.notify();
+    }
+
     fn with_entries(at: Point<Pixels>, entries: Vec<Entry>, count: usize, load: Task<()>, cx: &mut Context<Self>) -> Self {
         Menu {
             focus: cx.focus_handle(),
             at,
+            to_left: false,
             count,
             levels: vec![Level {
                 id: 0,
@@ -630,6 +683,24 @@ impl Menu {
             Submenu(label, _) => (label.clone(), Some("▸".to_string()), None),
         };
         let disabled = matches!(entry, Disabled(_));
+        // at the right, also when it is off
+        let tick_box = match entry {
+            Item(Command::Match(_, switch_on)) => Some(!switch_on),
+            _ => None,
+        };
+        let tick_box = tick_box.map(|on| {
+            let tick = || svg().path("check.svg").size(px(12.)).text_color(c.tick());
+            div()
+                .flex_none()
+                .size(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.))
+                .border_1()
+                .border_color(if on { c.progress } else { c.dim_text })
+                .when(on, |d| d.bg(c.progress).child(tick()))
+        });
         div()
             .id(ix)
             .flex_none()
@@ -646,6 +717,7 @@ impl Menu {
             .children(icon.map(|icon| div().flex_none().size(px(16.)).children(icon)))
             .child(div().flex_1().min_w_0().truncate().child(label))
             .children(right.map(|keys| div().flex_none().text_color(c.dim_text).child(keys)))
+            .children(tick_box)
             .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| {
                 if level < this.levels.len() {
                     this.point_at(level, ix, cx);
@@ -700,7 +772,9 @@ impl Menu {
             return vec![self.render_panel(0, bounds, cx)];
         }
         let area = crate::frame::area(window);
-        let mut bounds = place(self.at, panel_size(&self.levels[0].entries, 0, sizes), area);
+        let panel = panel_size(&self.levels[0].entries, 0, sizes);
+        let left = if self.to_left { panel.width } else { px(0.) };
+        let mut bounds = place(self.at - point(left, px(0.)), panel, area);
         let mut panels = vec![self.render_panel(0, bounds, cx)];
         for level in 1..self.levels.len() {
             let y = bounds.top() + item_top(&self.levels[level - 1].entries, self.levels[level].parent, sizes);
@@ -857,6 +931,22 @@ mod tests {
     }
 
     #[test]
+    fn ways_to_match() {
+        let matching = Matching {
+            path: true,
+            ..Default::default()
+        };
+        let entries = window_entries(matching, false);
+        assert!(matches!(entries[2], Disabled(Command::ClearHistory)));
+        assert!(matches!(entries[4], Item(Command::Match(Match::Case, true))));
+        assert!(
+            matches!(entries[6], Item(Command::Match(Match::Path, false))),
+            "it is on, so this switches it off"
+        );
+        assert!(matches!(window_entries(matching, true)[2], Item(Command::ClearHistory)));
+    }
+
+    #[test]
     fn submenus_stay_in_the_window() {
         let area = Bounds::new(point(px(0.), px(0.)), size(px(900.), px(600.)));
         let sub = size(px(SUBMENU_WIDTH), px(200.));
@@ -868,6 +958,6 @@ mod tests {
 
     #[test]
     fn keys_as_people_write_them() {
-        assert_eq!(["ctrl-shift-c", "delete"].map(key_label), ["Ctrl+Shift+C", "Delete"]);
+        assert_eq!(["ctrl-shift-c", "delete", "ctrl-,"].map(key_label), ["Ctrl+Shift+C", "Delete", "Ctrl+,"]);
     }
 }

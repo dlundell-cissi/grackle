@@ -15,13 +15,20 @@ use std::time::Duration;
 /// Looks like the desktop, or has gpui-kit's own colours where there is none that Grackle knows.
 pub const SYSTEM: &str = "System";
 
-/// Of all themes there are.
-pub fn names() -> Vec<SharedString> {
-    [SYSTEM]
-        .into_iter()
-        .chain(showcase::THEMES.iter().map(|t| t.name))
-        .map(SharedString::from)
-        .collect()
+/// The names of all themes, in the parts that lists show: System, gpui-kit's own and the rest. One with a light and a
+/// dark style is there once.
+pub fn groups() -> [Vec<SharedString>; 3] {
+    let of = |gpui_kit| {
+        let mut names: Vec<_> = showcase::THEMES.iter().filter(|t| t.gpui_kit == gpui_kit).map(|t| t.family).collect();
+        names.dedup();
+        names.into_iter().map(SharedString::from).collect()
+    };
+    [vec![SYSTEM.into()], of(true), of(false)]
+}
+
+/// Whether the theme can be both light and dark.
+pub fn has_styles(name: &str) -> bool {
+    name == SYSTEM || showcase::Theme::styles(name).count() > 1
 }
 
 const GNOME: (&str, &str) = ("org.gnome.desktop.interface", "font-name");
@@ -35,6 +42,9 @@ const KDE_FRAMES: (&str, &str) = ("org.kde.kdeglobals.KDE", "frameContrast");
 
 /// GNOME's "Large Text" and its finer steps.
 const GNOME_SCALE: (&str, &str) = ("org.gnome.desktop.interface", "text-scaling-factor");
+
+/// "12h" or "24h".
+const GNOME_CLOCK: (&str, &str) = ("org.gnome.desktop.interface", "clock-format");
 
 /// Everything that KDE's portal tells is in namespaces that begin with this.
 const KDE_ALL: &str = "org.kde.kdeglobals.";
@@ -53,6 +63,8 @@ pub struct System {
     /// A single click opens a file. Only KDE has a choice.
     pub single_click: bool,
     pub high_contrast: bool,
+    /// Times are written with AM and PM.
+    pub twelve_hours: bool,
 }
 
 impl Default for System {
@@ -65,6 +77,7 @@ impl Default for System {
             icons: None,
             single_click: false,
             high_contrast: false,
+            twelve_hours: false,
         }
     }
 }
@@ -111,6 +124,17 @@ impl Scheme {
 
     fn is_dark(&self) -> bool {
         luminance(self.view) < luminance(self.text)
+    }
+
+    /// This one if it is as dark as that, or else Breeze's with the same accent.
+    fn with_style(self, dark: bool) -> Scheme {
+        if self.is_dark() == dark {
+            return self;
+        }
+        Scheme {
+            frames: self.frames,
+            ..Scheme::new(dark, Some(self.selection), |_, _| None)
+        }
     }
 }
 
@@ -211,24 +235,38 @@ impl Palette {
         }
     }
 
-    /// From a theme of showcase that gpui-kit has. These are opaque and checked.
-    fn of_theme(theme: &kit::Theme) -> Palette {
-        let [window, base, text, dim_text, error_text] = [theme.title_bar, theme.background, theme.foreground, theme.muted_foreground, theme.danger].map(exact);
-        let [border, accent, selection, highlight, folder] =
-            [theme.border, theme.primary, theme.selection, theme.list_highlight_foreground, theme.warning].map(exact);
+    /// From a theme of showcase that gpui-kit has. `config` is its file: gpui-kit's own themes leave out some of these
+    /// colours, and what gpui-kit then takes is right for its own components but not for Grackle's rows.
+    fn of_theme(theme: &kit::Theme, config: &kit::ThemeConfig) -> Palette {
+        let (given, base) = (&config.colors, exact(theme.background));
+        let over = |color: Hsla| if color.a < 1. { mix(base, exact(color), color.a) } else { exact(color) };
+        // a few that call themselves dark are bright enough for black text
+        let (dark, text) = (showcase::gpui::color(theme.background).is_dark(), over(theme.foreground));
+        let accent = if given.list_highlight_foreground.is_some() {
+            over(theme.primary)
+        } else {
+            Some(over(theme.primary)).filter(has_hue).unwrap_or(over(theme.blue))
+        };
         Palette {
-            // a few that call themselves dark are bright enough for black text
-            dark: showcase::gpui::color(theme.background).is_dark(),
-            window,
+            dark,
+            window: over(theme.title_bar),
             base,
             text,
-            dim_text,
-            error_text,
-            border,
+            dim_text: over(theme.muted_foreground),
+            error_text: over(if given.danger.is_some() { theme.danger } else { theme.red }),
+            border: over(theme.border),
             accent,
-            selection: Some(selection),
-            highlight,
-            folder,
+            selection: Some(if given.selection.is_some() {
+                over(theme.selection)
+            } else {
+                selected_rows(dark, base, text, accent)[0]
+            }),
+            highlight: if given.list_highlight_foreground.is_some() {
+                over(theme.list_highlight_foreground)
+            } else {
+                accent
+            },
+            folder: over(if given.warning.is_some() { theme.warning } else { theme.yellow }),
         }
     }
 
@@ -242,8 +280,7 @@ impl Palette {
         let base = over(theme.background, if dark { rgb(0x000000) } else { rgb(0xffffff) });
         let window = over(theme.title_bar, base);
         // the main colour of some is black or white, which says nothing on a row or in a word
-        let colourful = |c: &Rgba| c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b) > 0.15;
-        let accent = Some(over(theme.primary, base)).filter(colourful).unwrap_or(over(theme.blue, base));
+        let accent = Some(over(theme.primary, base)).filter(has_hue).unwrap_or(over(theme.blue, base));
         Palette {
             dark,
             window,
@@ -258,6 +295,10 @@ impl Palette {
             folder: over(theme.yellow, base),
         }
     }
+}
+
+fn has_hue(c: &Rgba) -> bool {
+    c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b) > 0.15
 }
 
 /// The colour as it is in the theme's file, without the rounding of `Hsla`.
@@ -367,6 +408,17 @@ impl Colors {
             folder: p.folder,
             file: text,
         }
+    }
+
+    /// On `progress`, the accent colour. White is what the desktops use, where it can be seen.
+    pub fn tick(&self) -> Rgba {
+        let [white, black] = [0xffffff, 0x000000].map(rgb);
+        if contrast(self.progress, white) >= 3. { white } else { black }
+    }
+
+    /// A line between the parts of a list. `border` is too weak for that in some themes and on GNOME.
+    pub fn separator(&self) -> Rgba {
+        if self.high_contrast { self.border } else { mix(self.window, self.text, 0.25) }
     }
 
     /// For the icon of a file. With high contrast or a theme it can be told from every row it may be on.
@@ -507,15 +559,33 @@ pub struct Theme {
     pub colors: Colors,
     pub font: SharedString,
     pub sizes: Sizes,
-    /// What `font` and `sizes` are made from, together with `system`.
-    chosen: Font,
-    /// One of `names`.
-    name: SharedString,
-    /// None is as in the desktop.
-    high_contrast: Option<bool>,
-    /// Whether a theme's colours are changed where they are hard to see.
-    correct: bool,
+    /// Whether it has light text on a dark background.
+    pub dark: bool,
+    chosen: Chosen,
     system: System,
+}
+
+/// What the user chose.
+#[derive(Clone)]
+pub struct Chosen {
+    /// One of `names`. One that isn't there any more is `SYSTEM`.
+    pub name: SharedString,
+    /// Whether System and other themes with two styles are dark. None is as in the desktop.
+    pub dark: Option<bool>,
+    pub font: Font,
+    /// Whether a theme's colours are changed where they are hard to see.
+    pub correct: bool,
+}
+
+impl Default for Chosen {
+    fn default() -> Self {
+        Chosen {
+            name: SYSTEM.into(),
+            dark: None,
+            font: Font::default(),
+            correct: false,
+        }
+    }
 }
 
 impl Global for Theme {}
@@ -537,89 +607,46 @@ pub fn sizes(cx: &App) -> Sizes {
     cx.global::<Theme>().sizes
 }
 
-/// The font that the user chose, also if it isn't installed.
-pub fn font(cx: &App) -> Font {
-    cx.global::<Theme>().chosen.clone()
+/// What the user chose; also a font that isn't installed.
+pub fn chosen(cx: &App) -> &Chosen {
+    &cx.global::<Theme>().chosen
 }
 
-/// The desktop's font and its size in points.
-pub fn system_font(cx: &App) -> (SharedString, f32) {
-    let system = &cx.global::<Theme>().system;
-    (ui_font(system.font.as_deref(), &cx.text_system().all_font_names()), system.points())
-}
-
-/// Restyle the open windows with another font.
-pub fn choose_font(font: Font, cx: &mut App) {
+/// Restyle the open windows with another choice.
+pub fn change(change: impl FnOnce(&mut Chosen), cx: &mut App) {
     let t: &Theme = cx.global();
-    restyle(t.name.clone(), font, t.high_contrast, t.correct, t.system.clone(), cx);
+    let (mut chosen, system) = (t.chosen.clone(), t.system.clone());
+    change(&mut chosen);
+    restyle(chosen, system, cx);
 }
 
-/// Whether the user chose high contrast. None is as in the desktop.
-pub fn high_contrast(cx: &App) -> Option<bool> {
-    cx.global::<Theme>().high_contrast
+/// What the desktop asks for.
+pub fn system(cx: &App) -> &System {
+    &cx.global::<Theme>().system
 }
 
-pub fn system_high_contrast(cx: &App) -> bool {
-    cx.global::<Theme>().system.high_contrast
+/// Whether the theme in use is dark.
+pub fn is_dark(cx: &App) -> bool {
+    cx.global::<Theme>().dark
 }
 
-/// Restyle the open windows with high contrast or without.
-pub fn choose_high_contrast(high_contrast: Option<bool>, cx: &mut App) {
-    let t: &Theme = cx.global();
-    restyle(t.name.clone(), t.chosen.clone(), high_contrast, t.correct, t.system.clone(), cx);
-}
-
-/// Whether a theme's colours are changed where they are hard to see.
-pub fn corrects_colors(cx: &App) -> bool {
-    cx.global::<Theme>().correct
-}
-
-/// Restyle the open windows with the theme's colours corrected or exactly as they are.
-pub fn correct_colors(correct: bool, cx: &mut App) {
-    let t: &Theme = cx.global();
-    restyle(t.name.clone(), t.chosen.clone(), t.high_contrast, correct, t.system.clone(), cx);
-}
-
-/// The name of the theme in use.
-pub fn current(cx: &App) -> SharedString {
-    cx.global::<Theme>().name.clone()
-}
-
-/// What the System theme looks like now.
-pub fn system_name(cx: &App) -> &'static str {
-    match cx.global::<Theme>().system.desktop {
-        Desktop::Kde(_) => "KDE",
-        Desktop::Gnome(_) => "GNOME",
-        Desktop::Unknown => "gpui-kit",
-    }
-}
-
-/// Whether a single click opens files on this desktop.
-pub fn single_click(cx: &App) -> bool {
-    cx.global::<Theme>().system.single_click
-}
-
-/// Restyle the open windows as the desktop asks, and keep the chosen theme.
+/// Restyle the open windows as the desktop asks, and keep what the user chose.
 pub fn apply(system: &System, cx: &mut App) {
-    let now = cx.try_global::<Theme>().map(|t| (t.name.clone(), t.chosen.clone(), t.high_contrast, t.correct));
-    let (name, font, high_contrast, correct) = now.unwrap_or((SYSTEM.into(), Font::default(), None, false));
-    restyle(name, font, high_contrast, correct, system.clone(), cx);
+    let chosen = cx.try_global::<Theme>().map(|t| t.chosen.clone()).unwrap_or_default();
+    restyle(chosen, system.clone(), cx);
 }
 
-/// Restyle the open windows with a theme from `names`. One that isn't there any more becomes System.
-pub fn choose(name: &str, cx: &mut App) {
-    let t: &Theme = cx.global();
-    let (system, font, high_contrast, correct) = (t.system.clone(), t.chosen.clone(), t.high_contrast, t.correct);
-    let name = names().into_iter().find(|n| n == name).unwrap_or(SYSTEM.into());
-    restyle(name, font, high_contrast, correct, system, cx);
-}
-
-fn restyle(name: SharedString, chosen: Font, high_contrast: Option<bool>, correct: bool, system: System, cx: &mut App) {
+fn restyle(mut chosen: Chosen, system: System, cx: &mut App) {
     let installed = cx.text_system().all_font_names();
-    let own = showcase::THEMES.iter().find(|t| name == t.name);
+    let dark = chosen.dark.unwrap_or(system.dark);
+    // the one with that style, or else the only one
+    let own = showcase::Theme::styles(&chosen.name).max_by_key(|t| t.dark == dark);
+    if own.is_none() {
+        chosen.name = SYSTEM.into();
+    }
     let config = own.map(|theme| Rc::new(theme.config())).unwrap_or_else(|| {
         let registry = kit::ThemeRegistry::global(cx);
-        let default = if system.dark {
+        let default = if dark {
             registry.default_dark_theme()
         } else {
             registry.default_light_theme()
@@ -632,23 +659,22 @@ fn restyle(name: SharedString, chosen: Font, high_contrast: Option<bool>, correc
         t.shadow = config.shadow.unwrap_or(true);
     });
     let palette = match (own, system.desktop) {
-        (Some(_), _) => Palette::of_theme(kit::Theme::global(cx)),
-        (None, Desktop::Kde(scheme)) => Palette::of_kde(&scheme),
-        (None, Desktop::Gnome(accent)) => Palette::of_gnome(system.dark, accent),
+        (Some(_), _) => Palette::of_theme(kit::Theme::global(cx), &config),
+        (None, Desktop::Kde(scheme)) => Palette::of_kde(&chosen.dark.map_or(scheme, |dark| scheme.with_style(dark))),
+        (None, Desktop::Gnome(accent)) => Palette::of_gnome(dark, accent),
         (None, Desktop::Unknown) => Palette::of_kit(kit::Theme::global(cx)),
     };
     let theme = Theme {
-        colors: Colors::new(palette, high_contrast.unwrap_or(system.high_contrast), correct),
+        dark: palette.dark,
+        colors: Colors::new(palette, system.high_contrast, chosen.correct),
         font: chosen
+            .font
             .family
             .as_deref()
             .and_then(|family| find_font(family, &installed))
             .map_or_else(|| ui_font(system.font.as_deref(), &installed), SharedString::from),
-        sizes: Sizes::new(chosen.size.unwrap_or(system.points()), system.text_scale),
+        sizes: Sizes::new(chosen.font.size.unwrap_or(system.points()), system.text_scale),
         chosen,
-        name,
-        high_contrast,
-        correct,
         system,
     };
     apply_to_kit(&theme, cx);
@@ -744,14 +770,14 @@ fn ui_font(desktop: Option<&str>, installed: &[String]) -> SharedString {
 }
 
 /// Apply the desktop's settings now and whenever they change. The task ends when the theme is
-/// settled, so that a window opened after it doesn't flash in the wrong colours. The others are
-/// what the user chose, to begin with.
-pub fn follow_system(name: &str, font: Font, high_contrast: Option<bool>, correct: bool, cx: &mut App) -> Task<()> {
-    apply(&System::default(), cx);
-    choose(name, cx);
-    choose_font(font, cx);
-    choose_high_contrast(high_contrast, cx);
-    correct_colors(correct, cx);
+/// settled, so that a window opened after it doesn't flash in the wrong colours. `chosen` is only to
+/// begin with.
+pub fn follow_system(chosen: Chosen, cx: &mut App) -> Task<()> {
+    let unknown = System {
+        twelve_hours: locale_has_twelve_hours(),
+        ..System::default()
+    };
+    restyle(chosen, unknown.clone(), cx);
 
     let (tx, mut rx) = mpsc::unbounded();
     cx.background_executor()
@@ -765,7 +791,7 @@ pub fn follow_system(name: &str, font: Font, high_contrast: Option<bool>, correc
     let (settled, wait) = oneshot::channel();
     cx.spawn(async move |cx| {
         let mut settled = Some(settled);
-        let mut current = System::default();
+        let mut current = unknown;
         while let Some(system) = rx.next().await {
             if system != current {
                 cx.update(|cx| apply(&system, cx));
@@ -793,7 +819,7 @@ async fn listen(tx: mpsc::UnboundedSender<System>) -> ashpd::Result<()> {
         // KDE names only one of the settings that changed
         future::ready(
             key.0.starts_with(KDE_ALL)
-                || [GNOME, GNOME_SCALE, GNOME_ICONS].contains(&key)
+                || [GNOME, GNOME_SCALE, GNOME_ICONS, GNOME_CLOCK].contains(&key)
                 || matches!(key, ("org.freedesktop.appearance", "color-scheme" | "accent-color" | "contrast")),
         )
     });
@@ -859,15 +885,41 @@ async fn read(settings: &Settings) -> System {
         Desktop::Kde(_) => Some(kde_value(KDE_ICONS.0, KDE_ICONS.1).unwrap_or("breeze".into())),
         _ => settings.read::<String>(GNOME_ICONS.0, GNOME_ICONS.1).await.ok(),
     };
+    let clock = match desktop {
+        // it can be there on KDE too, where nothing sets it
+        Desktop::Gnome(_) => settings.read::<String>(GNOME_CLOCK.0, GNOME_CLOCK.1).await.ok(),
+        _ => None,
+    };
     System {
         dark,
         desktop,
         font,
         icons,
+        twelve_hours: clock.map_or_else(locale_has_twelve_hours, |c| c == "12h"),
         single_click: kde_value(KDE_CLICK.0, KDE_CLICK.1).is_some_and(|v| v == "true"),
         high_contrast: matches!(settings.contrast().await, Ok(Contrast::High)),
         text_scale: text_scale.map(|s| s as f32).filter(|s| (0.5..=3.).contains(s)).unwrap_or(default.text_scale),
     }
+}
+
+/// What the language settings (LC_TIME) say about times. KDE has nothing else for it.
+fn locale_has_twelve_hours() -> bool {
+    // SAFETY: the name is a string that ends, and the text is copied before the locale it is in is freed
+    let format = unsafe {
+        let locale = libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), std::ptr::null_mut());
+        if locale.is_null() {
+            return false; // not installed
+        }
+        let format = std::ffi::CStr::from_ptr(libc::nl_langinfo_l(libc::T_FMT, locale)).to_owned();
+        libc::freelocale(locale);
+        format
+    };
+    has_twelve_hours(&format.to_string_lossy())
+}
+
+/// For a format of strftime.
+fn has_twelve_hours(format: &str) -> bool {
+    ["%r", "%I", "%l", "%p", "%P"].iter().any(|part| format.contains(part))
 }
 
 #[cfg(test)]
@@ -946,29 +998,18 @@ mod tests {
             gpui_kit::init(cx);
             apply(&System::default(), cx);
             let normal = format!("{:?}", colors(cx));
-            choose_high_contrast(Some(true), cx);
-            for name in names() {
-                choose(&name, cx);
-                check(colors(cx), &name);
-            }
-            // the desktop's counts until the user chooses, and again after that
             let high = System {
                 high_contrast: true,
                 ..System::default()
             };
-            choose(SYSTEM, cx);
-            for (chosen, system, is_high) in [
-                (None, System::default(), false),
-                (None, high.clone(), true),
-                (Some(false), high, false),
-                (Some(true), System::default(), true),
-                (None, System::default(), false),
-            ] {
-                choose_high_contrast(chosen, cx);
-                apply(&system, cx);
-                assert_eq!((high_contrast(cx), system_high_contrast(cx)), (chosen, system.high_contrast));
-                assert_eq!(colors(cx).high_contrast, is_high);
+            apply(&high, cx);
+            for name in groups().concat() {
+                change(|c| c.name = name.clone(), cx);
+                assert!(colors(cx).high_contrast);
+                check(colors(cx), &name);
             }
+            change(|c| c.name = SYSTEM.into(), cx);
+            apply(&System::default(), cx);
             assert_eq!(format!("{:?}", colors(cx)), normal);
         });
     }
@@ -1002,20 +1043,39 @@ mod tests {
                     ..System::default()
                 };
                 let look = |cx: &App| format!("{:?}", colors(cx));
-                choose("Dracula", cx);
+                change(|c| c.name = "Dracula".into(), cx);
                 let dracula = look(cx);
-                choose(SYSTEM, cx);
+                change(|c| c.name = SYSTEM.into(), cx);
                 // gpui-kit's where there is nothing to follow
                 apply(&of(Desktop::Unknown), cx);
-                assert_eq!((kit::Theme::global(cx).is_dark(), system_name(cx)), (dark, "gpui-kit"));
+                assert_eq!((kit::Theme::global(cx).is_dark(), is_dark(cx)), (dark, dark));
                 apply(&of(Desktop::Gnome(rgb(0xff0000))), cx);
-                assert_eq!((colors(cx).progress, system_name(cx)), (rgb(0xff0000), "GNOME"));
+                assert_eq!(colors(cx).progress, rgb(0xff0000));
                 apply(&of(Desktop::Kde(Scheme::new(dark, None, |_, _| None))), cx);
-                assert_eq!((colors(cx).progress, system_name(cx)), (rgb(0x3daee9), "KDE"));
+                assert_eq!(colors(cx).progress, rgb(0x3daee9));
+                // the user can have it the other way round, with the same accent
+                for desktop in [
+                    Desktop::Unknown,
+                    Desktop::Gnome(rgb(0xff0000)),
+                    Desktop::Kde(Scheme::new(dark, Some(rgb(0xff0000)), |_, _| None)),
+                ] {
+                    apply(&of(desktop), cx);
+                    let desktops = look(cx);
+                    change(|c| c.dark = Some(dark), cx);
+                    assert_eq!(look(cx), desktops);
+                    change(|c| c.dark = Some(!dark), cx);
+                    assert_eq!((kit::Theme::global(cx).is_dark(), is_dark(cx)), (!dark, !dark));
+                    assert_eq!(luminance(colors(cx).base) < luminance(colors(cx).text), !dark);
+                    if desktop != Desktop::Unknown {
+                        assert_eq!(colors(cx).progress, rgb(0xff0000));
+                    }
+                    change(|c| c.dark = None, cx);
+                    assert_eq!(look(cx), desktops);
+                }
                 // the other themes stay as they are
-                choose("Dracula", cx);
+                change(|c| c.name = "Dracula".into(), cx);
                 assert_eq!(look(cx), dracula);
-                choose(SYSTEM, cx);
+                change(|c| c.name = SYSTEM.into(), cx);
             }
         });
     }
@@ -1030,23 +1090,34 @@ mod tests {
             };
             apply(&light, cx);
             let system = format!("{:?}", colors(cx));
-            let all = names();
-            assert!(all.len() == showcase::THEMES.len() + 1 && all[0] == SYSTEM && all.iter().any(|n| n == "Dracula"));
+            let all = groups().concat();
+            assert!(all[0] == SYSTEM && all.iter().any(|n| n == "Dracula"));
+            let [system_only, kits, rest] = groups();
+            let is_in = |group: &[SharedString], name: &str| group.iter().any(|n| n == name);
+            assert_eq!(system_only, [SYSTEM]);
+            assert!(is_in(&kits, "gpui-kit") && is_in(&kits, "Catppuccin Mocha") && !is_in(&kits, "Dracula"));
+            assert!(is_in(&rest, "Dracula") && is_in(&rest, "Monokai Cissi"));
             let unique: std::collections::HashSet<_> = all.iter().collect();
             assert_eq!(unique.len(), all.len());
 
-            correct_colors(true, cx);
+            change(|c| c.correct = true, cx);
             for name in &all {
-                choose(name, cx);
-                assert_eq!(current(cx), *name);
+                change(|c| c.name = name.clone(), cx);
+                assert_eq!(chosen(cx).name, *name);
                 let c = colors(cx);
                 // the components have the same, also after a change between light and dark
                 assert_eq!(kit::Theme::global(cx).foreground, c.text.into(), "{name}");
                 // showcase checks its themes, but in those that are made by hand the selection is as somebody wants it
                 let theme = kit::Theme::global(cx);
-                let on_selection = match *name == SYSTEM {
-                    true => 4.5,
-                    false => contrast(exact(theme.foreground), exact(theme.selection)).min(4.5),
+                let on_selection = if *name == SYSTEM {
+                    4.5
+                } else if showcase::Theme::styles(name).any(|t| t.json.contains("\"selection.background\":")) {
+                    let [back, text] = [theme.background, theme.foreground].map(exact);
+                    let selection = mix(back, exact(theme.selection), theme.selection.a);
+                    contrast(text, selection).min(4.5)
+                } else {
+                    // Grackle makes the selection, and weak text loses a little on it
+                    enough_on_accent(c.text, c.base)
                 };
                 for (what, text, back, least) in [
                     ("text", c.text, c.base, 4.5),
@@ -1071,14 +1142,18 @@ mod tests {
                 }
             }
             // without corrections, a theme's colours are the ones in its file
-            correct_colors(false, cx);
+            change(|c| c.correct = false, cx);
             for theme in showcase::THEMES {
-                choose(theme.name, cx);
-                let (c, json) = (colors(cx), theme.json);
+                change(|c| (c.name, c.dark) = (theme.family.into(), Some(theme.dark)), cx);
+                // the colours of code, behind it, have some of the same keys
+                let (c, json) = (colors(cx), theme.json.split("\"highlight\":").next().unwrap());
                 let same = |key: &str, color: Rgba| {
                     let color = to_showcase(color.into());
-                    let wanted = json.split_once(&format!("\"{key}\":\"")).unwrap().1.split('"').next().unwrap();
-                    assert_eq!(Some(color), showcase::Color::parse(wanted), "{}: {key}", theme.name);
+                    // gpui-kit's own leave some out, and have a few gradients and transparent colours
+                    let wanted = json.split_once(&format!("\"{key}\":\"")).and_then(|(_, rest)| rest.split('"').next());
+                    if let Some(wanted) = wanted.and_then(showcase::Color::parse) {
+                        assert_eq!(color, wanted, "{}: {key}", theme.name);
+                    }
                 };
                 same("title_bar.background", c.window);
                 same("background", c.base);
@@ -1092,23 +1167,47 @@ mod tests {
                 same("selection.background", c.text_selected);
                 same("warning.background", c.of_icon(c.folder));
             }
+            // Ayu has both styles: the user's, or else the desktop's
+            for (chosen, desktop, dark) in [(None, true, true), (None, false, false), (Some(true), false, true), (Some(false), true, false)] {
+                change(|c| (c.name, c.dark) = ("Ayu".into(), chosen), cx);
+                apply(
+                    &System {
+                        dark: desktop,
+                        ..System::default()
+                    },
+                    cx,
+                );
+                assert_eq!((has_styles("Ayu"), is_dark(cx), kit::Theme::global(cx).is_dark()), (true, dark, dark));
+            }
+            change(|c| c.name = "Dracula".into(), cx);
+            assert_eq!((has_styles("Dracula"), is_dark(cx)), (false, true));
+            change(|c| c.dark = None, cx);
+            apply(&light, cx);
             // the desktop's colours are the same either way
-            choose(SYSTEM, cx);
+            change(|c| c.name = SYSTEM.into(), cx);
             assert_eq!(format!("{:?}", colors(cx)), system);
-            correct_colors(true, cx);
+            change(|c| c.correct = true, cx);
             // System follows the desktop, and a theme doesn't
-            choose(SYSTEM, cx);
+            change(|c| c.name = SYSTEM.into(), cx);
             assert!(!kit::Theme::global(cx).is_dark());
             apply(&System::default(), cx);
             assert!(kit::Theme::global(cx).is_dark());
-            choose("Catppuccin Latte", cx);
+            change(|c| c.name = "Catppuccin Latte".into(), cx);
             apply(&System::default(), cx);
-            assert_eq!((current(cx).as_ref(), kit::Theme::global(cx).is_dark()), ("Catppuccin Latte", false));
+            assert_eq!((chosen(cx).name.as_ref(), kit::Theme::global(cx).is_dark()), ("Catppuccin Latte", false));
             // nothing of it is left
             apply(&light, cx);
-            choose("No such theme", cx);
-            assert_eq!((current(cx).as_ref(), format!("{:?}", colors(cx))), (SYSTEM, system));
+            change(|c| c.name = "No such theme".into(), cx);
+            assert_eq!((chosen(cx).name.as_ref(), format!("{:?}", colors(cx))), (SYSTEM, system));
         });
+    }
+
+    #[test]
+    fn hours_of_locales() {
+        // en_US, sv_SE, hi_IN and en_GB
+        for (format, twelve) in [("%r", true), ("%H:%M:%S", false), ("%I:%M:%S %p", true), ("%T", false)] {
+            assert_eq!(has_twelve_hours(format), twelve, "{format}");
+        }
     }
 
     #[test]
@@ -1154,7 +1253,7 @@ mod tests {
                 ..System::default()
             };
             apply(&desktop("Inter 12"), cx);
-            assert_eq!((sizes(cx).text, system_font(cx).1), (16., 12.));
+            assert_eq!((sizes(cx).text, super::system(cx).points()), (16., 12.));
             // it changes with the desktop, until a size is chosen
             apply(&desktop("Inter 15"), cx);
             assert_eq!(sizes(cx).text, 20.);
@@ -1162,12 +1261,12 @@ mod tests {
                 family: Some("Not Installed".into()),
                 size: Some(9.),
             };
-            choose_font(own.clone(), cx);
+            change(|c| c.font = own.clone(), cx);
             apply(&desktop("Inter 18"), cx);
-            choose("Dracula", cx);
-            assert_eq!((sizes(cx).text, font(cx)), (12., own));
+            change(|c| c.name = "Dracula".into(), cx);
+            assert_eq!((sizes(cx).text, super::chosen(cx).font.clone()), (12., own));
             assert_eq!(kit::Theme::global(cx).font_size, px(12. * 16. / 14.));
-            choose_font(Font::default(), cx);
+            change(|c| c.font = Font::default(), cx);
             assert_eq!(sizes(cx).text, 24.);
         });
     }

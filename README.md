@@ -23,18 +23,17 @@ In both:
 | Tab, Shift+Tab, F6, Shift+F6 | switches between the search entry and the results |
 | Ctrl+E, Ctrl+L, Ctrl+F | goes to the search entry and selects its text |
 | F4, Shift+F4 | goes to the next or previous selected file |
-| F5 | searches again |
+| Ctrl+R, F5 | searches again |
 | F11 | switches full screen on or off |
-| Alt+T | chooses a [theme](#themes) |
-| Alt+I | chooses an [icon theme](#icons) |
-| Alt+F | chooses a [font](#font) and its size |
-| Alt+H | chooses [high contrast](#high-contrast): as the desktop, on or off |
-| Alt+P | [corrects a theme's colours](#themes) where they are hard to see, or no longer |
+| Alt+U | [corrects a theme's colours](#themes) where they are hard to see, or no longer |
 | Alt+C | [matches case](#match-case-and-regex), or no longer |
 | Alt+R | [searches with regular expressions](#match-case-and-regex), or no longer |
 | Alt+D | [tells `é` from `e`](#diacritics), or no longer |
+| Alt+P | [looks in the whole path](#match-path-and-whole-words), or no longer |
+| Alt+W | [finds whole words only](#match-path-and-whole-words), or no longer |
+| Ctrl+H | shows [hidden files](#preferences), or no longer |
+| Ctrl+, | opens the [preferences](#preferences) |
 | Ctrl+N | opens another window |
-| Ctrl+Shift+Delete | clears the search history |
 | Esc, Ctrl+W | closes the window |
 | Ctrl+Q, Ctrl+Shift+Q | closes all windows |
 
@@ -88,7 +87,35 @@ Renaming and pasting never replace a file that is there already. A copy gets a n
 
 Tab selects the first visible result if none is selected, and the whole search on the way back, so that typing replaces it.
 
-Whether Esc quits or clears the search is set in `crates/grackle/src/settings.rs`, until there is a Preferences dialog.
+Esc can clear the search instead of closing the window: that is Exit on Escape in the [preferences](#preferences).
+
+## Menu
+
+The button at the right of the search entry opens a menu for the window:
+
+- New Window, Refresh, which searches again, and Clear History, which is dimmed while no searches are saved.
+- Match Case, Match Diacritics, Match Path, Match Whole Words and Regular Expressions, with a check mark at those that are on. They are the same as the keys above and what the status bar says. The menu stays open when one is switched, so that several can be changed in one go.
+- [Preferences](#preferences) and About Grackle.
+
+## Preferences
+
+Ctrl+, or the menu opens them. A change counts at once in all windows and is saved in the [settings file](#font), so there is no OK button. In the open lists of fonts, icons and themes, Up and Down show each one at once. Enter or a click chooses it, and Esc goes back to the one before. Esc or the X closes the dialog.
+
+| Preference | What it does | In the file |
+|---|---|---|
+| Font | the [font](#font) of the whole window. System is the desktop's | `font` |
+| Font Size | its size, in points | `font_size` |
+| Icons | the [icons](#icons), or No Icons | `icon_theme` |
+| Theme | the [theme](#themes) | `theme` |
+| Style | whether the theme is light or dark, if it has both: System does, and [ten others](#themes). System is as in the desktop | `style`, `"Light"` or `"Dark"` |
+| Time Format | 24h is `18:30` and 12h is `6:30 PM`. System is as in GNOME's settings, and elsewhere as in the language settings (`LC_TIME`) | `time_format`, `"24h"` or `"12h"` |
+| Folders First | folders come before files. Otherwise they are mixed | `folders_first` |
+| Natural Sort | numbers in names count as numbers: `3.mp3`, `20.mp3`, `100.mp3` | `natural_sort` |
+| Show Hidden Files | also shows files whose name begins with a dot, and everything in folders whose name does. Ctrl+H does the same | `show_hidden_files` |
+| Exit on Escape | Esc closes the window. Otherwise it clears the search | `esc_closes` |
+| Keep History | remembers the [last searches](#search-history-and-window). Turning it off deletes them | `search_history_enabled` |
+
+The switches are `true` or `false` in the file, and all but Keep History are on to begin with. The search service has to be as new as the window to leave out hidden files; the status bar says so if it isn't. [docs/preferences.md](docs/preferences.md) has all preferences, also those without a place in the dialog.
 
 ## Columns
 
@@ -101,17 +128,19 @@ A right click on the column headers opens a menu to show or hide columns: Path, 
 - Name and Path share the width that the others leave. In a narrow window the others shrink before those two get too small.
 - A column that was made wider or narrower keeps that width, and so do the ones to its left. If the columns get too wide for the window, there is a scroll bar below them. A double click on the edge gives the column the width that fits again.
 
-Folders come before files when the order is ascending, like in Everything. Sorted by path, the results go folder by folder, and this holds in each of them. Numbers in names also count as numbers: `3.mp3`, `20.mp3`, `100.mp3`. The search service has to be as new as the window for this. `folders_first` and `natural_sort` in `crates/grackle/src/settings.rs` change it, until there are options.
+Folders come before files, also when the order is descending. Sorted by path, the results go folder by folder, and this holds in each of them. Numbers in names also count as numbers: `3.mp3`, `20.mp3`, `100.mp3`. The search service has to be as new as the window for this. Both can be turned off in the [preferences](#preferences).
 
 ## Themes
 
-Grackle looks like the desktop. That is the theme System: on KDE it has the colour scheme, and on GNOME the light or dark colours of GNOME's own programs with the accent colour. Where the desktop has the settings of neither, it has the colours of [gpui-kit](https://github.com/longbridge/gpui-kit), the library that draws the window. The list says which one it is. Alt+T shows a list with others. Each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
+Grackle looks like the desktop. That is the theme System: on KDE it has the colour scheme, and on GNOME the light or dark colours of GNOME's own programs with the accent colour. Where the desktop has the settings of neither, it has the colours of [gpui-kit](https://github.com/longbridge/gpui-kit), the library that draws the window. Whether it is light or dark can also be chosen, as Style in the [preferences](#preferences). The list of themes there has many others.
 
-Monokai Cissi is made by hand. The others are terminal themes from [Gogh](https://github.com/Gogh-Co/Gogh). [showcase](crates/showcase/README.md) makes the colours of a window from them, and makes those stronger that would be hard to see. All of them are built into Grackle; [crates/showcase/themes/README.md](crates/showcase/themes/README.md) says how to change or add one. The font is chosen on its own, see below.
+The themes of gpui-kit are made for windows. Ten of them have a light and a dark style: Ayu, Everforest, Flexoki, gpui-kit (its default colours), Gruvbox, Hybrid, macOS Classic, Mellifluous, Molokai and Solarized. In the list of themes they come after System, between two lines, and before the rest. A theme with both styles is there once, and follows the desktop unless Style says otherwise. gpui-kit's leave out some colours, such as the selection in most of them, and Grackle then makes those from the main colour.
+
+Monokai Cissi is made by hand. The others are terminal themes from [Gogh](https://github.com/Gogh-Co/Gogh). [showcase](crates/showcase/README.md) makes the colours of a window from them, and makes those stronger that would be hard to see. Where Gogh and gpui-kit have a theme with the same name, gpui-kit's is used. All of them are built into Grackle; [crates/showcase/themes/README.md](crates/showcase/themes/README.md) says how to change or add one. The font is chosen on its own, see below.
 
 The choice is `theme = "Dracula"`, for example, in the same [settings file](#font) as the font. Without it, or if there is no theme with that name, it is System.
 
-A theme's colours are shown exactly as they are in its file. Alt+P corrects those that are hard to see, in all windows: text, dimmed text and highlighted letters get more contrast, a selection that is nearly the background gets stronger, and so do icons. Alt+P again turns that off. It is remembered as `correct_colors = true` in the settings file. System and high contrast are always corrected. Shades that a theme has no colour for here, such as the row under the pointer, are always mixed from its other colours.
+A theme's colours are shown exactly as they are in its file. Alt+U corrects those that are hard to see, in all windows: text, dimmed text and highlighted letters get more contrast, a selection that is nearly the background gets stronger, and so do icons. Alt+U again turns that off. It is remembered as `correct_colors = true` in the settings file. System and high contrast are always corrected. Shades that a theme has no colour for here, such as the row under the pointer, are always mixed from its other colours.
 
 The title bar follows the theme only where Grackle draws it itself, as on GNOME.
 
@@ -119,23 +148,21 @@ The title bar follows the theme only where Grackle draws it itself, as on GNOME.
 
 With high contrast, text is black or white, lines and the selection are stronger, the icons are darker or lighter where they need it, and the letters that match the search are underlined. It works with every theme, and makes its colours stronger.
 
-Alt+H opens a dialog with System, On and Off. Like with the themes, each one is shown at once; Enter keeps it, and Esc goes back. System is the default and does what the desktop asks for, which is High Contrast in GNOME's accessibility settings. KDE has no such switch, so System means off there, unless another part of the desktop asks for it. On KDE the lines in the System theme are as strong as the colour settings say.
-
-The choice is `high_contrast = true` or `false` in the same [settings file](#font) as the font. Without it, it is System.
+Grackle has it when the desktop asks for it, which is High Contrast in GNOME's accessibility settings. KDE has no such switch, so it is off there, unless another part of the desktop asks for it. On KDE the lines in the System theme are as strong as the colour settings say.
 
 If the desktop asks for less motion (Animations off on GNOME, or animation speed set to instant on KDE), dialogs appear and go at once instead of sliding.
 
 ## Icons
 
-Files and folders have an icon for their kind. Alt+I shows a list to choose from: Default, which are Grackle's own icons; System, which is the icon theme of KDE or GNOME and changes with it; and all installed icon themes, those of the system and your own in `~/.local/share/icons` and `~/.icons`. Like with the themes, each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
+Files and folders have an icon for their kind. The [preferences](#preferences) have a list to choose from: No Icons; Default, which are Grackle's own icons; System, which is the icon theme of KDE or GNOME and changes with it; and all installed icon themes, those of the system and your own in `~/.local/share/icons` and `~/.icons`.
 
 Default has the icons of [Lucide](https://lucide.dev), with the colours that [rustyfiles](https://github.com/gelenmedya/rustyfiles) gives them. They are also used where the desktop has no icon theme, and for a file that the theme has no icon for. The icon depends on the name of the file only, so a program without an ending gets the one for unknown files.
 
-The choice is `icon_theme` in the same [settings file](#font) as the font, with the name of the theme's folder, such as `"breeze"`, or `"System"`. Without it, it is Default.
+The choice is `icon_theme` in the same [settings file](#font) as the font, with the name of the theme's folder, such as `"breeze"`, or `"System"`, or `"None"` for No Icons. Without it, it is Default.
 
 ## Font
 
-The font and its size are the desktop's, and change with them. On GNOME that includes Large Text. Alt+F opens a dialog with two lists to choose others. Each choice is shown in the window at once; Enter keeps it, and Esc goes back. Tab, Left and Right go from one list to the other, and typing goes to the font or the size that begins with it. System, at the top of both lists, is the desktop's.
+The font and its size are the desktop's, and change with them. On GNOME that includes Large Text. The [preferences](#preferences) have a list for each to choose others, and typing in an open list searches it. System, at the top of both lists, is the desktop's.
 
 The choice is saved in `$XDG_CONFIG_HOME/grackle/config.toml`, by default in `~/.config`. The names are Everything's:
 
@@ -158,7 +185,7 @@ A word with a `/` in it is looked for in the whole path. If it begins with `/`, 
 
 ## Match case and regex
 
-Alt+C switches between matching case and ignoring it, and Alt+R switches regular expressions on or off, for the whole search. The status bar says CASE and REGEX at the right while they are on, as in Everything, and a double click on one of these turns it off.
+Alt+C switches between matching case and ignoring it, and Alt+R switches regular expressions on or off, for the whole search. Both are in the [menu](#menu) too. The status bar says CASE and REGEX at the right while they are on, as in Everything, and a double click on one of these turns it off.
 
 Each window has its own, and a new one begins with what was chosen last, also after a restart. That is `match_case = true` and `match_regex = true` in the same [settings file](#font) as the font; off isn't in the file.
 
@@ -167,13 +194,20 @@ Each window has its own, and a new one begins with what was chosen last, also af
 - One with a `/` in it is looked for anywhere in the path. For the start of the path, write `^/home/`.
 - The search service has to be as new as the window for this. An older one can't do it, and the status bar then says so.
 
+## Match path and whole words
+
+Alt+P switches matching the path on or off, and Alt+W whole words. The status bar says PATH and WHOLE WORDS. They are in the [menu](#menu) and work like the two above, and are remembered as `match_path = true` and `match_whole_words = true`.
+
+- With Match Path, every word is looked for in the whole path: `docs report` also finds `report.pdf` in a folder `docs`. Wildcards are for the whole path then, so `r*.txt` has to be `*/r*.txt`.
+- With Match Whole Words, `rep` finds `my_rep-2.txt` but not `report.txt`. Letters and digits make words, and everything else divides them, also `_`. Words with wildcards, regular expressions and `content:` work as always.
+
 ## Diacritics
 
-Accents, and the dots and rings above letters, make no difference: `ars` finds "Års", and `résumé` finds "resume". Everything does the same to begin with. Alt+D makes them count, and the status bar then says DIACRITICS. It works like the two above: each window has its own, a double click turns it off, and the last choice is remembered, as `match_diacritics = true`.
+Accents, and the dots and rings above letters, make no difference: `ars` finds "Års", and `résumé` finds "resume". Everything does the same to begin with. Alt+D or the [menu](#menu) makes them count, and the status bar then says DIACRITICS. It works like the others: each window has its own, a double click turns it off, and the last choice is remembered, as `match_diacritics = true`.
 
 - It holds for names and paths. Regular expressions and `content:` always tell `é` from `e`, and `under:` and `parent:` need the folder's exact name.
 - `æ` counts as `ä` and `ø` as `ö`, so `smör` finds "Smørrebrød", and `ß` counts as `ss`. Other letters that Unicode has no accent in, such as `ł`, are only found as themselves.
-- An older search service always tells them apart. The status bar then says so, and the rest of the search still works.
+- The search service has to be as new as the window for this too. An older one tells them apart, and nothing says so.
 
 ## Linked folders
 
@@ -185,16 +219,16 @@ The search service lists every file once, under its real path. If `~/Documents` 
 
 Grackle remembers the size of its window, and the columns with their widths, in `$XDG_STATE_HOME/grackle/state.toml`, by default in `~/.local/state`. On X11 it remembers the place of the window too; Wayland doesn't tell a window where it is. A `state.toml` that Grackle can't understand is renamed to `state.broken.toml`, in place of an older one with that name.
 
-It can also remember the last 10 searches, in the file `history` beside that one. This is off by default, because searches can be private, and there is no option for it yet: `search_history_enabled` in `crates/grackle/src/settings.rs` switches it on when Grackle is built.
+It can also remember the last 10 searches, in the file `history` beside that one. This is off by default, because searches can be private. Keep History in the [preferences](#preferences) turns it on.
 
-While the history is off, Grackle deletes that file when it starts.
+Turning it off deletes that file. Grackle also does that when it starts with the history off.
 
 With the history on:
 
 - A search is remembered when Enter is pressed, when a result is opened, when the search entry loses the focus and when Grackle closes; not while typing.
 - The arrow at the right end of the entry opens a list of the remembered searches, the newest first. Click one, or choose with Up and Down and press Enter, to search for it again. Typing, Esc, Tab or a click elsewhere closes the list.
 - The file is not plain text, so that the searches can't be read in passing. It is not encrypted, but only your user can open it.
-- Ctrl+Shift+Delete clears the history. What is in the entry then is not remembered unless it is changed.
+- Clear History in the [menu](#menu) clears the history. It has no key. What is in the entry then is not remembered unless it is changed.
 
 ## Context menu
 
