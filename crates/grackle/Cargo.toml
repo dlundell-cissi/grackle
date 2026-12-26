@@ -19,6 +19,7 @@ serde_json = "1"
 toml = "1"
 # keeps the comments in the settings file
 toml_edit = "0.25"
+libc = "0.2"
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 raw-window-handle = "0.6"
 regex = "1"

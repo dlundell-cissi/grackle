@@ -1,9 +1,9 @@
-//! Reads the theme files of showcase, puts the hand-made overrides over the generated themes, adds the themes that are
-//! all made by hand, and checks the result.
+//! Reads the theme files of showcase, puts the hand-made overrides over the generated themes, adds gpui-kit's and those
+//! that are all made by hand, and checks the result.
 
 use crate::{Color, GRAPHICS, TEXT};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,10 @@ const OVERRIDE: &str = "-override.json";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Final {
     pub name: String,
+    /// What the file is called, if it has a light and a dark theme: these are two styles of one. Otherwise it is `name`.
+    pub family: String,
+    /// Whether it is one of gpui-kit's own.
+    pub gpui_kit: bool,
     /// `None` if Gogh names nobody.
     pub author: Option<String>,
     pub url: Option<String>,
@@ -24,7 +28,7 @@ pub struct Final {
 /// What is in a `themes` folder.
 #[derive(Debug)]
 pub struct Loaded {
-    /// By name.
+    /// By family, and the light one first.
     pub themes: Vec<Final>,
     /// What is hard to see in the themes that are made by hand. Their colours are as somebody wants them, so this is no
     /// error.
@@ -48,8 +52,12 @@ pub fn slug(name: &str) -> String {
 pub fn load(themes: &Path) -> Result<Loaded, Vec<String>> {
     let schema = Schema::read(&themes.join(".theme-schema.json")).map_err(|e| vec![e])?;
     let mut problems = Vec::new();
-    let mut sets = whole_sets(themes, "generated", &schema, &mut problems)?;
-    let own = whole_sets(themes, "showcase", &schema, &mut problems)?;
+    let mut sets = whole_sets(themes, "generated", Some(&schema), &mut problems)?;
+    let own = whole_sets(themes, "showcase", Some(&schema), &mut problems)?;
+    let kit = whole_sets(themes, "gpui-kit", None, &mut problems)?;
+    // gpui-kit's are made for windows, so they go before those that are made from a terminal's colours
+    let taken: BTreeSet<_> = kit.values().flat_map(names).collect();
+    let is_taken = |set: &Value| !names(set).is_disjoint(&taken);
     for (file, path) in list(&themes.join("overrides")).map_err(|e| vec![e])? {
         // keeps the empty folder in git
         if file == ".gitkeep" {
@@ -62,6 +70,9 @@ pub fn load(themes: &Path) -> Result<Loaded, Vec<String>> {
             }
             let slug = file.strip_suffix(OVERRIDE).ok_or(vec![format!("the name doesn't end in {OVERRIDE}")])?;
             let set = sets.get_mut(slug).ok_or(vec![format!("there is no theme generated/{slug}.json")])?;
+            if is_taken(set) {
+                return Err(vec!["gpui-kit has a theme with this name, and that is the one used".into()]);
+            }
             merge(set, &over)
         });
         problems.extend(merged.err().into_iter().flatten().map(|p| format!("overrides/{file}: {p}")));
@@ -72,26 +83,35 @@ pub fn load(themes: &Path) -> Result<Loaded, Vec<String>> {
         let found = schema.check(set, false);
         problems.extend(found.into_iter().map(|p| format!("{slug} with its override: {p}")));
     }
-    let sets = sets.values().map(|set| (set, false)).chain(own.values().map(|set| (set, true)));
-    for (set, own) in sets {
-        let text = |key: &str| set[key].as_str().map(String::from);
-        for config in set["themes"].as_array().into_iter().flatten() {
-            let name = config["name"].as_str().unwrap_or_default().to_string();
-            let hard_to_see = if own { &mut warnings } else { &mut problems };
-            hard_to_see.extend(validate(config).into_iter().map(|p| format!("{name}: {p}")));
-            all.push(Final {
-                name,
-                author: text("author"),
-                url: text("url"),
-                dark: config["mode"] == "dark",
-                config: config.clone(),
-            });
+    sets.retain(|_, set| !is_taken(set));
+    let mut seen = BTreeSet::new();
+    for (source, sets) in [(Source::Gogh, &sets), (Source::Kit, &kit), (Source::Own, &own)] {
+        for set in sets.values() {
+            let names = names(set);
+            problems.extend(names.intersection(&seen).map(|n| format!("two themes are called {n}")));
+            seen.extend(names);
+            for config in configs(set) {
+                let name = text(config, "name").unwrap_or_default();
+                let hard_to_see = || validate(config).into_iter().map(|p| format!("{name}: {p}"));
+                match source {
+                    Source::Gogh => problems.extend(hard_to_see()),
+                    Source::Own => warnings.extend(hard_to_see()),
+                    // they leave out most colours, and gpui-kit has its own for those
+                    Source::Kit => {}
+                }
+                all.push(Final {
+                    family: family(set).unwrap_or(name.clone()),
+                    gpui_kit: matches!(source, Source::Kit),
+                    author: text(config, "author").or(text(set, "author")),
+                    url: text(config, "url").or(text(set, "url")),
+                    dark: config["mode"] == "dark",
+                    config: config.clone(),
+                    name,
+                });
+            }
         }
     }
-    all.sort_by_key(|t| (t.name.to_lowercase(), t.dark));
-    if let Some(pair) = all.windows(2).find(|w| w[0].name.to_lowercase() == w[1].name.to_lowercase()) {
-        problems.push(format!("two themes are called {}", pair[0].name));
-    }
+    all.sort_by_key(|t| (t.family.to_lowercase(), t.dark));
     if problems.is_empty() {
         Ok(Loaded { themes: all, warnings })
     } else {
@@ -99,8 +119,33 @@ pub fn load(themes: &Path) -> Result<Loaded, Vec<String>> {
     }
 }
 
+enum Source {
+    Gogh,
+    Kit,
+    Own,
+}
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value[key].as_str().map(String::from)
+}
+
+fn configs(set: &Value) -> &[Value] {
+    set["themes"].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// The name of the file's themes, if they are a light and a dark one.
+fn family(set: &Value) -> Option<String> {
+    let modes: Vec<_> = configs(set).iter().filter_map(|c| c["mode"].as_str()).collect();
+    matches!(modes[..], ["light", "dark"] | ["dark", "light"]).then(|| text(set, "name")).flatten()
+}
+
+/// All names that a theme of this file can be chosen by.
+fn names(set: &Value) -> BTreeSet<String> {
+    configs(set).iter().filter_map(|c| text(c, "name")).chain(family(set)).collect()
+}
+
 /// The complete theme files in one of the folders, by the name of the file without its ending.
-fn whole_sets(themes: &Path, folder: &str, schema: &Schema, problems: &mut Vec<String>) -> Result<BTreeMap<String, Value>, Vec<String>> {
+fn whole_sets(themes: &Path, folder: &str, schema: Option<&Schema>, problems: &mut Vec<String>) -> Result<BTreeMap<String, Value>, Vec<String>> {
     let mut sets = BTreeMap::new();
     for (file, path) in list(&themes.join(folder)).map_err(|e| vec![e])? {
         let Some(slug) = file.strip_suffix(".json") else {
@@ -108,7 +153,7 @@ fn whole_sets(themes: &Path, folder: &str, schema: &Schema, problems: &mut Vec<S
             continue;
         };
         let found = read(&path).map_err(|e| vec![e]).and_then(|set| {
-            let found = schema.check(&set, false);
+            let found = schema.map(|s| s.check(&set, false)).unwrap_or_default();
             if found.is_empty() { Ok(set) } else { Err(found) }
         });
         match found {

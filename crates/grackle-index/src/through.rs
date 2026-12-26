@@ -4,7 +4,7 @@
 //!
 //! Only links in the typed part count: `me/` doesn't go into all the links in `/home/me`.
 
-use crate::query::{Match, Query, Typed};
+use crate::query::{Match, Query, Typed, word_edge};
 use crate::{Index, Kind, MAX_LINKS, NO_PARENT, Viewer, lowercase, without_diacritics};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -107,7 +107,9 @@ impl Index {
                 let named = |e: usize| name.ends_with(&plain[memchr::memrchr(b'/', &plain[..e]).map_or(0, |at| at + 1)..e]);
                 let ends: Vec<usize> = ends.iter().copied().filter(|&e| named(e)).collect();
                 let path = if ends.is_empty() || !self.shows(l, viewer) { Vec::new() } else { self.text(typed, l) };
-                ends.into_iter().filter(move |&e| path.ends_with(&plain[..e])).map(move |e| (self.path(l), l, e))
+                // a whole word has to begin there; behind the link comes a `/`, which ends one
+                let begins = move |e: usize| path.ends_with(&plain[..e]) && (!typed.words || word_edge(&path, path.len() - e));
+                ends.into_iter().filter(move |&e| begins(e)).map(move |e| (self.path(l), l, e))
             })
             .collect();
         // of several links to one folder, the shortest is shown
@@ -145,7 +147,8 @@ impl Walk<'_> {
                 return;
             }
             // then the real path matches as well
-            if self.ix.text(self.typed, folder).ends_with(&self.typed.text[..end]) {
+            let real = self.ix.text(self.typed, folder);
+            if real.ends_with(&self.typed.text[..end]) && (!self.typed.words || word_edge(&real, real.len() - end)) {
                 return;
             }
         }
@@ -321,9 +324,19 @@ mod tests {
         assert_eq!(find("me/Gone/"), "");
         assert_eq!(find("case:me/docs/"), "");
         assert_eq!(find("case:me/Docs/P"), "~/home/me/Docs/Plan.txt");
-        let fold = crate::query::Matching { ignore_diacritics: true, ..Default::default() };
-        assert_eq!(find_as("me/resumes/pl", fold), "~/home/me/Résumés/Plan.txt");
-        assert_eq!(find("me/resumes/pl"), "");
+        assert_eq!(find("me/resumes/pl"), "~/home/me/Résumés/Plan.txt");
+        let exact = crate::query::Matching { diacritics: true, ..Default::default() };
+        assert_eq!(find_as("me/resumes/pl", exact), "");
+        let words = crate::query::Matching { whole_words: true, ..Default::default() };
+        assert_eq!(find_as("me/Docs/plan", words), "~/home/me/Docs/Plan.txt");
+        assert_eq!(find_as("me/Docs/pl", words), "");
+        assert_eq!(find_as("e/Docs/plan", words), "", "it begins in a word");
+        assert_eq!(find_as("e/again/plan", words), "");
+        assert_eq!(find_as(&format!("{root}/home/me/Docs/plan"), words), "~/home/me/Docs/Plan.txt");
+        assert_eq!(find_as(&format!("{root}/home/me/Docs/pl"), words), "");
+        let paths = crate::query::Matching { path: true, ..words };
+        assert_eq!(find_as("again plan", paths), "~/home/me/Again/Plan.txt");
+        assert_eq!(find_as("gain plan", paths), "");
         // from the root, with a disk that is mounted in the folder
         assert_eq!(find(&format!("{root}/home/me/Docs/")), format!("~/home/me/Docs/deep {inside}"));
         assert_eq!(find(&format!("{root}/HOME/me/docs/*.txt")), "~/home/me/Docs/Plan.txt ~/home/me/Docs/deep/note.txt");

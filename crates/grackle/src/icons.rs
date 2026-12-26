@@ -14,6 +14,9 @@ use std::sync::Arc;
 /// Lucide's icons, from gpui-icons, with a colour for each kind of file as in rustyfiles. See ATTRIBUTION.md.
 pub const BUILT_IN: &str = "Default";
 
+/// Only names, without icons.
+pub const NONE: &str = "None";
+
 /// Every theme has this one as its last parent.
 const LAST: &str = "hicolor";
 
@@ -26,13 +29,11 @@ type Drawn = HashMap<(Vec<String>, u32), Option<Arc<RenderImage>>>;
 /// The icons in use.
 #[derive(Default)]
 pub struct Icons {
-    /// `SYSTEM`, `BUILT_IN` or the folder name of a theme. Empty is `BUILT_IN`.
+    /// `SYSTEM`, `BUILT_IN`, `NONE` or the folder name of a theme. Empty is `BUILT_IN`.
     chosen: SharedString,
     /// The desktop's theme, by its folder name.
     desktop: Option<String>,
-    /// As lists show it, if it is installed.
-    desktop_name: Option<String>,
-    /// None is `BUILT_IN`.
+    /// None is `BUILT_IN` or `NONE`.
     files: Option<Arc<IconTheme>>,
     programs: Arc<IconTheme>,
     types: Option<Types>,
@@ -41,14 +42,26 @@ pub struct Icons {
 
 impl Global for Icons {}
 
-/// An installed theme for the list.
+/// A theme for the list.
 pub struct Installed {
     pub id: SharedString,
     pub name: SharedString,
 }
 
+/// What there is to choose from, in the parts that the list shows.
+pub fn choices() -> Vec<Vec<Installed>> {
+    let own = [(NONE, "No Icons"), (BUILT_IN, BUILT_IN), (SYSTEM, SYSTEM)];
+    let own = own.map(|(id, name)| {
+        vec![Installed {
+            id: id.into(),
+            name: name.into(),
+        }]
+    });
+    own.into_iter().chain([installed()]).filter(|part| !part.is_empty()).collect()
+}
+
 /// The system's themes and the user's own, by name.
-pub fn installed() -> Vec<Installed> {
+fn installed() -> Vec<Installed> {
     installed_in(&theme_dirs())
 }
 
@@ -58,7 +71,7 @@ fn installed_in(bases: &[PathBuf]) -> Vec<Installed> {
     let mut found: Vec<(String, String)> = ids
         .into_iter()
         // "default" is about mouse pointers, and its name is taken
-        .filter(|id| ![LAST, "locolor", "default", "system"].contains(&id.to_lowercase().as_str()))
+        .filter(|id| ![LAST, "locolor", "default", "system", "none"].contains(&id.to_lowercase().as_str()))
         .filter_map(|id| {
             let index = Index::read(&id, bases)?;
             // GNOME hides its default theme from lists. One without folders has only mouse pointers.
@@ -83,12 +96,6 @@ pub fn current(cx: &App) -> SharedString {
     chosen.filter(|c| !c.is_empty()).unwrap_or(BUILT_IN.into())
 }
 
-/// What System is now.
-pub fn system_name(cx: &App) -> String {
-    let name = cx.try_global::<Icons>().and_then(|i| i.desktop_name.clone());
-    name.unwrap_or(BUILT_IN.into())
-}
-
 /// Show another theme at once.
 pub fn choose(id: &str, cx: &mut App) {
     cx.default_global::<Icons>().chosen = id.to_string().into();
@@ -111,10 +118,8 @@ fn load(cx: &mut App) {
     let icons = cx.default_global::<Icons>();
     let find = |id: &str| IconTheme::load(id, &bases).map(Arc::new);
     let desktop = icons.desktop.as_deref().and_then(find);
-    let name = |id: &String| Index::read(id, &bases)?.name;
-    icons.desktop_name = desktop.as_ref().and(icons.desktop.as_ref()).map(|id| name(id).unwrap_or(id.clone()));
     icons.files = match icons.chosen.as_ref() {
-        "" | BUILT_IN => None,
+        "" | BUILT_IN | NONE => None,
         SYSTEM => desktop.clone(),
         // the built-in ones too, if it isn't installed any more
         id => find(id),
@@ -137,8 +142,11 @@ pub fn for_programs(cx: &App) -> Arc<IconTheme> {
     cx.try_global::<Icons>().map(|i| i.programs.clone()).unwrap_or_default()
 }
 
-/// The icon of a file or folder, `size` wide. `scale` is the window's.
-pub fn icon(path: &str, dir: bool, size: f32, scale: f32, cx: &App) -> AnyElement {
+/// The icon of a file or folder, `size` wide. `scale` is the window's. None if the user wants none.
+pub fn icon(path: &str, dir: bool, size: f32, scale: f32, cx: &App) -> Option<AnyElement> {
+    if current(cx) == NONE {
+        return None;
+    }
     let name = path.rsplit('/').next().unwrap_or(path);
     let colors = theme::colors(cx);
     let image = cx.try_global::<Icons>().and_then(|icons| {
@@ -157,7 +165,7 @@ pub fn icon(path: &str, dir: bool, size: f32, scale: f32, cx: &App) -> AnyElemen
         image.clone()
     });
     let place = div().flex_none().size(px(size));
-    match image {
+    Some(match image {
         Some(image) => place.child(img(image).size_full()).into_any_element(),
         None => {
             let kind = if dir { Kind::Folder } else { Kind::of(name) };
@@ -165,7 +173,7 @@ pub fn icon(path: &str, dir: bool, size: f32, scale: f32, cx: &App) -> AnyElemen
                 .child(kind.icon().element().size_full().text_color(colors.of_icon(kind.color(&colors))))
                 .into_any_element()
         }
-    }
+    })
 }
 
 /// Read the list of file types, which takes a few milliseconds.

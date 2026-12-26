@@ -50,13 +50,19 @@ mod tests {
                 ("base.red", kit.red),
                 ("base.red.light", kit.red_light),
             ] {
-                let (wanted, opacity) = Color::parse_with_opacity(json["colors"][key].as_str().unwrap()).unwrap();
+                // gpui-kit's own leave some out, or have gradients and names there
+                let Some((wanted, opacity)) = json["colors"][key].as_str().and_then(Color::parse_with_opacity) else {
+                    continue;
+                };
+                // gpui-kit shows no more of this one
+                let opacity = if key == "list.active.background" { opacity.min(0.2) } else { opacity };
                 assert_eq!(color(found), wanted, "{}: {key}", theme.name);
                 assert!((found.a - opacity).abs() < 0.001, "{}: {key}", theme.name);
             }
             let keyword = kit.highlight_theme.style.syntax.style("keyword").unwrap();
-            let wanted = json["highlight"]["syntax"]["keyword"]["color"].as_str().unwrap();
-            assert_eq!(color(keyword.color.unwrap()).to_string(), wanted, "{}", theme.name);
+            if let Some((wanted, _)) = json["highlight"]["syntax"]["keyword"]["color"].as_str().and_then(Color::parse_with_opacity) {
+                assert_eq!(color(keyword.color.unwrap()), wanted, "{}", theme.name);
+            }
         }
     }
 }

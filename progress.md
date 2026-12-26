@@ -335,7 +335,35 @@ What has been done, oldest first. The newest step goes at the end.
 
 65. **Alt+P turns the corrections of a theme's colours on and off, and they are off by default.** Daniel makes themes and couldn't see what was really in them. Now text, highlighted letters, the selection and icons have exactly the theme's colours, unless `correct_colors = true` is set, which Alt+P does. System and high contrast stay corrected. The status bar doesn't say which it is, because Daniel wants no sign of it there.
 
+66. **A menu button to the right of the search entry**, as in FSearch, with check marks. Daniel asked for it and chose the entries: New Window, Clear History, the five ways to match, Preferences and About Grackle.
+   - Match Path and Match Whole Words are new, in the daemon and the window. They follow Everything 1.5, where `_` divides words. The menu, the keys and the status bar share one state (`Match` in `settings.rs`).
+   - The protocol's `ignore_diacritics` is now `diacritics`, the other way round, as Daniel named it. A search without the field ignores accents. An older daemon can't be recognized by that any more, so the window and the daemon need the new package together.
+   - Preferences was dimmed until step 67. Clear History is dimmed while nothing is saved, which is always so while the history is off.
+   - The menu stays open when a box is switched, and clearing the history has no key any more. Daniel asked for both after seeing the first version.
+   - Then Daniel gave keys to the new ways to match: Alt+P for the path and Alt+W for whole words. The corrections of a theme's colours, which had Alt+P in step 65, moved to Alt+U. Refresh is new in the menu, below New Window, and has Ctrl+R beside F5.
+   - The button is gpui-kit's. The menu is Grackle's own, because gpui-kit draws its menus inside the window.
+   - Tried in KDE, on Wayland and X11, and in GNOME.
+
+67. **The Preferences dialog**, on Ctrl+, and in the menu (`preferences.rs`). Daniel chose what is in it and shaped it from pictures: no title, no OK button, and text in the desktop's size.
+   - Icons, Theme, Folders First, Natural Sort, Exit on Escape and Keep History were there before, some only in the code. All are in `config.toml` now.
+   - New are No Icons, Style (System as light or dark), Time Format (12h or 24h) and Show Hidden Files, which also has Ctrl+H. The daemon leaves hidden files out (`skip_hidden`), because the window has only a page of the results and couldn't tell how many there are.
+   - `folders_first` is only on or off, and on means also when descending. Everything's four values are gone.
+   - `single_click_open` is gone. Daniel wants Grackle always to follow the desktop there.
+   - The lists say just "System", as other programs do, and no longer what the desktop has. That goes for Alt+T, Alt+I, Alt+H and Alt+F too.
+   - The themes of gpui-kit are back (step 68), so Style is for those with two styles too.
+   - A change in one window searches again in the others, if it changes what they show.
+   - Tried in KDE and GNOME, in a small window, and with a stand-in for the portal for GNOME's clock setting.
+
+68. **gpui-kit's own themes are back**, beside Gogh's. Daniel missed those with a light and a dark variant, which Style in the Preferences needs.
+   - They are the 21 files of gpui-kit 1.1.0, unchanged, in `crates/showcase/themes/gpui-kit/`. Its default colours are there too, as the entry `gpui-kit` that was in the list before step 60. Dracula from Zed isn't back, because Gogh has one.
+   - Ten files have a light and a dark theme. Each is one theme in the list, with the file's name, and Style chooses between the two, or the desktop does. Hand-made files with two styles work in the same way.
+   - The list of themes has System first, then gpui-kit's and then the rest, with lines between. Daniel asked for it.
+   - Up and Down in the open lists of themes and icons in the Preferences show each one at once, as Alt+T and Alt+I did already. Daniel asked for it. Only what is chosen is saved.
+   - The dialogs on Alt+T and Alt+I are gone, with their keys, because the Preferences do the same. The list of icons there got the lines that the dialog had. Daniel asked for it. Alt+F went the same way: Font and Font Size are first in the Preferences now. A font is shown at once with Up and Down, and a size when it is chosen.
+   - High contrast can't be chosen any more. It is always as in the desktop, so Alt+H, its dialog and `high_contrast` in the settings file are gone.
+   - 18 of Gogh's themes have the same name as one of these and are left out, such as Catppuccin Mocha and Ayu. gpui-kit's are made for windows, and Gogh's only from a terminal's colours.
+   - showcase doesn't check their contrast, because they are somebody else's work and often weak. Alt+U corrects them like the others.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.
-- A Preferences dialog, for what is in `src/settings.rs` now.

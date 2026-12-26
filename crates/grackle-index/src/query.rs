@@ -9,14 +9,15 @@
 //! children), `under:/dir` (everything below), `depth:2` `depth:<3`, `empty:` (empty folders),
 //! `content:text` (reads files; slow), `dupe:` (same name), `sizedupe:` (same size),
 //! `namesizedupe:` (both).
-//! `Matching` puts `case:` or `regex:` in front of every term, or ignores diacritics.
+//! `Matching` puts `case:`, `regex:` or `path:` in front of every term, and says whether accents count and
+//! whether only whole words match.
 //! A bare `.deb` ranks .deb files first; bare `pdf` `word` `excel` `powerpoint` (and
 //! `spreadsheet` `presentation`) also match files of that type and rank them first.
 //! Ranges: `size:>1gb` `size:1mb..10mb` `size:empty|tiny|small|medium|large|huge|gigantic`,
 //! `dm:today|yesterday|thisweek|thismonth|thisyear|last<N><day|week|month|year>s|2026|2026-10|2026-10-25`.
 
 use crate::through::Through;
-use crate::{Index, Kind, Viewer, base_letters, without_diacritics};
+use crate::{Index, Kind, Viewer, base_letters, same_word, without_diacritics};
 use jiff::civil::Date;
 use jiff::tz::{AmbiguousOffset, TimeZone};
 use jiff::{ToSpan, ZonedDateTime};
@@ -31,8 +32,13 @@ pub struct Matching {
     pub case: bool,
     /// As if `regex:` was in front of every term.
     pub regex: bool,
-    /// `e` matches `é`, and the other way round. Not in regexes and `content:`.
-    pub ignore_diacritics: bool,
+    /// Without it, `e` matches `é`, and the other way round. They always differ in regexes and `content:`.
+    pub diacritics: bool,
+    /// As if `path:` was in front of every term.
+    pub path: bool,
+    /// A term matches whole words only. Not in regexes and `content:`. One with wildcards is for the
+    /// whole name anyway.
+    pub whole_words: bool,
 }
 
 pub struct Query {
@@ -43,6 +49,8 @@ pub struct Query {
     contents: Vec<Text>,
     /// Extensions the user typed as a type (`.deb`, `excel`): those hits rank first.
     pub boost: Vec<Vec<u8>>,
+    /// Find no hidden files. Isn't in the text, so whoever parses that sets it.
+    pub skip_hidden: bool,
 }
 
 impl Query {
@@ -137,28 +145,49 @@ enum Leaf {
 }
 
 #[allow(clippy::large_enum_variant)]
+/// The first flag says that case counts, and the second that only whole words match.
 enum Pat {
-    Sub(Finder<'static>, bool),
+    Sub(Finder<'static>, bool, bool),
     /// A path from the root on.
-    Start(Vec<u8>, bool),
+    Start(Vec<u8>, bool, bool),
     Glob(Vec<u8>, bool),
     Re(Regex),
 }
 
 impl Pat {
     fn case(&self) -> bool {
-        !matches!(self, Pat::Sub(_, false) | Pat::Start(_, false) | Pat::Glob(_, false))
+        !matches!(self, Pat::Sub(_, false, _) | Pat::Start(_, false, _) | Pat::Glob(_, false))
     }
 
     fn is_match(&self, s: &[u8]) -> bool {
         match self {
-            Pat::Sub(f, _) => f.find(s).is_some(),
-            Pat::Start(p, _) => s.starts_with(p),
+            Pat::Sub(f, _, false) => f.find(s).is_some(),
+            Pat::Sub(f, _, true) => {
+                let mut from = 0;
+                while let Some(at) = f.find(&s[from..]) {
+                    let (start, end) = (from + at, from + at + f.needle().len());
+                    if word_edge(s, start) && word_edge(s, end) {
+                        return true;
+                    }
+                    from = start + 1;
+                }
+                false
+            }
+            Pat::Start(p, _, whole) => s.starts_with(p) && (!whole || word_edge(s, p.len())),
             Pat::Glob(p, _) => glob(p, s),
             Pat::Re(r) => r.is_match(s),
         }
     }
 
+}
+
+/// Can a whole word begin or end at this place in the text?
+pub(crate) fn word_edge(s: &[u8], at: usize) -> bool {
+    let (before, after) = s.split_at(at);
+    let before = (1..=before.len().min(4)).find_map(|n| std::str::from_utf8(&before[before.len() - n..]).ok()).and_then(|c| c.chars().next());
+    let after = (1..=after.len().min(4)).find_map(|n| std::str::from_utf8(&after[..n]).ok()).and_then(|c| c.chars().next());
+    // no letter at the ends of the text, or where it isn't UTF-8
+    before.zip(after).is_none_or(|(b, a)| !same_word(b, a))
 }
 
 /// For the three kinds of paths.
@@ -181,7 +210,7 @@ impl Leaf {
     /// Does it name a folder, or only a part of a name, as `path:x` does?
     fn is_path(&self) -> bool {
         match self {
-            Leaf::Path(Pat::Sub(f, _), ..) => f.needle().contains(&b'/'),
+            Leaf::Path(Pat::Sub(f, ..), ..) => f.needle().contains(&b'/'),
             Leaf::Path(Pat::Glob(p, _), ..) => p.contains(&b'/'),
             Leaf::Path(Pat::Re(_), ..) => false,
             _ => true,
@@ -189,12 +218,12 @@ impl Leaf {
     }
 
     fn typed(&self) -> Option<Typed<'_>> {
-        let (text, kind, case, fold) = match self {
-            Leaf::Path(Pat::Sub(f, case), fold, _) => (f.needle(), Match::Start, *case, *fold),
-            Leaf::Path(Pat::Start(p, case), fold, _) => (&p[..], Match::Start, *case, *fold),
-            Leaf::Path(Pat::Glob(p, case), fold, _) => (&p[..], Match::Glob, *case, *fold),
-            Leaf::Under(p, _) => (&p[..p.len() - 1], Match::Below, false, false),
-            Leaf::Parent(p, _) => (p.strip_suffix(b"/").unwrap_or(p), Match::Child, false, false),
+        let (text, kind, case, fold, words) = match self {
+            Leaf::Path(Pat::Sub(f, case, words), fold, _) => (f.needle(), Match::Start, *case, *fold, *words),
+            Leaf::Path(Pat::Start(p, case, words), fold, _) => (&p[..], Match::Start, *case, *fold, *words),
+            Leaf::Path(Pat::Glob(p, case), fold, _) => (&p[..], Match::Glob, *case, *fold, false),
+            Leaf::Under(p, _) => (&p[..p.len() - 1], Match::Below, false, false, false),
+            Leaf::Parent(p, _) => (p.strip_suffix(b"/").unwrap_or(p), Match::Child, false, false, false),
             _ => return None,
         };
         let from_root = text.starts_with(b"/");
@@ -205,7 +234,7 @@ impl Leaf {
             _ => text,
         };
         let plain = if kind == Match::Glob { text.iter().position(|c| b"*?".contains(c)).unwrap_or(text.len()) } else { text.len() };
-        Some(Typed { text, plain, kind, from_root, case, fold })
+        Some(Typed { text, plain, kind, from_root, case, fold, words })
     }
 }
 
@@ -232,6 +261,8 @@ pub(crate) struct Typed<'a> {
     pub case: bool,
     /// Without diacritics.
     pub fold: bool,
+    /// Whole words only.
+    pub words: bool,
 }
 
 impl Typed<'_> {
@@ -242,7 +273,11 @@ impl Typed<'_> {
 
     /// Is `rest` of a path what is `left` of this one?
     pub fn fits(&self, left: &[u8], rest: &[u8]) -> bool {
-        if self.kind == Match::Glob { glob(left, rest) } else { rest.starts_with(left) }
+        if self.kind == Match::Glob {
+            glob(left, rest)
+        } else {
+            rest.starts_with(left) && (!self.words || word_edge(rest, left.len()))
+        }
     }
 
     pub fn compared<'a>(&self, name: &'a [u8]) -> Cow<'a, [u8]> {
@@ -274,8 +309,8 @@ impl Query {
         let mut found = Found { matching, ..Default::default() };
         let toks = tokens(s);
         let mut boost = Vec::new();
-        // `case:excel` and `regex:excel` are no type words, so neither is `excel` here
-        let types = if !matching.case && !matching.regex { &toks[..] } else { &[] };
+        // `case:excel`, `regex:excel` and `path:excel` are no type words, so neither is `excel` here
+        let types = if !matching.case && !matching.regex && !matching.path { &toks[..] } else { &[] };
         for t in types {
             let t = t.to_lowercase();
             match t.strip_prefix('.') {
@@ -289,6 +324,7 @@ impl Query {
             root,
             dupe: found.dupe,
             boost,
+            skip_hidden: false,
         })
     }
 
@@ -592,7 +628,7 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
         Some(r) => (true, r),
         None => (false, t),
     };
-    let (mut case, mut re, mut path) = (found.matching.case, found.matching.regex, false);
+    let (mut case, mut re, mut path) = (found.matching.case, found.matching.regex, found.matching.path);
     let mut leaves = Vec::new();
     while let Some((k, v)) = t.split_once(':') {
         // `ext:` / `dm:` / `size:`… with nothing after it is a half-typed term: ignore it while typing
@@ -719,19 +755,20 @@ fn term(t: &str, found: &mut Found) -> Result<Option<Node>, String> {
             Pat::Re(re.map_err(|e| e.to_string())?)
         } else {
             let mut p = if case { t.to_string() } else { t.to_lowercase() };
-            if found.matching.ignore_diacritics {
+            if !found.matching.diacritics {
                 let folded: String = p.chars().flat_map(base_letters).collect();
                 // an accent alone would leave nothing, which is in every name
                 if !folded.is_empty() {
                     (p, fold) = (folded, true);
                 }
             }
+            let words = found.matching.whole_words;
             if p.contains(['*', '?']) {
                 Pat::Glob(p.into_bytes(), case)
             } else if p.starts_with('/') {
-                Pat::Start(p.into_bytes(), case)
+                Pat::Start(p.into_bytes(), case, words)
             } else {
-                Pat::Sub(Finder::new(p.as_bytes()).into_owned(), case)
+                Pat::Sub(Finder::new(p.as_bytes()).into_owned(), case, words)
             }
         };
         leaves.push(if path || t.contains('/') {
@@ -936,6 +973,26 @@ mod tests {
     }
 
     #[test]
+    fn hidden_files() {
+        let mut ix = fixture();
+        let alex = ix.lookup(std::path::Path::new("/home/alex")).unwrap();
+        let config = ix.push(alex, b".config", Kind::Dir, 0, 0, 0o755, 1000, 1000);
+        let app = ix.push(config, b"app", Kind::Dir, 0, 0, 0o755, 1000, 1000);
+        ix.push(app, b"notes.toml", Kind::File, 1, 0, 0o644, 1000, 1000);
+        ix.push(alex, b".notes", Kind::File, 1, 0, 0o644, 1000, 1000);
+        ix.push(alex, b"a.notes", Kind::File, 1, 0, 0o644, 1000, 1000);
+        for (root, name) in [(&b"/mnt/.disk"[..], &b"notes 1"[..]), (b"/mnt/a.disk", b"notes 2")] {
+            let root = ix.push(NO_PARENT, root, Kind::Dir, 0, 0, 0o755, 0, 0);
+            ix.push(root, name, Kind::File, 1, 0, 0o644, 1000, 1000);
+        }
+        assert_eq!(names(&ix, "notes"), [".notes", "a.notes", "notes 1", "notes 2", "notes.toml", "notes.txt"]);
+        let mut q = Query::parse("notes").unwrap();
+        q.skip_hidden = true;
+        let found = ix.search(&q, Sort::Name, false, None);
+        assert_eq!(found.iter().map(|&i| ix.name(i)).collect::<Vec<_>>(), [&b"a.notes"[..], b"notes 2", b"notes.txt"]);
+    }
+
+    #[test]
     fn queries() {
         let ix = fixture();
         assert_eq!(ix.path(7), b"/home/alex/proj/main.rs");
@@ -1000,9 +1057,10 @@ mod tests {
         assert_eq!(names(&ix, "len:<4 folder:"), ["/", "etc"]);
     }
 
-    const CASE: Matching = Matching { case: true, regex: false, ignore_diacritics: false };
-    const REGEX: Matching = Matching { case: false, regex: true, ignore_diacritics: false };
-    const BOTH: Matching = Matching { case: true, regex: true, ignore_diacritics: false };
+    const PLAIN: Matching = Matching { case: false, regex: false, diacritics: true, path: false, whole_words: false };
+    const CASE: Matching = Matching { case: true, ..PLAIN };
+    const REGEX: Matching = Matching { regex: true, ..PLAIN };
+    const BOTH: Matching = Matching { case: true, ..REGEX };
 
     fn names_as(ix: &Index, q: &str, matching: Matching) -> Vec<String> {
         let q = Query::parse_as(q, matching).unwrap_or_else(|e| panic!("{q}: {e}"));
@@ -1113,13 +1171,14 @@ mod tests {
         for name in ["resume.txt", "R\u{e9}sum\u{e9}.txt", "re\u{301}sume\u{301}.odt", "Ångström.pdf", "Smørbrød", "smörgås", "Ærlig", "ärlig", "Straße", "strasse", "Łódź", "が", "か", "각", "table.xlsx"] {
             ix.push(dir, name.as_bytes(), Kind::File, 1, 0, 0o644, 0, 0);
         }
-        let run = |q: &str, case, regex| names_as(&ix, q, Matching { case, regex, ignore_diacritics: true });
+        let run = |q: &str, case, regex| names_as(&ix, q, Matching { case, regex, ..Default::default() });
         let find = |q: &str| run(q, false, false);
         for q in ["resume", "résumé", "RÉSUMÉ", "re\u{301}sume\u{301}", "r?s?m?.*"] {
             assert_eq!(find(q).len(), 3, "{q}");
         }
-        assert_eq!(names(&ix, "resume"), ["resume.txt"], "without the flag");
-        assert_eq!(names(&ix, "résumé"), ["Résumé.txt"]);
+        assert_eq!(names(&ix, "resume").len(), 3, "without any flag");
+        assert_eq!(names_as(&ix, "resume", PLAIN), ["resume.txt"]);
+        assert_eq!(names_as(&ix, "résumé", PLAIN), ["Résumé.txt"]);
         assert_eq!(find("angstrom"), ["Ångström.pdf"]);
         assert_eq!(find("!resume !ang ext:txt;pdf"), [""; 0]);
         assert_eq!(find("moten/ang"), ["Ångström.pdf"], "paths");
@@ -1146,8 +1205,58 @@ mod tests {
         assert_eq!(find("regex:^resume"), ["resume.txt"]);
         // folders by their name
         assert_eq!(find("under:/moten"), [""; 0]);
-        let q = Query::parse_as("content:é", Matching { ignore_diacritics: true, ..Matching::default() }).unwrap();
+        let q = Query::parse_as("content:é", Matching::default()).unwrap();
         assert_eq!(q.texts().next().unwrap().0, "é".as_bytes());
+    }
+
+    #[test]
+    fn match_path() {
+        let ix = spellings();
+        let path = |q: &str| names_as(&ix, q, Matching { path: true, ..Default::default() });
+        assert_eq!(path("docs report"), ["Report.TXT", "report.txt"]);
+        assert_eq!(path("docs"), names(&ix, "path:docs"));
+        assert_eq!(path("!docs"), ["/"]);
+        assert_eq!(path("*/r*.txt"), ["Report.TXT", "report.txt"]);
+        assert_eq!(path("r*.txt"), [""; 0], "wildcards are for the whole path");
+        assert_eq!(path("docs ext:md excel"), ["excel.md"], "no file types, as after `path:`");
+        assert_eq!(names_as(&ix, "^/docs$", Matching { path: true, regex: true, ..Default::default() }), ["Docs"]);
+        assert_eq!(names_as(&ix, "docs", Matching { path: true, case: true, ..Default::default() }), [""; 0]);
+    }
+
+    #[test]
+    fn match_whole_words() {
+        let mut ix = Index::default();
+        let root = ix.push(NO_PARENT, b"/", Kind::Dir, 0, 0, 0o755, 0, 0);
+        let dir = ix.push(root, b"my docs", Kind::Dir, 0, 0, 0o755, 0, 0);
+        for name in ["rep.txt", "report.txt", "my_rep-2.txt", "a re\u{301}p", "rep\u{301} b", "arep rep", "réps", "a-a", "ba-a-a", "straße"] {
+            ix.push(dir, name.as_bytes(), Kind::File, 1, 0, 0o644, 0, 0);
+        }
+        ix.push(dir, b"rep\xff", Kind::File, 1, 0, 0o644, 0, 0);
+        let as_ = |q: &str, m: Matching| names_as(&ix, q, Matching { whole_words: true, ..m });
+        let find = |q: &str| as_(q, Matching::default());
+        let reps = ["a re\u{301}p", "arep rep", "my_rep-2.txt", "rep.txt", "rep\u{301} b", "rep\u{fffd}"];
+        assert_eq!(find("rep"), reps, "`_` is no letter");
+        assert_eq!(find("rép"), reps);
+        assert_eq!(as_("rep", PLAIN), ["arep rep", "my_rep-2.txt", "rep.txt", "rep\u{fffd}"], "an accent on its own is part of the word");
+        assert_eq!(find("report"), ["report.txt"]);
+        assert_eq!(find("eport"), [""; 0]);
+        assert_eq!(find("\"arep rep\""), ["arep rep"]);
+        assert_eq!(find("\"rep re\""), [""; 0]);
+        assert_eq!(find("a-a"), ["a-a", "ba-a-a"], "matches that overlap");
+        assert_eq!(find("strasse"), ["straße"]);
+        assert_eq!(find("stras"), [""; 0]);
+        assert_eq!(find(".txt rep"), ["my_rep-2.txt", "rep.txt"], "a sign is an edge of its own");
+        assert_eq!(find("!rep .txt"), ["report.txt"]);
+        // paths
+        assert_eq!(find("docs/rep"), ["rep.txt", "rep\u{301} b", "rep\u{fffd}"]);
+        assert_eq!(find("ocs/rep"), [""; 0]);
+        assert_eq!(find("/my").len(), 12);
+        assert_eq!(find("/m"), [""; 0]);
+        assert_eq!(as_("docs report", Matching { path: true, ..Default::default() }), ["report.txt"]);
+        // these are left alone
+        assert_eq!(find("rep*.txt"), ["rep.txt", "report.txt"]);
+        assert_eq!(as_("^repo", Matching { regex: true, ..Default::default() }), ["report.txt"]);
+        assert_eq!(find("ext:txt under:\"/my docs\" report"), ["report.txt"]);
     }
 
     #[test]
@@ -1266,7 +1375,7 @@ mod tests {
         let now = jiff::Timestamp::now().as_second();
         ix.entries[c as usize].btime = now;
         ix.entries[c as usize].atime = now;
-        let n = |q: &str| names(&ix, q);
+        let n = |q: &str| names_as(&ix, q, PLAIN);
         assert_eq!(n("école"), ["Écoles CAFÉ.txt"], "Unicode case-insensitive");
         assert_eq!(n("café"), ["Écoles CAFÉ.txt"]);
         assert_eq!(n("STRASSE"), Vec::<String>::new(), "lowercasing, not full folding: ß stays ß");

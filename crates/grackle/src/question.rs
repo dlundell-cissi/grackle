@@ -5,7 +5,8 @@ use crate::text;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::{App, SharedString, Window, prelude::*};
+use gpui_kit::component::link::Link;
+use gpui_kit::{App, SharedString, Window, div, img, prelude::*, px};
 
 pub struct Question {
     text: SharedString,
@@ -69,6 +70,31 @@ impl Question {
         });
         on_yes.focus(window, cx);
     }
+}
+
+/// What Grackle is, for the menu.
+pub fn about(window: &mut Window, cx: &mut App) {
+    const PAGE: &str = env!("CARGO_PKG_REPOSITORY");
+    window.open_alert_dialog(cx, |dialog, _, _| {
+        let text = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(concat!("Version ", env!("CARGO_PKG_VERSION")))
+            .child("A slim, Everything-style file search for Linux. Its search service is derived from Kestrel, by Alex Stoll.")
+            .child(concat!("Licence: ", env!("CARGO_PKG_LICENSE")))
+            .child(Link::new("page").href(PAGE).child(PAGE));
+        dialog
+            .centered()
+            .icon(img("icon.svg").size(px(48.)))
+            .title("Grackle")
+            .description(text)
+            .on_ok(|_, window, cx| {
+                // as in `tell_problem`
+                window.close_dialog(cx);
+                false
+            })
+    });
 }
 
 /// Tell about a problem with the settings file, if there is one.

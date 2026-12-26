@@ -84,7 +84,10 @@ At a connection limit, `connect()` still succeeds and the daemon closes the sock
 | `natural` | bool | `false` | Numbers in names and paths count as numbers: 3, 20, 100. |
 | `case` | bool | `false` | Match case, see [Match case and regex](#match-case-and-regex). |
 | `regex` | bool | `false` | Plain terms are regular expressions, see the same place. |
-| `ignore_diacritics` | bool | `false` | `e` and `é` match each other, see [Diacritics](#diacritics). |
+| `diacritics` | bool | `false` | Accents count. Without it, `e` and `é` match each other, see [Diacritics](#diacritics). |
+| `path` | bool | `false` | Plain terms match the full path, see [Path and whole words](#path-and-whole-words). |
+| `whole_words` | bool | `false` | Plain terms match whole words only, see the same place. |
+| `skip_hidden` | bool | `false` | Leave out hidden files: those whose name begins with a dot, and everything below a folder whose name does. |
 | `offset` | integer ≥ 0 | `0` | Hits to skip. |
 | `limit` | integer ≥ 0 or `null` | `null` | Most hits to return. `null` returns all of them; `0` returns only the totals. |
 | `more` | bool | `false` | Reuse this connection's previous result, see [Paging](#paging). |
@@ -98,7 +101,7 @@ Unknown fields are ignored. Only `limit` accepts `null`. A wrong type, a negativ
 
 - `name`, `path` and `ext` compare lowercased text by its bytes. This is not locale collation: `item10` sorts before `item2`, and `ä` sorts after `z`.
 - `path` goes by the folder that a hit is in, then by its name. A folder comes right before its subfolders: `/a`, `/a/b`, `/a-b`.
-- If the query contains a typed file type such as `.deb` or `excel`, files of that type come first in every sort order, also with `desc`. Not with `case` or `regex`.
+- If the query contains a typed file type such as `.deb` or `excel`, files of that type come first in every sort order, also with `desc`. Not with `case`, `regex` or `path`.
 - A `dupe:` query is ordered by duplicate group. `sort` then only decides the order inside a group.
 
 ## Response
@@ -114,7 +117,7 @@ Unknown fields are ignored. Only `limit` accepts `null`. A wrong type, a negativ
 | `hits` | array | always | The requested page. |
 | `error` | string | on failure | Human-readable reason, see [Fault handling](#fault-handling). |
 | `indexing` | bool | only when `true` | The first scan hasn't finished. `error` is set as well. |
-| `case`, `regex`, `ignore_diacritics` | bool | only when `true` | The request had this field and the daemon applied it, see [Match case and regex](#match-case-and-regex). |
+| `case`, `regex`, `diacritics`, `path`, `whole_words`, `skip_hidden` | bool | only when `true` | The request had this field and the daemon applied it, see [Match case and regex](#match-case-and-regex). |
 
 Treat a missing field as its empty value, and ignore fields you don't know.
 
@@ -129,6 +132,7 @@ Treat a missing field as its empty value, and ignore fields you don't know.
 
 What to watch for:
 
+- **`skip_hidden` goes by the real place.** A file that is found through a link to a hidden folder is left out, although the `path` in the hit has no dot in it. `total` and `bytes` don't count what is left out.
 - **`dir: false` doesn't mean regular file.** It also covers symlinks to files, sockets, pipes and devices. Use `lstat` if it matters.
 - **`dir: true` can be a symlink.** One that leads to a folder counts as that folder in `folder:`, `file:`, `size:`, `ext:`, `empty:`, the dates and the sort order. `path` is where the link is. The daemon follows links in its index, not on the disk, and only through what the user can see. A link to a folder that isn't indexed has `dir: false`.
 - **Names that aren't valid UTF-8 are damaged in transit.** Bad bytes become U+FFFD (`�`), and the resulting path can't be opened. Show such a hit, but expect opening it to fail.
@@ -169,7 +173,7 @@ The daemon remembers the last search result **on each connection**. To fetch the
 {"q":"invoice","sort":"name","limit":500,"offset":1000,"more":true}
 ```
 
-The stored result is reused only if `q`, `case`, `regex`, `ignore_diacritics`, `sort`, `desc`, `folders_first` and `natural` are identical and the index hasn't been replaced since. `limit` may change. Otherwise the daemon silently runs the search again and answers from the new result. That makes `more: true` safe to send, but it has consequences:
+The stored result is reused only if `q`, `case`, `regex`, `diacritics`, `path`, `whole_words`, `skip_hidden`, `sort`, `desc`, `folders_first` and `natural` are identical and the index hasn't been replaced since. `limit` may change. Otherwise the daemon silently runs the search again and answers from the new result. That makes `more: true` safe to send, but it has consequences:
 
 - **Keep the first reply's `bytes`.** Every `more` reply says `0`, even when the search was run again.
 - **A different `total` means the search was run again.** Drop your cached pages and restart from offset 0. The index is replaced after a full rescan, for example the one that follows every daemon start. A rerun with an unchanged `total` can't be detected.
@@ -188,7 +192,7 @@ Grackle works like this, and the daemon is built for it:
 4. Keep the winning connection open for paging.
 5. On a query error, keep the last good results on screen and show the error text. Half-typed queries are normal.
 
-New connections don't lose speed: the daemon remembers each user's last plain-word search across connections, so going from `repo` to `repor` filters the previous hits when it can. It doesn't do this with `regex: true`, or when `case` or `ignore_diacritics` has changed.
+New connections don't lose speed: the daemon remembers each user's last plain-word search across connections, so going from `repo` to `repor` filters the previous hits when it can. It doesn't do this with `regex`, `path` or `whole_words`, where more letters can match more, or when `case` or `diacritics` has changed.
 
 Do socket I/O off the UI thread. In a GPUI client that means the background executor. Dropping an async task does not interrupt a blocking read that has already started, so cancel by shutting down the socket.
 
@@ -209,9 +213,9 @@ The daemon parses `q`. A client normally passes the user's text through unchange
 | `src/main` | anywhere in the full path, because the term contains `/` |
 | `/home/me/Doc` | the full path from its start, because the term begins with `/`. This also holds after `path:`. `*/src/*` finds a folder anywhere |
 
-Plain terms match anywhere in the name and ignore case, including outside ASCII (`É` matches `é`).
+Plain terms match anywhere in the name. They ignore case, including outside ASCII (`É` matches `é`), and [diacritics](#diacritics) (`e` matches `é`).
 
-Bare `pdf`, `word`, `excel`, `spreadsheet`, `powerpoint` and `presentation` also match files of that type, and `spreadsheets` and `presentations` work too. With a modifier in front, or with `case` or `regex` in the request, they are only words.
+Bare `pdf`, `word`, `excel`, `spreadsheet`, `powerpoint` and `presentation` also match files of that type, and `spreadsheets` and `presentations` work too. With a modifier in front, or with `case`, `regex` or `path` in the request, they are only words.
 
 ### Modifiers
 
@@ -273,15 +277,36 @@ With `regex: true`:
 
 ### Diacritics
 
-With `ignore_diacritics: true`, plain terms match with and without accents, both ways: `resume` finds `Résumé`, and `résumé` finds `resume`. It goes together with `case` and `regex`. The response repeats it in the same way, after those two.
+Plain terms match with and without accents, both ways: `resume` finds `Résumé`, and `résumé` finds `resume`. With `diacritics: true`, which is Everything's `match_diacritics`, accents count, and each finds only itself. The field goes together with the others, and the response repeats it in the same way.
 
-This is the opposite of Everything's `match_diacritics`, so that a request without the field gets what it always got. Grackle sends `true` unless the user chose otherwise.
+The rest of this part is about searches without the field:
 
-- It holds for names and paths, also with wildcards. A `?` then stands for `é` too; otherwise it is one byte.
-- An `é` can be one character or an `e` with an accent behind it. Without the field these two are different, and with it they are the same.
-- It doesn't hold for regexes, `content:`, `ext:`, `under:` and `parent:`.
+- It holds for names and paths, also with wildcards. A `?` then stands for `é` too; with the field it is one byte.
+- An `é` can be one character or an `e` with an accent behind it. These two are the same, and with the field they are different.
+- It doesn't hold for regexes, `content:`, `ext:`, `under:` and `parent:`. Accents always count there.
 - Only what Unicode takes apart into a letter and an accent counts: `å`, `ç`, `ñ`, `ő`, `й`, `ế`. Three more are added: `æ` counts as `a`, like `ä`; `ø` as `o`, like `ö`; and `ß` as `ss`. Others, such as `ł` and `œ`, stay letters of their own, and so do marks of other scripts, such as those of `が`.
-- An older daemon ignores the field, and then finds too little rather than something wrong.
+- A daemon from before this field tells accents apart unless the request has `ignore_diacritics: true`, which is gone. It can't be recognized by its reply to a request without `diacritics`, so the daemon and its clients have to be updated together.
+
+### Path and whole words
+
+```json
+{"q":"docs report","path":true,"whole_words":true,"limit":500}
+{"total":1,"bytes":3,"path":true,"whole_words":true,"hits":[…]}
+```
+
+Everything calls these settings `match_path` and `match_whole_word`. They go together with `case`, `regex` and `diacritics`, and the response repeats them in the same way.
+
+**`path: true`** works as if `path:` was in front of every term, so `docs report` also finds `/home/me/docs/report.pdf`.
+
+- Wildcards are for the whole path then: `*/r*.txt` and not `r*.txt`.
+- A term that begins with `/` still counts from the root. Modifiers such as `ext:` and `content:` work as always.
+
+**`whole_words: true`** only finds a term where a word begins and ends: `rep` finds `my_rep-2.txt`, and not `report.txt`.
+
+- Letters and digits of every script make words. Everything else divides them, also `_`, as in Everything 1.5. `IMG2024` is one word (`same_word` in `lib.rs`).
+- A term can have several words, `"annual report"`, or signs: `.txt` finds `a.txt`, and `.tx` doesn't.
+- In a path, both ends count too: `docs/rep` finds `/my docs/rep.txt`, and `ocs/rep` doesn't. `/my` finds everything in `/my docs`, and `/m` nothing.
+- It doesn't hold for wildcards, regexes, `content:`, `ext:`, `under:` and `parent:`.
 
 ### Limiting a query to a folder
 
@@ -528,7 +553,7 @@ Cases worth testing: no daemon; daemon killed between two pages; no saved index 
 - [ ] Keep all socket I/O off the UI thread.
 - [ ] Check `indexing`, then `error`, then use the hits.
 - [ ] Page on the same connection with `more: true`, and handle a changed `total` and short pages.
-- [ ] After sending `case` or `regex`, check that it comes back.
+- [ ] After sending `case`, `regex`, `diacritics`, `path` or `whole_words`, check that it comes back.
 - [ ] Ignore replies to superseded queries.
 - [ ] Reconnect and resend once, then back off.
 - [ ] Drop the connection after a timeout.

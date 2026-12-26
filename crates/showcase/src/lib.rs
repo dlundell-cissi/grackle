@@ -11,6 +11,11 @@ pub use showcase_core::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
     pub name: &'static str,
+    /// What a list shows. A light and a dark theme that belong together have the same, such as "Ayu" for "Ayu Light" and
+    /// "Ayu Dark". For the others it is `name`.
+    pub family: &'static str,
+    /// Whether it is one of gpui-kit's own.
+    pub gpui_kit: bool,
     /// Who made the colours. `None` if the file names nobody.
     pub author: Option<&'static str>,
     pub url: Option<&'static str>,
@@ -20,5 +25,12 @@ pub struct Theme {
     pub json: &'static str,
 }
 
-/// All themes, by name.
+impl Theme {
+    /// The themes with this `family`: the light one and the dark one, or the only one.
+    pub fn styles(family: &str) -> impl Iterator<Item = &'static Theme> {
+        THEMES.iter().filter(move |t| t.family == family)
+    }
+}
+
+/// All themes, by family, and the light one first.
 pub static THEMES: &[Theme] = include!(concat!(env!("OUT_DIR"), "/themes.rs"));

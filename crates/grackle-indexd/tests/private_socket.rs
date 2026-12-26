@@ -149,16 +149,20 @@ fn case_and_regex_are_confirmed() {
     let d = Daemon::start(&f.0);
     d.search("alpha");
     let s = UnixStream::connect(&d.sock).unwrap();
-    // as before there were such fields, to the byte
+    // nothing about matching, unless it was asked for
     let (old, found) = raw(&s, r#"{"q":"alpha"}"#);
     assert_eq!(found, "alpha.md Alpha.txt");
     assert!(old.starts_with(r#"{"total":2,"bytes":17,"hits":[{"path":"#) && old.ends_with("}]}\n"), "{old}");
-    assert_eq!(raw(&s, r#"{"q":"alpha","case":false,"regex":false}"#).0, old);
+    assert_eq!(raw(&s, r#"{"q":"alpha","case":false,"regex":false,"diacritics":false,"path":false,"whole_words":false}"#).0, old);
     for (q, fields, names, echo) in [
         ("alpha", r#""case":true"#, "alpha.md", r#""case":true,"#),
         ("^a.*t$", r#""regex":true"#, "Alpha.txt", r#""regex":true,"#),
         ("^a", r#""regex":true,"case":true"#, "alpha.md", r#""case":true,"regex":true,"#),
-        ("álpha", r#""ignore_diacritics":true"#, "alpha.md Alpha.txt", r#""ignore_diacritics":true,"#),
+        ("álpha", r#""case":false"#, "alpha.md Alpha.txt", ""),
+        ("álpha", r#""diacritics":true"#, "", r#""diacritics":true,"#),
+        ("files alpha.t", r#""path":true"#, "Alpha.txt", r#""path":true,"#),
+        ("alp", r#""whole_words":true"#, "", r#""whole_words":true,"#),
+        ("alpha", r#""whole_words":true,"path":true"#, "alpha.md Alpha.txt", r#""path":true,"whole_words":true,"#),
     ] {
         let (reply, found) = raw(&s, &format!(r#"{{"q":"{q}",{fields}}}"#));
         assert_eq!(found, names, "{q}");
@@ -181,12 +185,21 @@ fn case_and_regex_are_confirmed() {
 fn case_and_regex_get_their_own_results() {
     // enough others that the last search is used at all
     let mut files: Vec<String> = (0..40).map(|i| format!("other-{i}")).collect();
-    files.extend(["Leaf(b)c", "leaf(b)c", "leafbc", "Leafbc", "léaf(b)c"].map(String::from));
+    files.extend(["Leaf(b)c", "leaf(b)c", "leafbc", "Leafbc", "léaf(b)c", "xleaf(b)c"].map(String::from));
     let f = Folder::new("toggle", &files.iter().map(String::as_str).collect::<Vec<_>>());
     let d = Daemon::start(&f.0);
     d.search("leaf");
-    let modes = ["", r#","case":true"#, r#","regex":true"#, r#","case":true,"regex":true"#, r#","ignore_diacritics":true"#];
-    let expected = ["Leaf(b)c leaf(b)c", "leaf(b)c", "Leafbc leafbc", "leafbc", "Leaf(b)c leaf(b)c léaf(b)c"];
+    let modes = ["", r#","case":true"#, r#","regex":true"#, r#","case":true,"regex":true"#, r#","diacritics":true"#, r#","path":true"#, r#","whole_words":true"#];
+    let all = "Leaf(b)c leaf(b)c léaf(b)c xleaf(b)c";
+    let expected = [
+        all,
+        "leaf(b)c léaf(b)c xleaf(b)c",
+        "Leafbc leafbc",
+        "leafbc",
+        "Leaf(b)c leaf(b)c xleaf(b)c",
+        all,
+        "Leaf(b)c leaf(b)c léaf(b)c",
+    ];
     let sorted = |names: String| {
         let mut v: Vec<_> = names.split(' ').collect();
         v.sort();
@@ -206,6 +219,31 @@ fn case_and_regex_get_their_own_results() {
             let (_, found) = raw(&s, &format!(r#"{{"q":"leaf(b)c"{}}}"#, modes[to]));
             assert_eq!(sorted(found), expected[to], "typing, {from} {to}");
         }
+    }
+}
+
+/// Also in the results that are kept, for paging and for typing on.
+#[test]
+fn hidden_files_are_left_out_when_asked() {
+    // enough others that the last search is used at all
+    let mut files: Vec<String> = (0..40).map(|i| format!("other-{i}")).collect();
+    files.extend(["leafy", ".leafy"].map(String::from));
+    let f = Folder::new("hidden", &files.iter().map(String::as_str).collect::<Vec<_>>());
+    std::fs::create_dir(f.0.join("files/.d")).unwrap();
+    std::fs::write(f.0.join("files/.d/leafy.txt"), "x").unwrap();
+    let d = Daemon::start(&f.0);
+    d.search("leaf");
+    let modes = [("", ".leafy leafy leafy.txt"), (r#","skip_hidden":true"#, "leafy")];
+    for (from, to) in [(0, 1), (1, 0)] {
+        let s = UnixStream::connect(&d.sock).unwrap();
+        for (mode, more) in [(from, ""), (to, r#","more":true"#), (from, r#","more":true"#)] {
+            let (reply, found) = raw(&s, &format!(r#"{{"q":"leaf"{}{more}}}"#, modes[mode].0));
+            assert_eq!(found, modes[mode].1);
+            assert_eq!(reply.contains(r#","skip_hidden":true,"hits":["#), mode == 1, "{reply}");
+        }
+        raw(&s, &format!(r#"{{"q":"leaf"{}}}"#, modes[from].0));
+        let s = UnixStream::connect(&d.sock).unwrap();
+        assert_eq!(raw(&s, &format!(r#"{{"q":"leafy"{}}}"#, modes[to].0)).1, modes[to].1, "typing");
     }
 }
 
@@ -563,7 +601,7 @@ fn links_open_no_folders() {
     for q in ["treasure", "content:treasure", "file: treasure", "regex:treasure-[0-9]", "~/ treasure"] {
         assert_eq!(paths(q), "~/open/inside/treasure-0", "{q}");
     }
-    for fields in [r#""case":true"#, r#""regex":true"#, r#""case":true,"regex":true"#, r#""ignore_diacritics":true"#] {
+    for fields in [r#""case":true"#, r#""regex":true"#, r#""case":true,"regex":true"#, r#""diacritics":true"#, r#""path":true"#, r#""whole_words":true"#] {
         for q in ["treasure", "/treasure", "content:treasure"] {
             let r = ask(&connect_as_user(&d.sock), &format!(r#"{{"q":"{q}",{fields}}}"#)).unwrap();
             // from the root there is no /treasure

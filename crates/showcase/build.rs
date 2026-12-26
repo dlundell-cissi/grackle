@@ -1,4 +1,4 @@
-//! Puts the overrides over the generated themes, adds the hand-made ones, checks the result, and turns it into static
+//! Puts the overrides over the generated themes, adds gpui-kit's and the hand-made ones, checks the result, and turns it into static
 //! data. The build fails with everything that is wrong.
 
 use std::{env, fmt::Write, fs, path::Path};
@@ -23,8 +23,10 @@ fn main() {
     for t in &themes {
         writeln!(
             code,
-            "Theme {{ name: {:?}, author: {:?}, url: {:?}, dark: {:?}, json: {:?} }},",
+            "Theme {{ name: {:?}, family: {:?}, gpui_kit: {:?}, author: {:?}, url: {:?}, dark: {:?}, json: {:?} }},",
             t.name,
+            t.family,
+            t.gpui_kit,
             t.author,
             t.url,
             t.dark,

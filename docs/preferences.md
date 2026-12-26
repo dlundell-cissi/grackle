@@ -1,41 +1,58 @@
 # Preferences
 
-The preferences that Grackle has today, as the basis for a Preferences window. Each one has the name that Everything uses in its `Everything.ini`, if there is one, and what it does in Grackle.
+The preferences that Grackle has. Each one has the name that Everything uses in its `Everything.ini`, if there is one, and what it does in Grackle.
 
 The names come from voidtools' [INI page](https://www.voidtools.com/support/everything/ini/) and the list of new 1.5 settings in its forum. Where neither has a name for something, this document says so.
 
 ## Overview
 
-| Preference | Everything's name | Name in Grackle | Default | Where it is today |
+| Preference | Everything's name | Name in Grackle | Default | Where to change it |
 |---|---|---|---|---|
-| [Theme](#theme) | `theme`, with other values | `theme` | `"System"` | `config.toml`, Alt+T |
-| [Icon theme](#icon-theme) | none | `icon_theme` | `"Default"` | `config.toml`, Alt+I |
-| [Font](#font) | `font` | `font` | the desktop's | `config.toml`, Alt+F |
-| [Font size](#font-size) | `font_size`, in pixels | `font_size`, in points | the desktop's | `config.toml`, Alt+F |
-| [High contrast](#high-contrast) | none | `high_contrast` | the desktop's | `config.toml`, Alt+H |
-| [Correct colours](#correct-colours) | none | `correct_colors` | `false` | `config.toml`, Alt+P |
-| [Open with a single click](#open-with-a-single-click) | `single_click_open` | `single_click_open` | `0` | only in the code |
-| [Folders first](#folders-first) | `folders_first` | `folders_first` | `0` | only in the code |
-| [Natural sort](#natural-sort) | none | `natural_sort` | `true` | only in the code |
-| [Match case](#match-case) | `match_case` | `match_case` | `false` | `config.toml`, Alt+C |
-| [Match regex](#match-regex) | `match_regex` | `match_regex` | `false` | `config.toml`, Alt+R |
-| [Match diacritics](#match-diacritics) | `match_diacritics` | `match_diacritics` | `false` | `config.toml`, Alt+D |
-| [Search history](#search-history) | `search_history_enabled` | `search_history_enabled` | `false` | only in the code |
-| [Esc closes the window](#esc-closes-the-window) | `esc_action`, with other values | `esc_closes` | `true` | only in the code |
+| [Theme](#theme) | `theme`, with other values | `theme` | `"System"` | the dialog |
+| [Icon theme](#icon-theme) | none | `icon_theme` | `"Default"` | the dialog |
+| [Style](#style) | `theme`, 1 and 2 | `style` | the desktop's | the dialog |
+| [Time format](#time-format) | none | `time_format` | the desktop's | the dialog |
+| [Font](#font) | `font` | `font` | the desktop's | the dialog |
+| [Font size](#font-size) | `font_size`, in pixels | `font_size`, in points | the desktop's | the dialog |
+| [Correct colours](#correct-colours) | none | `correct_colors` | `false` | Alt+U |
+| [Folders first](#folders-first) | `folders_first`, with other values | `folders_first` | `true` | the dialog |
+| [Natural sort](#natural-sort) | none | `natural_sort` | `true` | the dialog |
+| [Hidden files](#hidden-files) | none | `show_hidden_files` | `true` | the dialog, Ctrl+H |
+| [Match case](#match-case) | `match_case` | `match_case` | `false` | Alt+C, the menu |
+| [Match regex](#match-regex) | `match_regex` | `match_regex` | `false` | Alt+R, the menu |
+| [Match diacritics](#match-diacritics) | `match_diacritics` | `match_diacritics` | `false` | Alt+D, the menu |
+| [Match path](#match-path) | `match_path` | `match_path` | `false` | Alt+P, the menu |
+| [Match whole words](#match-whole-words) | `match_whole_word` | `match_whole_words` | `false` | Alt+W, the menu |
+| [Search history](#search-history) | `search_history_enabled` | `search_history_enabled` | `false` | the dialog |
+| [Esc closes the window](#esc-closes-the-window) | `esc_action`, with other values | `esc_closes` | `true` | the dialog |
 
-"Only in the code" means a value in `crates/grackle/src/settings.rs`: it isn't read from a file, and changing it takes a new build. `config.toml` is in `$XDG_CONFIG_HOME/grackle`, by default `~/.config/grackle`. A preference that has its default there isn't in the file, except where someone wrote it.
+The dialog is Preferences, on Ctrl+, and in the menu (`preferences.rs`). All are saved in `config.toml`, which is in `$XDG_CONFIG_HOME/grackle`, by default `~/.config/grackle`. A preference that has its default there isn't in the file, except where someone wrote it.
 
 ## Appearance
 
 ### Theme
 
-The colours of the window. `"System"` has the desktop's colours and changes with them. Any other value is the name of a theme in the Alt+T list, such as `"Dracula"`. A name that isn't there means System.
+The colours of the window. `"System"` has the desktop's colours and changes with them. Any other value is the name of a theme in the list, such as `"Dracula"`. One with a light and a dark style has one name for both, such as `"Gruvbox"`. A name that isn't there means System.
 
 Everything's `theme` is a number: 0 the system's, 1 light, 2 dark. The name fits, but Grackle needs the names of its themes as values.
 
+### Style
+
+Whether a theme that can be both is light or dark: `"Light"` or `"Dark"`. Without it, it is as in the desktop. That goes for System and the themes of gpui-kit that have two styles, such as Gruvbox.
+
+With System, the accent colour stays the desktop's. If KDE's colour scheme isn't as light or dark as that, Breeze's colours are used.
+
+The other themes have only one style. The dialog then shows which, dimmed, and what was chosen stays saved.
+
+### Time format
+
+`"24h"` is `18:30`, and `"12h"` is `6:30 PM`. Without it, it is GNOME's own setting there, and elsewhere what the language settings (`LC_TIME`) say. The date is always written like `2026-10-25`.
+
+The pages have no name for it.
+
 ### Icon theme
 
-The icons of files and folders. `"Default"` is Grackle's own icons, and `"System"` is the icon theme of KDE or GNOME. Any other value is the folder name of an installed icon theme.
+The icons of files and folders. `"None"` is no icons, called No Icons in the list. `"Default"` is Grackle's own icons, and `"System"` is the icon theme of KDE or GNOME. Any other value is the folder name of an installed icon theme.
 
 Everything has no choice of icon themes. Its `icons` is something else: whether files get their own icons or only the standard ones for files and folders.
 
@@ -51,56 +68,37 @@ The size of the text, from 1 to 100; decimals are allowed. Without it, it is the
 
 Everything counts in pixels, Grackle in points like GNOME and KDE. 1 point is 96/72 pixels, so a number from an `Everything.ini` gives larger text in Grackle.
 
-### High contrast
-
-Makes text, lines, icons and the selection stronger, in every theme. `true` is on and `false` is off. Without it, Grackle does what the desktop asks for, and it is off if the desktop has no such setting.
-
-Everything has no name for it.
-
 ### Correct colours
 
-With `false`, a theme's colours are as in its file. With `true`, they are changed where they would be hard to see. Alt+P switches it for all windows. It makes no difference to System or with high contrast.
+With `false`, a theme's colours are as in its file. With `true`, they are changed where they would be hard to see. Alt+U switches it for all windows. It makes no difference to System or with high contrast.
 
 Everything has no name for it.
 
 ## Results
 
-### Open with a single click
-
-What opens a file or folder in the results. The numbers are Everything's:
-
-| Value | What it does |
-|---|---|
-| `0` | as KDE is set; elsewhere a double click |
-| `1` | a single click |
-| `2` | a double click |
-
-With a single click, Ctrl+click and Shift+click still only select.
-
 ### Folders first
 
-When folders come before files. The numbers are Everything's:
+With `true`, folders come before files, also when the order is descending. With `false`, they are mixed. Sorted by path, this holds within each folder. The daemon does the sorting, so a change searches again.
 
-| Value | What it does |
-|---|---|
-| `0` | when the order is ascending |
-| `1` | always |
-| `2` | never |
-| `3` | when the order is descending |
-
-Sorted by path, this holds within each folder. The daemon does the sorting, so a change shows only after a new search.
+Everything has four values: 0 when ascending, 1 always, 2 never and 3 when descending. Grackle's `true` and `false` are its 1 and 2.
 
 ### Natural sort
 
-Numbers in names are sorted as numbers: `3.mp3`, `20.mp3`, `100.mp3`. With `false` they are compared character by character: `100.mp3`, `20.mp3`, `3.mp3`. The daemon does this too, so a change shows only after a new search.
+Numbers in names are sorted as numbers: `3.mp3`, `20.mp3`, `100.mp3`. With `false` they are compared character by character: `100.mp3`, `20.mp3`, `3.mp3`. The daemon does this too.
 
 The pages have no name for it.
+
+### Hidden files
+
+With `false`, files whose name begins with a dot are left out, and so is everything in folders whose name does. Ctrl+H switches it for all windows. The daemon leaves them out, so the number of results is right.
+
+Everything has no such preference in the pages: Windows marks hidden files in another way.
 
 ## Search
 
 ### Match case
 
-With `true`, upper and lower case are different, also in `content:`. Each window has its own, which Alt+C switches; the file has the last choice, for new windows.
+With `true`, upper and lower case are different, also in `content:`. Each window has its own, which Alt+C and the menu beside the search entry switch; the file has the last choice, for new windows.
 
 Everything remembers it too, as 1 or 0.
 
@@ -114,11 +112,19 @@ With `true`, `e` and `é` are different. With `false`, each finds the other, in 
 
 It is off by default in Everything too.
 
+### Match path
+
+With `true`, every word is looked for in the whole path, and not only in the name. Alt+P and the menu switch it, and it is remembered like Match case.
+
+### Match whole words
+
+With `true`, `rep` doesn't find `report`. Alt+W and the menu switch it, and it is remembered like Match case.
+
 ### Search history
 
 Remembers the last 10 searches, for the list at the search entry. It is off by default, because searches can be private; it is off by default in Everything too.
 
-Turning it off has to delete the searches that were saved. Today that happens when Grackle starts, so the window has to call `Store::delete_history` itself. Everything has 1 for on and 0 for off.
+Turning it off deletes the searches that were saved. If the file is changed by hand, that happens when Grackle starts. Everything has 1 for on and 0 for off.
 
 ### Esc closes the window
 
@@ -128,7 +134,11 @@ The closest name in Everything is `esc_action`, which says what Esc does: 0 noth
 
 ## Decided
 
-1. **Everything's name wins where it means the same**, so the search history is `search_history_enabled`. `esc_closes` keeps its own name, because the values of `esc_action` mean something else.
-2. **`icon_theme`, `high_contrast`, `correct_colors` and `natural_sort` keep their names**, since Everything has none for them.
+1. **Everything's name wins where it means the same**, so the search history is `search_history_enabled`. `esc_closes` keeps its own name, because the values of `esc_action` mean something else. `match_whole_words` is Daniel's choice, although Everything has `match_whole_word`.
+2. **`icon_theme`, `correct_colors` and `natural_sort` keep their names**, since Everything has none for them.
 3. **All preferences belong in `config.toml`**, also the themes.
 4. **On and off are `true` and `false`**, as is usual in TOML, and not 1 and 0 as in Everything.
+5. **There is no preference for opening with a single click.** Grackle always does what the desktop does: KDE's setting, and a double click elsewhere.
+6. **What follows the desktop is called just System** in the lists, without what the desktop has.
+7. **There is no preference for high contrast.** Grackle has it when the desktop asks for it.
+8. **`folders_first` is only on or off**, although Everything has four values.
