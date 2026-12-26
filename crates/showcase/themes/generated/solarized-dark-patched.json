@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": null,
+  "name": "Solarized Dark Patched",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#000000",
+        "accent.foreground": "#7e8f90",
+        "accordion.background": "#001e27",
+        "background": "#001e27",
+        "base.blue": "#2176c7",
+        "base.blue.light": "#708284",
+        "base.cyan": "#259286",
+        "base.cyan.light": "#819090",
+        "base.green": "#738a05",
+        "base.green.light": "#475b62",
+        "base.magenta": "#c61c6f",
+        "base.magenta.light": "#5956ba",
+        "base.red": "#d11c24",
+        "base.red.light": "#bd3613",
+        "base.yellow": "#a57706",
+        "base.yellow.light": "#536870",
+        "border": "#5e7277",
+        "caret": "#708284",
+        "chart.1": "#2176c7",
+        "chart.2": "#c92776",
+        "chart.3": "#259286",
+        "chart.4": "#738a05",
+        "chart.5": "#a57706",
+        "chart.bearish": "#df6066",
+        "chart.bullish": "#81961e",
+        "chart.grid": "#5e7277",
+        "danger.active.background": "#e58085",
+        "danger.background": "#df6066",
+        "danger.foreground": "#001e27",
+        "danger.hover.background": "#e27075",
+        "description_list.label.background": "#08252e",
+        "description_list.label.foreground": "#7c8d8e",
+        "drag.border": "#259286",
+        "drop_target.background": "#25928633",
+        "foreground": "#7e8f90",
+        "group_box.background": "#08252e",
+        "group_box.foreground": "#7e8f90",
+        "group_box.title.foreground": "#7c8d8e",
+        "info.active.background": "#71a7db",
+        "info.background": "#4d91d2",
+        "info.foreground": "#001e27",
+        "info.hover.background": "#5f9cd7",
+        "input.border": "#5e7277",
+        "link": "#68908e",
+        "link.active": "#68908e",
+        "link.hover": "#68908e",
+        "list.active.background": "#2592861b",
+        "list.active.border": "#259286",
+        "list.background": "#001e27",
+        "list.even.background": "#04212a",
+        "list.head.background": "#08252e",
+        "list.highlight.foreground": "#7e8f90",
+        "list.hover.background": "#0a272f",
+        "muted.background": "#08252e",
+        "muted.foreground": "#7c8d8e",
+        "overlay": "#00000066",
+        "popover.background": "#08252e",
+        "popover.foreground": "#7e8f90",
+        "primary.active.background": "#51a89e",
+        "primary.background": "#259286",
+        "primary.foreground": "#001e27",
+        "primary.hover.background": "#3b9d92",
+        "progress.bar.background": "#259286",
+        "ring": "#259286",
+        "scrollbar.background": "#001e27",
+        "scrollbar.thumb.background": "#5e7277",
+        "scrollbar.thumb.hover.background": "#7c8d8e",
+        "secondary.active.background": "#061c22",
+        "secondary.background": "#08232b",
+        "secondary.foreground": "#7e8f90",
+        "secondary.hover.background": "#072027",
+        "selection.background": "#000000",
+        "sidebar.accent.background": "#000000",
+        "sidebar.accent.foreground": "#7e8f90",
+        "sidebar.background": "#08252e",
+        "sidebar.border": "#5e7277",
+        "sidebar.foreground": "#7e8f90",
+        "sidebar.primary.background": "#259286",
+        "sidebar.primary.foreground": "#001e27",
+        "skeleton.background": "#08232b",
+        "slider.background": "#259286",
+        "slider.thumb.background": "#001e27",
+        "success.active.background": "#9aab4b",
+        "success.background": "#81961e",
+        "success.foreground": "#001e27",
+        "success.hover.background": "#8ea135",
+        "switch.background": "#5e7277",
+        "switch.thumb.background": "#001e27",
+        "tab.active.background": "#001e27",
+        "tab.active.foreground": "#7e8f90",
+        "tab.background": "#08252e",
+        "tab.foreground": "#7c8d8e",
+        "tab_bar.background": "#08252e",
+        "tab_bar.segmented.background": "#08252e",
+        "table.active.background": "#2592861b",
+        "table.active.border": "#259286",
+        "table.background": "#001e27",
+        "table.even.background": "#04212a",
+        "table.foot.background": "#08252e",
+        "table.foot.foreground": "#7c8d8e",
+        "table.head.background": "#08252e",
+        "table.head.foreground": "#7c8d8e",
+        "table.hover.background": "#0a272f",
+        "table.row.border": "#5e7277",
+        "title_bar.background": "#08252e",
+        "title_bar.border": "#5e7277",
+        "warning.active.background": "#be9d4c",
+        "warning.background": "#ae851f",
+        "warning.foreground": "#001e27",
+        "warning.hover.background": "#b69135",
+        "window.border": "#5e7277"
+      },
+      "highlight": {
+        "editor.active_line.background": "#08252e",
+        "editor.active_line_number": "#7e8f90",
+        "editor.background": "#001e27",
+        "editor.foreground": "#7e8f90",
+        "editor.line_number": "#7c8d8e",
+        "error": "#df6066",
+        "error.background": "#212830",
+        "error.border": "#df6066",
+        "hint": "#7c8d8e",
+        "hint.background": "#132f36",
+        "hint.border": "#7c8d8e",
+        "info": "#4d91d2",
+        "info.background": "#0c2f41",
+        "info.border": "#4d91d2",
+        "success": "#81961e",
+        "success.background": "#133026",
+        "success.border": "#81961e",
+        "syntax": {
+          "attribute": {
+            "color": "#ae851f"
+          },
+          "boolean": {
+            "color": "#7e8e94"
+          },
+          "comment": {
+            "color": "#7c8d8e",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#7c8d8e",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#7e8e94"
+          },
+          "constructor": {
+            "color": "#ae851f"
+          },
+          "embedded": {
+            "color": "#7e8f90"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#ae851f"
+          },
+          "function": {
+            "color": "#4d91d2"
+          },
+          "hint": {
+            "color": "#7c8d8e"
+          },
+          "keyword": {
+            "color": "#d7609a"
+          },
+          "label": {
+            "color": "#ae851f"
+          },
+          "link_text": {
+            "color": "#4d91d2"
+          },
+          "link_uri": {
+            "color": "#30978c",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#7e8e94"
+          },
+          "operator": {
+            "color": "#30978c"
+          },
+          "predictive": {
+            "color": "#7c8d8e"
+          },
+          "preproc": {
+            "color": "#d7609a"
+          },
+          "primary": {
+            "color": "#4d91d2"
+          },
+          "property": {
+            "color": "#7e8f90"
+          },
+          "punctuation": {
+            "color": "#7c8d8e"
+          },
+          "punctuation.bracket": {
+            "color": "#7c8d8e"
+          },
+          "punctuation.delimiter": {
+            "color": "#7c8d8e"
+          },
+          "punctuation.list_marker": {
+            "color": "#7c8d8e"
+          },
+          "punctuation.special": {
+            "color": "#30978c"
+          },
+          "string": {
+            "color": "#81961e"
+          },
+          "string.escape": {
+            "color": "#30978c"
+          },
+          "string.regex": {
+            "color": "#30978c"
+          },
+          "string.special": {
+            "color": "#30978c"
+          },
+          "string.special.symbol": {
+            "color": "#30978c"
+          },
+          "tag": {
+            "color": "#df6066"
+          },
+          "tag.doctype": {
+            "color": "#d7609a"
+          },
+          "text.literal": {
+            "color": "#81961e"
+          },
+          "title": {
+            "color": "#4d91d2",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#ae851f"
+          },
+          "variable": {
+            "color": "#7e8f90"
+          },
+          "variable.special": {
+            "color": "#df6066"
+          },
+          "variant": {
+            "color": "#7e8e94"
+          }
+        },
+        "warning": "#ae851f",
+        "warning.background": "#1a2d26",
+        "warning.border": "#ae851f"
+      },
+      "mode": "dark",
+      "name": "Solarized Dark Patched"
+    }
+  ],
+  "url": null
+}

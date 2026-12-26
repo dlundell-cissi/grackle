@@ -316,6 +316,25 @@ What has been done, oldest first. The newest step goes at the end.
    - "Search..." looked like typed text in themes where the text has little contrast. In about 30 of them it was as strong, and had lost the theme's hue. It is now always clearly weaker than the text, and has the same hue in the themes. Its contrast is 4.5 where that leaves a difference, and otherwise at least 3; with high contrast it is 7.
    - Other dimmed text keeps 4.5 everywhere. plumage now makes it stronger by moving it towards the text's colour and not towards white or black.
 
+62. **plumage is called `showcase` now, and its themes are files that can be changed by hand.** Daniel asked for both, with a full description of the way from Gogh to the window. The names and the user's own themes in step 60 are gone.
+   - `cargo xtask themes` makes a gpui-kit theme file from each of Gogh's, in `themes/generated/`. It replaces `fetch-themes.sh` and also downloads Gogh's files, from the commit in `themes/GOGH_COMMIT`. A test fails if the files are old.
+   - Files in `themes/overrides/` change single values. The build merges them, checks the result against gpui-kit's schema and for contrast, and fails if something is wrong.
+   - C64 and Xterm are new. They were in Daniel's list, but their files were missing in step 60, so there were 288 themes and not 290.
+   - The accent is now the most readable of blue, magenta and cyan, and no longer the first with a hue. Many themes have another accent because of that.
+   - Letters that match the search have the theme's `list.highlight.foreground`. On Grackle's own selected rows, which are stronger than gpui-kit's, they are made lighter or darker where they need it, as before.
+   - The common code is in a third crate, `showcase-core`. With it in showcase itself, a bad override would also have stopped the generator.
+   - `serde-saphyr` reads the YAML. It is only in the generator, and was in `Cargo.lock` before. The checks against the schema are our own code, because the schema uses little of JSON Schema and lets unknown keys through.
+
+63. **Hand-made themes, and light colours that are lighter.** Daniel asked for both.
+   - Whole theme files in `themes/showcase/` are built in as they are. The first is Daniel's Monokai Cissi. They must fit the schema, but too little contrast is a warning there and not an error, because the colours are as Daniel wants them.
+   - In many themes of Gogh the bright colours are the normal ones, so `base.*.light` was the same as `base.*`. Where the two differ by a ΔE below 0.04, the light one is now made in OKLCH. That is 707 of 1740 colours. Only gpui-kit's colour picker shows them, so nothing looks different in Grackle.
+   - `cargo xtask themes` writes `themes/REPORT.md`, with these colours and the 47 themes whose blue isn't blue.
+
+64. **An override can be a copy of the whole theme file.** Daniel made the first one, for Ubuntu, and the build refused its `author` and `url`. They are fine now if they are the same as in the theme; another value is still an error. Grackle's test of the colours allows a hand-made theme a selection with less contrast, as showcase does.
+   - The selection in that override is so near to the background that a selected row couldn't be seen (a contrast of 1.05). showcase doesn't check that, so Grackle's corrections (step 65) now move such a selection towards the text's colour until it can be seen. No other theme needs it.
+
+65. **Alt+P turns the corrections of a theme's colours on and off, and they are off by default.** Daniel makes themes and couldn't see what was really in them. Now text, highlighted letters, the selection and icons have exactly the theme's colours, unless `correct_colors = true` is set, which Alt+P does. System and high contrast stay corrected. The status bar doesn't say which it is, because Daniel wants no sign of it there.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": null,
+  "name": "Purple People Eater",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#415364",
+        "accent.foreground": "#c9d1d9",
+        "accordion.background": "#161b22",
+        "background": "#161b22",
+        "base.blue": "#a5d6ff",
+        "base.blue.light": "#d5ecff",
+        "base.cyan": "#c09aeb",
+        "base.cyan.light": "#dcbfff",
+        "base.green": "#238636",
+        "base.green.light": "#3bab4a",
+        "base.magenta": "#6eb0e8",
+        "base.magenta.light": "#79c0ff",
+        "base.red": "#e34c26",
+        "base.red.light": "#ff7b72",
+        "base.yellow": "#ed9a51",
+        "base.yellow.light": "#ffa657",
+        "border": "#75797e",
+        "caret": "#c9d1d9",
+        "chart.1": "#a5d6ff",
+        "chart.2": "#6eb0e8",
+        "chart.3": "#c09aeb",
+        "chart.4": "#238636",
+        "chart.5": "#ed9a51",
+        "chart.bearish": "#ff7b72",
+        "chart.bullish": "#3bab4a",
+        "chart.grid": "#75797e",
+        "danger.active.background": "#d06862",
+        "danger.background": "#ff7b72",
+        "danger.foreground": "#161b22",
+        "danger.hover.background": "#e8716a",
+        "description_list.label.background": "#23282f",
+        "description_list.label.foreground": "#888f97",
+        "drag.border": "#a5d6ff",
+        "drop_target.background": "#a5d6ff33",
+        "foreground": "#c9d1d9",
+        "group_box.background": "#23282f",
+        "group_box.foreground": "#c9d1d9",
+        "group_box.title.foreground": "#888f97",
+        "info.active.background": "#88b1d3",
+        "info.background": "#a5d6ff",
+        "info.foreground": "#161b22",
+        "info.hover.background": "#97c3e9",
+        "input.border": "#75797e",
+        "link": "#a5d6ff",
+        "link.active": "#a5d6ff",
+        "link.hover": "#a5d6ff",
+        "list.active.background": "#a5d6ff33",
+        "list.active.border": "#a5d6ff",
+        "list.background": "#161b22",
+        "list.even.background": "#1b2027",
+        "list.head.background": "#23282f",
+        "list.highlight.foreground": "#a5d6ff",
+        "list.hover.background": "#242a31",
+        "muted.background": "#23282f",
+        "muted.foreground": "#888f97",
+        "overlay": "#00000066",
+        "popover.background": "#23282f",
+        "popover.foreground": "#c9d1d9",
+        "primary.active.background": "#88b1d3",
+        "primary.background": "#a5d6ff",
+        "primary.foreground": "#161b22",
+        "primary.hover.background": "#97c3e9",
+        "progress.bar.background": "#a5d6ff",
+        "ring": "#a5d6ff",
+        "scrollbar.background": "#161b22",
+        "scrollbar.thumb.background": "#75797e",
+        "scrollbar.thumb.hover.background": "#888f97",
+        "secondary.active.background": "#4c5259",
+        "secondary.background": "#2d3239",
+        "secondary.foreground": "#c9d1d9",
+        "secondary.hover.background": "#3d4249",
+        "selection.background": "#415364",
+        "sidebar.accent.background": "#415364",
+        "sidebar.accent.foreground": "#c9d1d9",
+        "sidebar.background": "#23282f",
+        "sidebar.border": "#75797e",
+        "sidebar.foreground": "#c9d1d9",
+        "sidebar.primary.background": "#a5d6ff",
+        "sidebar.primary.foreground": "#161b22",
+        "skeleton.background": "#2d3239",
+        "slider.background": "#a5d6ff",
+        "slider.thumb.background": "#161b22",
+        "success.active.background": "#62bc6e",
+        "success.background": "#3bab4a",
+        "success.foreground": "#161b22",
+        "success.hover.background": "#379d46",
+        "switch.background": "#75797e",
+        "switch.thumb.background": "#161b22",
+        "tab.active.background": "#161b22",
+        "tab.active.foreground": "#c9d1d9",
+        "tab.background": "#23282f",
+        "tab.foreground": "#888f97",
+        "tab_bar.background": "#23282f",
+        "tab_bar.segmented.background": "#23282f",
+        "table.active.background": "#a5d6ff33",
+        "table.active.border": "#a5d6ff",
+        "table.background": "#161b22",
+        "table.even.background": "#1b2027",
+        "table.foot.background": "#23282f",
+        "table.foot.foreground": "#888f97",
+        "table.head.background": "#23282f",
+        "table.head.foreground": "#888f97",
+        "table.hover.background": "#242a31",
+        "table.row.border": "#75797e",
+        "title_bar.background": "#23282f",
+        "title_bar.border": "#75797e",
+        "warning.active.background": "#c28148",
+        "warning.background": "#ed9a51",
+        "warning.foreground": "#161b22",
+        "warning.hover.background": "#d88d4c",
+        "window.border": "#75797e"
+      },
+      "highlight": {
+        "editor.active_line.background": "#23282f",
+        "editor.active_line_number": "#c9d1d9",
+        "editor.background": "#161b22",
+        "editor.foreground": "#c9d1d9",
+        "editor.line_number": "#888f97",
+        "error": "#ff7b72",
+        "error.background": "#39292e",
+        "error.border": "#ff7b72",
+        "hint": "#888f97",
+        "hint.background": "#272c34",
+        "hint.border": "#888f97",
+        "info": "#a5d6ff",
+        "info.background": "#2b3743",
+        "info.border": "#a5d6ff",
+        "success": "#3bab4a",
+        "success.background": "#1c3128",
+        "success.border": "#3bab4a",
+        "syntax": {
+          "attribute": {
+            "color": "#ed9a51"
+          },
+          "boolean": {
+            "color": "#ffa657"
+          },
+          "comment": {
+            "color": "#888f97",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#888f97",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#ffa657"
+          },
+          "constructor": {
+            "color": "#ed9a51"
+          },
+          "embedded": {
+            "color": "#c9d1d9"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#ed9a51"
+          },
+          "function": {
+            "color": "#a5d6ff"
+          },
+          "hint": {
+            "color": "#888f97"
+          },
+          "keyword": {
+            "color": "#6eb0e8"
+          },
+          "label": {
+            "color": "#ed9a51"
+          },
+          "link_text": {
+            "color": "#a5d6ff"
+          },
+          "link_uri": {
+            "color": "#c09aeb",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#ffa657"
+          },
+          "operator": {
+            "color": "#c09aeb"
+          },
+          "predictive": {
+            "color": "#888f97"
+          },
+          "preproc": {
+            "color": "#6eb0e8"
+          },
+          "primary": {
+            "color": "#a5d6ff"
+          },
+          "property": {
+            "color": "#c9d1d9"
+          },
+          "punctuation": {
+            "color": "#888f97"
+          },
+          "punctuation.bracket": {
+            "color": "#888f97"
+          },
+          "punctuation.delimiter": {
+            "color": "#888f97"
+          },
+          "punctuation.list_marker": {
+            "color": "#888f97"
+          },
+          "punctuation.special": {
+            "color": "#c09aeb"
+          },
+          "string": {
+            "color": "#4f9e5e"
+          },
+          "string.escape": {
+            "color": "#c09aeb"
+          },
+          "string.regex": {
+            "color": "#c09aeb"
+          },
+          "string.special": {
+            "color": "#c09aeb"
+          },
+          "string.special.symbol": {
+            "color": "#c09aeb"
+          },
+          "tag": {
+            "color": "#e76747"
+          },
+          "tag.doctype": {
+            "color": "#6eb0e8"
+          },
+          "text.literal": {
+            "color": "#4f9e5e"
+          },
+          "title": {
+            "color": "#a5d6ff",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#ed9a51"
+          },
+          "variable": {
+            "color": "#c9d1d9"
+          },
+          "variable.special": {
+            "color": "#e76747"
+          },
+          "variant": {
+            "color": "#ffa657"
+          }
+        },
+        "warning": "#ed9a51",
+        "warning.background": "#362e29",
+        "warning.border": "#ed9a51"
+      },
+      "mode": "dark",
+      "name": "Purple People Eater"
+    }
+  ],
+  "url": null
+}

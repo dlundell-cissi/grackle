@@ -34,6 +34,9 @@ pub struct Settings {
     pub font: Font,
     /// `high_contrast` in the file. None is as in the desktop, and isn't there.
     pub high_contrast: Option<bool>,
+    /// `correct_colors` in the file, only when it is on. Whether a theme's colours are changed where they are hard to
+    /// see.
+    pub correct_colors: bool,
     /// `match_case` in the file, only when it is on. For new windows: each has its own from then on.
     pub match_case: bool,
     /// `match_regex`, likewise.
@@ -88,6 +91,7 @@ impl Settings {
             icon_theme: text(ICON_THEME),
             font: Font { family: text(FONT), size },
             high_contrast: on(HIGH_CONTRAST),
+            correct_colors: on(CORRECT_COLORS).unwrap_or_default(),
             match_case: on(MATCH_CASE).unwrap_or_default(),
             match_regex: on(MATCH_REGEX).unwrap_or_default(),
             match_diacritics: on(MATCH_DIACRITICS).unwrap_or_default(),
@@ -120,6 +124,12 @@ impl Settings {
     pub fn set_high_contrast(&mut self, high_contrast: Option<bool>) {
         self.high_contrast = high_contrast;
         self.save([(HIGH_CONTRAST, high_contrast.map(Value::from))]);
+    }
+
+    /// Change whether themes are corrected and save it.
+    pub fn set_correct_colors(&mut self, correct: bool) {
+        self.correct_colors = correct;
+        self.save([(CORRECT_COLORS, correct.then(|| correct.into()))]);
     }
 
     /// Change how searches match and save it.
@@ -194,6 +204,7 @@ impl Default for Settings {
             icon_theme: None,
             font: Font::default(),
             high_contrast: None,
+            correct_colors: false,
             match_case: false,
             match_regex: false,
             match_diacritics: false,
@@ -210,6 +221,7 @@ const ICON_THEME: &str = "icon_theme";
 const FONT: &str = "font";
 const FONT_SIZE: &str = "font_size";
 const HIGH_CONTRAST: &str = "high_contrast";
+const CORRECT_COLORS: &str = "correct_colors";
 const MATCH_CASE: &str = "match_case";
 const MATCH_REGEX: &str = "match_regex";
 const MATCH_DIACRITICS: &str = "match_diacritics";

@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": "vilhalmer",
+  "name": "Later This Evening",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#0b0c0d",
+        "accent.foreground": "#959595",
+        "accordion.background": "#222222",
+        "background": "#222222",
+        "base.blue": "#a0bad6",
+        "base.blue.light": "#6699d6",
+        "base.cyan": "#91bfb7",
+        "base.cyan.light": "#5fc0ae",
+        "base.green": "#afba67",
+        "base.green.light": "#aabb39",
+        "base.magenta": "#c092d6",
+        "base.magenta.light": "#ab53d6",
+        "base.red": "#d45a60",
+        "base.red.light": "#d3232f",
+        "base.yellow": "#e5d289",
+        "base.yellow.light": "#e5be39",
+        "border": "#747474",
+        "caret": "#7b7b7b",
+        "chart.1": "#a0bad6",
+        "chart.2": "#c092d6",
+        "chart.3": "#91bfb7",
+        "chart.4": "#afba67",
+        "chart.5": "#e5d289",
+        "chart.bearish": "#da7378",
+        "chart.bullish": "#afba67",
+        "chart.grid": "#747474",
+        "danger.active.background": "#e18f93",
+        "danger.background": "#da7378",
+        "danger.foreground": "#222222",
+        "danger.hover.background": "#de8186",
+        "description_list.label.background": "#2a2a2a",
+        "description_list.label.foreground": "#939393",
+        "drag.border": "#a0bad6",
+        "drop_target.background": "#a0bad633",
+        "foreground": "#959595",
+        "group_box.background": "#2a2a2a",
+        "group_box.foreground": "#959595",
+        "group_box.title.foreground": "#939393",
+        "info.active.background": "#879cb2",
+        "info.background": "#a0bad6",
+        "info.foreground": "#222222",
+        "info.hover.background": "#93abc4",
+        "input.border": "#747474",
+        "link": "#a0bad6",
+        "link.active": "#a0bad6",
+        "link.hover": "#a0bad6",
+        "list.active.background": "#a0bad614",
+        "list.active.border": "#a0bad6",
+        "list.background": "#222222",
+        "list.even.background": "#252525",
+        "list.head.background": "#2a2a2a",
+        "list.highlight.foreground": "#a0bad6",
+        "list.hover.background": "#2b2b2b",
+        "muted.background": "#2a2a2a",
+        "muted.foreground": "#939393",
+        "overlay": "#00000066",
+        "popover.background": "#2a2a2a",
+        "popover.foreground": "#959595",
+        "primary.active.background": "#879cb2",
+        "primary.background": "#a0bad6",
+        "primary.foreground": "#222222",
+        "primary.hover.background": "#93abc4",
+        "progress.bar.background": "#a0bad6",
+        "ring": "#a0bad6",
+        "scrollbar.background": "#222222",
+        "scrollbar.thumb.background": "#747474",
+        "scrollbar.thumb.hover.background": "#939393",
+        "secondary.active.background": "#1f1f1f",
+        "secondary.background": "#272727",
+        "secondary.foreground": "#959595",
+        "secondary.hover.background": "#232323",
+        "selection.background": "#0b0c0d",
+        "sidebar.accent.background": "#0b0c0d",
+        "sidebar.accent.foreground": "#959595",
+        "sidebar.background": "#2a2a2a",
+        "sidebar.border": "#747474",
+        "sidebar.foreground": "#959595",
+        "sidebar.primary.background": "#a0bad6",
+        "sidebar.primary.foreground": "#222222",
+        "skeleton.background": "#272727",
+        "slider.background": "#a0bad6",
+        "slider.thumb.background": "#222222",
+        "success.active.background": "#939c59",
+        "success.background": "#afba67",
+        "success.foreground": "#222222",
+        "success.hover.background": "#a1ab60",
+        "switch.background": "#747474",
+        "switch.thumb.background": "#222222",
+        "tab.active.background": "#222222",
+        "tab.active.foreground": "#959595",
+        "tab.background": "#2a2a2a",
+        "tab.foreground": "#939393",
+        "tab_bar.background": "#2a2a2a",
+        "tab_bar.segmented.background": "#2a2a2a",
+        "table.active.background": "#a0bad614",
+        "table.active.border": "#a0bad6",
+        "table.background": "#222222",
+        "table.even.background": "#252525",
+        "table.foot.background": "#2a2a2a",
+        "table.foot.foreground": "#939393",
+        "table.head.background": "#2a2a2a",
+        "table.head.foreground": "#939393",
+        "table.hover.background": "#2b2b2b",
+        "table.row.border": "#747474",
+        "title_bar.background": "#2a2a2a",
+        "title_bar.border": "#747474",
+        "warning.active.background": "#beaf74",
+        "warning.background": "#e5d289",
+        "warning.foreground": "#222222",
+        "warning.hover.background": "#d2c07f",
+        "window.border": "#747474"
+      },
+      "highlight": {
+        "editor.active_line.background": "#2a2a2a",
+        "editor.active_line_number": "#959595",
+        "editor.background": "#222222",
+        "editor.foreground": "#959595",
+        "editor.line_number": "#939393",
+        "error": "#da7378",
+        "error.background": "#3e2e2f",
+        "error.border": "#da7378",
+        "hint": "#939393",
+        "hint.background": "#333333",
+        "hint.border": "#939393",
+        "info": "#a0bad6",
+        "info.background": "#35393d",
+        "info.border": "#a0bad6",
+        "success": "#afba67",
+        "success.background": "#37392c",
+        "success.border": "#afba67",
+        "syntax": {
+          "attribute": {
+            "color": "#e5d289"
+          },
+          "boolean": {
+            "color": "#e5be39"
+          },
+          "comment": {
+            "color": "#939393",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#939393",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#e5be39"
+          },
+          "constructor": {
+            "color": "#e5d289"
+          },
+          "embedded": {
+            "color": "#959595"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#e5d289"
+          },
+          "function": {
+            "color": "#a0bad6"
+          },
+          "hint": {
+            "color": "#939393"
+          },
+          "keyword": {
+            "color": "#c092d6"
+          },
+          "label": {
+            "color": "#e5d289"
+          },
+          "link_text": {
+            "color": "#a0bad6"
+          },
+          "link_uri": {
+            "color": "#91bfb7",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#e5be39"
+          },
+          "operator": {
+            "color": "#91bfb7"
+          },
+          "predictive": {
+            "color": "#939393"
+          },
+          "preproc": {
+            "color": "#c092d6"
+          },
+          "primary": {
+            "color": "#a0bad6"
+          },
+          "property": {
+            "color": "#959595"
+          },
+          "punctuation": {
+            "color": "#939393"
+          },
+          "punctuation.bracket": {
+            "color": "#939393"
+          },
+          "punctuation.delimiter": {
+            "color": "#939393"
+          },
+          "punctuation.list_marker": {
+            "color": "#939393"
+          },
+          "punctuation.special": {
+            "color": "#91bfb7"
+          },
+          "string": {
+            "color": "#afba67"
+          },
+          "string.escape": {
+            "color": "#91bfb7"
+          },
+          "string.regex": {
+            "color": "#91bfb7"
+          },
+          "string.special": {
+            "color": "#91bfb7"
+          },
+          "string.special.symbol": {
+            "color": "#91bfb7"
+          },
+          "tag": {
+            "color": "#da7378"
+          },
+          "tag.doctype": {
+            "color": "#c092d6"
+          },
+          "text.literal": {
+            "color": "#afba67"
+          },
+          "title": {
+            "color": "#a0bad6",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#e5d289"
+          },
+          "variable": {
+            "color": "#959595"
+          },
+          "variable.special": {
+            "color": "#da7378"
+          },
+          "variant": {
+            "color": "#e5be39"
+          }
+        },
+        "warning": "#e5d289",
+        "warning.background": "#3f3c31",
+        "warning.border": "#e5d289"
+      },
+      "mode": "dark",
+      "name": "Later This Evening"
+    }
+  ],
+  "url": "https://github.com/vilhalmer/System/tree/master/terminal-themes"
+}

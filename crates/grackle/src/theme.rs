@@ -1,5 +1,5 @@
 //! Colours and font. They follow the desktop's settings through xdg-desktop-portal: KDE tells its colour
-//! scheme, and for GNOME they are those of its own programs. Or the colours come from one of plumage's themes.
+//! scheme, and for GNOME they are those of its own programs. Or the colours come from one of showcase's themes.
 
 use crate::icons;
 use ashpd::desktop::settings::{Contrast, Settings};
@@ -8,28 +8,20 @@ use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt, future, pin_mut, stream};
 use gpui_kit::component as kit;
 use gpui_kit::{App, Div, Global, Hsla, Rgba, SharedString, Styled, Task, px, rgb};
-use plumage::portal::Appearance;
+use showcase::portal::Appearance;
 use std::rc::Rc;
 use std::time::Duration;
 
 /// Looks like the desktop, or has gpui-kit's own colours where there is none that Grackle knows.
 pub const SYSTEM: &str = "System";
 
-thread_local! {
-    /// Those of plumage and of the user, by name. Only read when they are needed.
-    static THEMES: Vec<plumage::Theme> = {
-        let (mut themes, problems) = plumage::themes();
-        for problem in problems {
-            eprintln!("grackle: can't read a theme: {problem}");
-        }
-        themes.retain(|t| t.name != SYSTEM);
-        themes
-    };
-}
-
 /// Of all themes there are.
 pub fn names() -> Vec<SharedString> {
-    THEMES.with(|themes| [SYSTEM.into()].into_iter().chain(themes.iter().map(|t| t.name.to_string().into())).collect())
+    [SYSTEM]
+        .into_iter()
+        .chain(showcase::THEMES.iter().map(|t| t.name))
+        .map(SharedString::from)
+        .collect()
 }
 
 const GNOME: (&str, &str) = ("org.gnome.desktop.interface", "font-name");
@@ -176,6 +168,8 @@ struct Palette {
     accent: Rgba,
     /// Behind selected rows and text. None is made from the accent.
     selection: Option<Rgba>,
+    /// The letters that match the search.
+    highlight: Rgba,
     folder: Rgba,
 }
 
@@ -193,6 +187,7 @@ impl Palette {
             border: mix(scheme.window, scheme.text, scheme.frames),
             accent: scheme.selection,
             selection: None,
+            highlight: scheme.selection,
             folder: folder(dark),
         }
     }
@@ -211,22 +206,29 @@ impl Palette {
             border: mix(window, text, 0.15),
             accent,
             selection: None,
+            highlight: accent,
             folder: folder(dark),
         }
     }
 
-    fn of_theme(ui: &plumage::UiColors) -> Palette {
+    /// From a theme of showcase that gpui-kit has. These are opaque and checked.
+    fn of_theme(theme: &kit::Theme) -> Palette {
+        let [window, base, text, dim_text, error_text] = [theme.title_bar, theme.background, theme.foreground, theme.muted_foreground, theme.danger].map(exact);
+        let [border, accent, selection, highlight, folder] =
+            [theme.border, theme.primary, theme.selection, theme.list_highlight_foreground, theme.warning].map(exact);
         Palette {
-            dark: ui.dark,
-            window: ui.raised_surface.into(),
-            base: ui.surface.into(),
-            text: ui.text.into(),
-            dim_text: ui.muted_text.into(),
-            error_text: ui.error.into(),
-            border: ui.border.into(),
-            accent: ui.accent.into(),
-            selection: Some(ui.selection.into()),
-            folder: ui.warning.into(),
+            // a few that call themselves dark are bright enough for black text
+            dark: showcase::gpui::color(theme.background).is_dark(),
+            window,
+            base,
+            text,
+            dim_text,
+            error_text,
+            border,
+            accent,
+            selection: Some(selection),
+            highlight,
+            folder,
         }
     }
 
@@ -241,6 +243,7 @@ impl Palette {
         let window = over(theme.title_bar, base);
         // the main colour of some is black or white, which says nothing on a row or in a word
         let colourful = |c: &Rgba| c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b) > 0.15;
+        let accent = Some(over(theme.primary, base)).filter(colourful).unwrap_or(over(theme.blue, base));
         Palette {
             dark,
             window,
@@ -249,11 +252,17 @@ impl Palette {
             dim_text: over(theme.muted_foreground, base),
             error_text: over(theme.red, base),
             border: over(theme.border, window),
-            accent: Some(over(theme.primary, base)).filter(colourful).unwrap_or(over(theme.blue, base)),
+            accent,
             selection: None,
+            highlight: accent,
             folder: over(theme.yellow, base),
         }
     }
+}
+
+/// The colour as it is in the theme's file, without the rounding of `Hsla`.
+fn exact(color: Hsla) -> Rgba {
+    showcase::gpui::rgba(showcase::gpui::color(color))
 }
 
 fn folder(dark: bool) -> Rgba {
@@ -263,33 +272,38 @@ fn folder(dark: bool) -> Rgba {
 impl Colors {
     /// Themes and colour schemes set few colours that Grackle can use, and some are hard to read, so
     /// most of these are made from the main ones.
-    fn new(p: Palette, high_contrast: bool) -> Colors {
+    ///
+    /// Without `correct`, a theme's own colours stay as they are, however hard they are to see. The desktop's are
+    /// always corrected, because nobody chose them for Grackle.
+    fn new(p: Palette, high_contrast: bool, correct: bool) -> Colors {
         if high_contrast {
             return Colors::strong(p);
         }
+        let correct = correct || p.selection.is_none();
         let Palette {
             dark, window, base, accent, ..
         } = p;
-        let readable = |color, backs: &[Rgba]| readable(color, strong_text(dark), backs, 4.5);
+        let readable = |color, backs: &[Rgba]| if correct { readable(color, strong_text(dark), backs, 4.5) } else { color };
         let text = readable(p.text, &[base, window]);
         let dim_text = readable(p.dim_text, &[base, window]);
         let row_hover = mix(base, text, 0.1);
         let sorted_column = mix(base, text, 0.05);
-        let [row_focused, row_selected, row_focused_dim, row_selected_dim] = match p.selection {
+        let selection = p.selection.map(|s| if correct { visible_selection(s, base, text) } else { s });
+        let [row_focused, row_selected, row_focused_dim, row_selected_dim] = match selection {
             Some(selection) => PARTS.map(|part| mix(base, selection, part)),
             None => selected_rows(dark, base, text, accent),
         };
         Colors {
             high_contrast,
-            clear_icons: p.selection.is_some(),
+            clear_icons: correct && p.selection.is_some(),
             window,
             base,
             text,
             dim_text,
-            hint_text: hint_text(dim_text, text, base, 4.5),
+            hint_text: if correct { hint_text(dim_text, text, base, 4.5) } else { dim_text },
             error_text: readable(p.error_text, &[window]),
-            match_text: readable(accent, &[base, row_hover, sorted_column]),
-            match_selected: readable(accent, &[row_selected, row_focused, row_selected_dim, row_focused_dim]),
+            match_text: readable(p.highlight, &[base, row_hover, sorted_column]),
+            match_selected: readable(p.highlight, &[row_selected, row_focused, row_selected_dim, row_focused_dim]),
             border: p.border,
             progress: accent,
             hover: mix(window, text, 0.16),
@@ -300,7 +314,7 @@ impl Colors {
             row_focused,
             row_selected_dim,
             row_focused_dim,
-            text_selected: p.selection.unwrap_or_else(|| {
+            text_selected: selection.unwrap_or_else(|| {
                 mix(
                     base,
                     accent,
@@ -320,7 +334,7 @@ impl Colors {
         let text = strong_text(p.dark);
         // selected rows and others need room between them and the text
         let [window, base] = [p.window, p.base].map(|back| readable(back, strong_text(!p.dark), &[text], 13.));
-        let accent = readable(p.accent, text, &[base, window], 3.);
+        let [accent, highlight] = [p.accent, p.highlight].map(|c| readable(c, text, &[base, window], 3.));
         let most = most_of(accent, base, text, 7.);
         let dim_text = readable(mix(window, text, 0.9), text, &[base, window], 7.);
         let [row_focused, row_selected, row_focused_dim, row_selected_dim] = [1., 0.92, 0.85, 0.78].map(|part| mix(base, accent, most * part));
@@ -335,8 +349,8 @@ impl Colors {
             dim_text,
             hint_text: hint_text(dim_text, text, base, 7.),
             error_text: readable(p.error_text, text, &[window], 7.),
-            match_text: readable(accent, text, &[base, row_hover, sorted_column], 7.),
-            match_selected: readable(accent, text, &rows, 7.),
+            match_text: readable(highlight, text, &[base, row_hover, sorted_column], 7.),
+            match_selected: readable(highlight, text, &rows, 7.),
             border: readable(mix(window, text, 0.5), text, &[base, window], 3.),
             progress: accent,
             hover: mix(window, text, 0.25),
@@ -396,6 +410,15 @@ fn hint_text(dim: Rgba, text: Rgba, base: Rgba, enough: f32) -> Rgba {
 /// How strong the selection is behind the focused and the other selected rows, and behind both while the
 /// keyboard is in the entry.
 const PARTS: [f32; 4] = [1., 0.86, 0.6, 0.48];
+
+/// A theme's selection, moved towards the text's colour where one couldn't tell a selected row from the others.
+fn visible_selection(selection: Rgba, base: Rgba, text: Rgba) -> Rgba {
+    let visible = |c: &Rgba| {
+        let [_, selected, _, selected_dim] = PARTS.map(|part| contrast(mix(base, *c, part), base));
+        selected >= 1.15 && selected_dim >= 1.05
+    };
+    (0..=50).map(|part| mix(selection, text, part as f32 / 100.)).find(visible).unwrap_or(selection)
+}
 
 /// The colours for `PARTS`.
 fn selected_rows(dark: bool, base: Rgba, text: Rgba, accent: Rgba) -> [Rgba; 4] {
@@ -490,6 +513,8 @@ pub struct Theme {
     name: SharedString,
     /// None is as in the desktop.
     high_contrast: Option<bool>,
+    /// Whether a theme's colours are changed where they are hard to see.
+    correct: bool,
     system: System,
 }
 
@@ -525,10 +550,8 @@ pub fn system_font(cx: &App) -> (SharedString, f32) {
 
 /// Restyle the open windows with another font.
 pub fn choose_font(font: Font, cx: &mut App) {
-    let Theme {
-        name, system, high_contrast, ..
-    } = cx.global();
-    restyle(name.clone(), font, *high_contrast, system.clone(), cx);
+    let t: &Theme = cx.global();
+    restyle(t.name.clone(), font, t.high_contrast, t.correct, t.system.clone(), cx);
 }
 
 /// Whether the user chose high contrast. None is as in the desktop.
@@ -542,8 +565,19 @@ pub fn system_high_contrast(cx: &App) -> bool {
 
 /// Restyle the open windows with high contrast or without.
 pub fn choose_high_contrast(high_contrast: Option<bool>, cx: &mut App) {
-    let Theme { name, chosen, system, .. } = cx.global();
-    restyle(name.clone(), chosen.clone(), high_contrast, system.clone(), cx);
+    let t: &Theme = cx.global();
+    restyle(t.name.clone(), t.chosen.clone(), high_contrast, t.correct, t.system.clone(), cx);
+}
+
+/// Whether a theme's colours are changed where they are hard to see.
+pub fn corrects_colors(cx: &App) -> bool {
+    cx.global::<Theme>().correct
+}
+
+/// Restyle the open windows with the theme's colours corrected or exactly as they are.
+pub fn correct_colors(correct: bool, cx: &mut App) {
+    let t: &Theme = cx.global();
+    restyle(t.name.clone(), t.chosen.clone(), t.high_contrast, correct, t.system.clone(), cx);
 }
 
 /// The name of the theme in use.
@@ -567,28 +601,23 @@ pub fn single_click(cx: &App) -> bool {
 
 /// Restyle the open windows as the desktop asks, and keep the chosen theme.
 pub fn apply(system: &System, cx: &mut App) {
-    let now = cx.try_global::<Theme>().map(|t| (t.name.clone(), t.chosen.clone(), t.high_contrast));
-    let (name, font, high_contrast) = now.unwrap_or((SYSTEM.into(), Font::default(), None));
-    restyle(name, font, high_contrast, system.clone(), cx);
+    let now = cx.try_global::<Theme>().map(|t| (t.name.clone(), t.chosen.clone(), t.high_contrast, t.correct));
+    let (name, font, high_contrast, correct) = now.unwrap_or((SYSTEM.into(), Font::default(), None, false));
+    restyle(name, font, high_contrast, correct, system.clone(), cx);
 }
 
 /// Restyle the open windows with a theme from `names`. One that isn't there any more becomes System.
 pub fn choose(name: &str, cx: &mut App) {
-    let Theme {
-        system, chosen, high_contrast, ..
-    } = cx.global();
-    let (system, font, high_contrast) = (system.clone(), chosen.clone(), *high_contrast);
+    let t: &Theme = cx.global();
+    let (system, font, high_contrast, correct) = (t.system.clone(), t.chosen.clone(), t.high_contrast, t.correct);
     let name = names().into_iter().find(|n| n == name).unwrap_or(SYSTEM.into());
-    restyle(name, font, high_contrast, system, cx);
+    restyle(name, font, high_contrast, correct, system, cx);
 }
 
-fn restyle(name: SharedString, chosen: Font, high_contrast: Option<bool>, system: System, cx: &mut App) {
+fn restyle(name: SharedString, chosen: Font, high_contrast: Option<bool>, correct: bool, system: System, cx: &mut App) {
     let installed = cx.text_system().all_font_names();
-    let own = THEMES.with(|themes| {
-        let theme = themes.iter().find(|t| t.name == *name)?;
-        Some((Rc::new(plumage::gpui::theme_config(theme)), theme.palette.derive()))
-    });
-    let config = own.as_ref().map(|(config, _)| config.clone()).unwrap_or_else(|| {
+    let own = showcase::THEMES.iter().find(|t| name == t.name);
+    let config = own.map(|theme| Rc::new(theme.config())).unwrap_or_else(|| {
         let registry = kit::ThemeRegistry::global(cx);
         let default = if system.dark {
             registry.default_dark_theme()
@@ -603,13 +632,13 @@ fn restyle(name: SharedString, chosen: Font, high_contrast: Option<bool>, system
         t.shadow = config.shadow.unwrap_or(true);
     });
     let palette = match (own, system.desktop) {
-        (Some((_, ui)), _) => Palette::of_theme(&ui),
+        (Some(_), _) => Palette::of_theme(kit::Theme::global(cx)),
         (None, Desktop::Kde(scheme)) => Palette::of_kde(&scheme),
         (None, Desktop::Gnome(accent)) => Palette::of_gnome(system.dark, accent),
         (None, Desktop::Unknown) => Palette::of_kit(kit::Theme::global(cx)),
     };
     let theme = Theme {
-        colors: Colors::new(palette, high_contrast.unwrap_or(system.high_contrast)),
+        colors: Colors::new(palette, high_contrast.unwrap_or(system.high_contrast), correct),
         font: chosen
             .family
             .as_deref()
@@ -619,6 +648,7 @@ fn restyle(name: SharedString, chosen: Font, high_contrast: Option<bool>, system
         chosen,
         name,
         high_contrast,
+        correct,
         system,
     };
     apply_to_kit(&theme, cx);
@@ -716,11 +746,12 @@ fn ui_font(desktop: Option<&str>, installed: &[String]) -> SharedString {
 /// Apply the desktop's settings now and whenever they change. The task ends when the theme is
 /// settled, so that a window opened after it doesn't flash in the wrong colours. The others are
 /// what the user chose, to begin with.
-pub fn follow_system(name: &str, font: Font, high_contrast: Option<bool>, cx: &mut App) -> Task<()> {
+pub fn follow_system(name: &str, font: Font, high_contrast: Option<bool>, correct: bool, cx: &mut App) -> Task<()> {
     apply(&System::default(), cx);
     choose(name, cx);
     choose_font(font, cx);
     choose_high_contrast(high_contrast, cx);
+    correct_colors(correct, cx);
 
     let (tx, mut rx) = mpsc::unbounded();
     cx.background_executor()
@@ -801,7 +832,7 @@ async fn read(settings: &Settings) -> System {
     let default = System::default();
     let look = Appearance::of(settings).await;
     let mut dark = look.dark.unwrap_or(default.dark);
-    let accent = look.accent.map(Rgba::from);
+    let accent = look.accent.map(showcase::gpui::rgba);
     let gnome_font = settings.read::<String>(GNOME.0, GNOME.1).await.ok();
     // KDE's portal is the only one with KDE's settings; GNOME's can be there too, but stale
     let kde = settings.read_all(&[format!("{KDE_ALL}*")]).await.unwrap_or_default();
@@ -842,6 +873,8 @@ async fn read(settings: &Settings) -> System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // gpui-kit's test macro would change the path in a test
+    use showcase::gpui::color as to_showcase;
 
     #[test]
     fn text_is_readable_on_any_accent() {
@@ -849,7 +882,7 @@ mod tests {
             for accent in [0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x00ffff, 0xff00ff, 0x3584e4] {
                 let scheme = Scheme::new(dark, Some(rgb(accent)), |_, _| None);
                 assert_eq!(scheme.is_dark(), dark);
-                for c in [Palette::of_gnome(dark, rgb(accent)), Palette::of_kde(&scheme)].map(|p| Colors::new(p, false)) {
+                for c in [Palette::of_gnome(dark, rgb(accent)), Palette::of_kde(&scheme)].map(|p| Colors::new(p, false, true)) {
                     for (text, back) in [
                         (c.text, c.base),
                         (c.text, c.window),
@@ -905,7 +938,7 @@ mod tests {
             for accent in [0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x3584e4] {
                 let scheme = Scheme::new(dark, Some(rgb(accent)), |_, _| None);
                 for p in [Palette::of_gnome(dark, rgb(accent)), Palette::of_kde(&scheme)] {
-                    check(Colors::new(p, true), &format!("{accent:06x}, dark {dark}"));
+                    check(Colors::new(p, true, true), &format!("{accent:06x}, dark {dark}"));
                 }
             }
         }
@@ -998,28 +1031,35 @@ mod tests {
             apply(&light, cx);
             let system = format!("{:?}", colors(cx));
             let all = names();
-            assert!(all.len() > plumage::THEMES.len() && all[0] == SYSTEM && all.iter().any(|n| n == "Dracula"));
+            assert!(all.len() == showcase::THEMES.len() + 1 && all[0] == SYSTEM && all.iter().any(|n| n == "Dracula"));
             let unique: std::collections::HashSet<_> = all.iter().collect();
             assert_eq!(unique.len(), all.len());
 
+            correct_colors(true, cx);
             for name in &all {
                 choose(name, cx);
                 assert_eq!(current(cx), *name);
                 let c = colors(cx);
                 // the components have the same, also after a change between light and dark
                 assert_eq!(kit::Theme::global(cx).foreground, c.text.into(), "{name}");
+                // showcase checks its themes, but in those that are made by hand the selection is as somebody wants it
+                let theme = kit::Theme::global(cx);
+                let on_selection = match *name == SYSTEM {
+                    true => 4.5,
+                    false => contrast(exact(theme.foreground), exact(theme.selection)).min(4.5),
+                };
                 for (what, text, back, least) in [
                     ("text", c.text, c.base, 4.5),
                     ("text", c.text, c.window, 4.5),
                     ("dim text", c.dim_text, c.window, 4.5),
                     ("hint", c.hint_text, c.base, 3.),
                     ("text beside the hint", c.text, c.base, contrast(c.hint_text, c.base) * 1.45),
-                    ("text selected in the entry", c.text, c.text_selected, 4.5),
+                    ("text selected in the entry", c.text, c.text_selected, on_selection),
                     ("error", c.error_text, c.window, 4.5),
                     ("match", c.match_text, c.base, 4.5),
-                    ("selected match", c.match_selected, c.row_focused, 4.5),
-                    ("selected text", c.text, c.row_focused, 4.5),
-                    ("selected text", c.text, c.row_selected, 4.5),
+                    ("selected match", c.match_selected, c.row_focused, on_selection),
+                    ("selected text", c.text, c.row_focused, on_selection),
+                    ("selected text", c.text, c.row_selected, on_selection),
                     ("hovered text", c.text, c.row_hover, 3.),
                     ("selection", c.row_selected, c.base, 1.15),
                     ("dim selection", c.row_selected_dim, c.base, 1.05),
@@ -1030,6 +1070,32 @@ mod tests {
                     assert!(found >= least, "{name}: {what} has {found}");
                 }
             }
+            // without corrections, a theme's colours are the ones in its file
+            correct_colors(false, cx);
+            for theme in showcase::THEMES {
+                choose(theme.name, cx);
+                let (c, json) = (colors(cx), theme.json);
+                let same = |key: &str, color: Rgba| {
+                    let color = to_showcase(color.into());
+                    let wanted = json.split_once(&format!("\"{key}\":\"")).unwrap().1.split('"').next().unwrap();
+                    assert_eq!(Some(color), showcase::Color::parse(wanted), "{}: {key}", theme.name);
+                };
+                same("title_bar.background", c.window);
+                same("background", c.base);
+                same("foreground", c.text);
+                same("muted.foreground", c.dim_text);
+                same("muted.foreground", c.hint_text);
+                same("danger.background", c.error_text);
+                same("list.highlight.foreground", c.match_text);
+                same("list.highlight.foreground", c.match_selected);
+                same("selection.background", c.row_focused);
+                same("selection.background", c.text_selected);
+                same("warning.background", c.of_icon(c.folder));
+            }
+            // the desktop's colours are the same either way
+            choose(SYSTEM, cx);
+            assert_eq!(format!("{:?}", colors(cx)), system);
+            correct_colors(true, cx);
             // System follows the desktop, and a theme doesn't
             choose(SYSTEM, cx);
             assert!(!kit::Theme::global(cx).is_dark());

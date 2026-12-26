@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": "zdj",
+  "name": "Birds Of Paradise",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#485557",
+        "accent.foreground": "#e0dbb7",
+        "accordion.background": "#2a1f1d",
+        "background": "#2a1f1d",
+        "base.blue": "#5a86ad",
+        "base.blue.light": "#b8d3ed",
+        "base.cyan": "#74a6ad",
+        "base.cyan.light": "#93cfd7",
+        "base.green": "#6ba18a",
+        "base.green.light": "#95d8ba",
+        "base.magenta": "#ac80a6",
+        "base.magenta.light": "#d19ecb",
+        "base.red": "#be2d26",
+        "base.red.light": "#e84627",
+        "base.yellow": "#e99d2a",
+        "base.yellow.light": "#d0d150",
+        "border": "#837d77",
+        "caret": "#897767",
+        "chart.1": "#5a86ad",
+        "chart.2": "#ac80a6",
+        "chart.3": "#74a6ad",
+        "chart.4": "#6ba18a",
+        "chart.5": "#e99d2a",
+        "chart.bearish": "#d8817d",
+        "chart.bullish": "#6ba18a",
+        "chart.grid": "#837d77",
+        "danger.active.background": "#e09a97",
+        "danger.background": "#d8817d",
+        "danger.foreground": "#2a1f1d",
+        "danger.hover.background": "#c77773",
+        "description_list.label.background": "#372c28",
+        "description_list.label.foreground": "#9e987f",
+        "drag.border": "#74a6ad",
+        "drop_target.background": "#74a6ad33",
+        "foreground": "#e0dbb7",
+        "group_box.background": "#372c28",
+        "group_box.foreground": "#e0dbb7",
+        "group_box.title.foreground": "#9e987f",
+        "info.active.background": "#9cafc3",
+        "info.background": "#b8d3ed",
+        "info.foreground": "#2a1f1d",
+        "info.hover.background": "#aac1d8",
+        "input.border": "#837d77",
+        "link": "#74a6ad",
+        "link.active": "#74a6ad",
+        "link.hover": "#74a6ad",
+        "list.active.background": "#74a6ad33",
+        "list.active.border": "#74a6ad",
+        "list.background": "#2a1f1d",
+        "list.even.background": "#2f2522",
+        "list.head.background": "#372c28",
+        "list.highlight.foreground": "#7fabae",
+        "list.hover.background": "#392e29",
+        "muted.background": "#372c28",
+        "muted.foreground": "#9e987f",
+        "overlay": "#00000066",
+        "popover.background": "#372c28",
+        "popover.foreground": "#e0dbb7",
+        "primary.active.background": "#90b8bd",
+        "primary.background": "#74a6ad",
+        "primary.foreground": "#2a1f1d",
+        "primary.hover.background": "#6d999f",
+        "progress.bar.background": "#74a6ad",
+        "ring": "#74a6ad",
+        "scrollbar.background": "#2a1f1d",
+        "scrollbar.thumb.background": "#837d77",
+        "scrollbar.thumb.hover.background": "#9e987f",
+        "secondary.active.background": "#61584c",
+        "secondary.background": "#413731",
+        "secondary.foreground": "#e0dbb7",
+        "secondary.hover.background": "#51473e",
+        "selection.background": "#485557",
+        "sidebar.accent.background": "#485557",
+        "sidebar.accent.foreground": "#e0dbb7",
+        "sidebar.background": "#372c28",
+        "sidebar.border": "#837d77",
+        "sidebar.foreground": "#e0dbb7",
+        "sidebar.primary.background": "#74a6ad",
+        "sidebar.primary.foreground": "#2a1f1d",
+        "skeleton.background": "#413731",
+        "slider.background": "#74a6ad",
+        "slider.thumb.background": "#2a1f1d",
+        "success.active.background": "#89b4a1",
+        "success.background": "#6ba18a",
+        "success.foreground": "#2a1f1d",
+        "success.hover.background": "#65947f",
+        "switch.background": "#837d77",
+        "switch.thumb.background": "#2a1f1d",
+        "tab.active.background": "#2a1f1d",
+        "tab.active.foreground": "#e0dbb7",
+        "tab.background": "#372c28",
+        "tab.foreground": "#9e987f",
+        "tab_bar.background": "#372c28",
+        "tab_bar.segmented.background": "#372c28",
+        "table.active.background": "#74a6ad33",
+        "table.active.border": "#74a6ad",
+        "table.background": "#2a1f1d",
+        "table.even.background": "#2f2522",
+        "table.foot.background": "#372c28",
+        "table.foot.foreground": "#9e987f",
+        "table.head.background": "#372c28",
+        "table.head.foreground": "#9e987f",
+        "table.hover.background": "#392e29",
+        "table.row.border": "#837d77",
+        "title_bar.background": "#372c28",
+        "title_bar.border": "#837d77",
+        "warning.active.background": "#c38427",
+        "warning.background": "#e99d2a",
+        "warning.foreground": "#2a1f1d",
+        "warning.hover.background": "#d69029",
+        "window.border": "#837d77"
+      },
+      "highlight": {
+        "editor.active_line.background": "#372c28",
+        "editor.active_line_number": "#e0dbb7",
+        "editor.background": "#2a1f1d",
+        "editor.foreground": "#e0dbb7",
+        "editor.line_number": "#9e987f",
+        "error": "#d8817d",
+        "error.background": "#442e2b",
+        "error.border": "#d8817d",
+        "hint": "#9e987f",
+        "hint.background": "#3b312c",
+        "hint.border": "#9e987f",
+        "info": "#b8d3ed",
+        "info.background": "#3f3a3c",
+        "info.border": "#b8d3ed",
+        "success": "#6ba18a",
+        "success.background": "#34332d",
+        "success.border": "#6ba18a",
+        "syntax": {
+          "attribute": {
+            "color": "#e99d2a"
+          },
+          "boolean": {
+            "color": "#d0d150"
+          },
+          "comment": {
+            "color": "#9e987f",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#9e987f",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#d0d150"
+          },
+          "constructor": {
+            "color": "#e99d2a"
+          },
+          "embedded": {
+            "color": "#e0dbb7"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#e99d2a"
+          },
+          "function": {
+            "color": "#7b9ebd"
+          },
+          "hint": {
+            "color": "#9e987f"
+          },
+          "keyword": {
+            "color": "#b48daf"
+          },
+          "label": {
+            "color": "#e99d2a"
+          },
+          "link_text": {
+            "color": "#7b9ebd"
+          },
+          "link_uri": {
+            "color": "#74a6ad",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#d0d150"
+          },
+          "operator": {
+            "color": "#74a6ad"
+          },
+          "predictive": {
+            "color": "#9e987f"
+          },
+          "preproc": {
+            "color": "#b48daf"
+          },
+          "primary": {
+            "color": "#7b9ebd"
+          },
+          "property": {
+            "color": "#e0dbb7"
+          },
+          "punctuation": {
+            "color": "#9e987f"
+          },
+          "punctuation.bracket": {
+            "color": "#9e987f"
+          },
+          "punctuation.delimiter": {
+            "color": "#9e987f"
+          },
+          "punctuation.list_marker": {
+            "color": "#9e987f"
+          },
+          "punctuation.special": {
+            "color": "#74a6ad"
+          },
+          "string": {
+            "color": "#6ba18a"
+          },
+          "string.escape": {
+            "color": "#74a6ad"
+          },
+          "string.regex": {
+            "color": "#74a6ad"
+          },
+          "string.special": {
+            "color": "#74a6ad"
+          },
+          "string.special.symbol": {
+            "color": "#74a6ad"
+          },
+          "tag": {
+            "color": "#d8817d"
+          },
+          "tag.doctype": {
+            "color": "#b48daf"
+          },
+          "text.literal": {
+            "color": "#6ba18a"
+          },
+          "title": {
+            "color": "#7b9ebd",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#e99d2a"
+          },
+          "variable": {
+            "color": "#e0dbb7"
+          },
+          "variable.special": {
+            "color": "#d8817d"
+          },
+          "variant": {
+            "color": "#d0d150"
+          }
+        },
+        "warning": "#e99d2a",
+        "warning.background": "#47321f",
+        "warning.border": "#e99d2a"
+      },
+      "mode": "dark",
+      "name": "Birds Of Paradise"
+    }
+  ],
+  "url": "https://github.com/zdj/themes/tree/master/iterm2"
+}

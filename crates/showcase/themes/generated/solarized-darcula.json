@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": "@rickhanlonii",
+  "name": "Solarized Darcula",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#595c77",
+        "accent.foreground": "#d2d8d9",
+        "accordion.background": "#3d3f41",
+        "background": "#3d3f41",
+        "base.blue": "#2075c7",
+        "base.blue.light": "#4394e9",
+        "base.cyan": "#15968d",
+        "base.cyan.light": "#44b5ac",
+        "base.green": "#629655",
+        "base.green.light": "#80b573",
+        "base.magenta": "#797fd4",
+        "base.magenta.light": "#969ef6",
+        "base.red": "#f24840",
+        "base.red.light": "#ff8275",
+        "base.yellow": "#b68800",
+        "base.yellow.light": "#d6a73a",
+        "border": "#949697",
+        "caret": "#8d9b9d",
+        "chart.1": "#639ed8",
+        "chart.2": "#8d92da",
+        "chart.3": "#38a69e",
+        "chart.4": "#7aa66f",
+        "chart.5": "#bd941a",
+        "chart.bearish": "#f9a4a0",
+        "chart.bullish": "#a9c5a2",
+        "chart.grid": "#949697",
+        "danger.active.background": "#fab6b3",
+        "danger.background": "#f9a4a0",
+        "danger.foreground": "#3d3f41",
+        "danger.hover.background": "#e69a97",
+        "description_list.label.background": "#474a4c",
+        "description_list.label.foreground": "#b4babb",
+        "drag.border": "#8d92da",
+        "drop_target.background": "#8d92da33",
+        "foreground": "#d2d8d9",
+        "group_box.background": "#474a4c",
+        "group_box.foreground": "#d2d8d9",
+        "group_box.title.foreground": "#b4babb",
+        "info.active.background": "#afcdeb",
+        "info.background": "#9bc1e6",
+        "info.foreground": "#3d3f41",
+        "info.hover.background": "#92b4d6",
+        "input.border": "#949697",
+        "link": "#b3b9d9",
+        "link.active": "#b3b9d9",
+        "link.hover": "#b3b9d9",
+        "list.active.background": "#8d92da33",
+        "list.active.border": "#8d92da",
+        "list.background": "#3d3f41",
+        "list.even.background": "#414446",
+        "list.head.background": "#474a4c",
+        "list.highlight.foreground": "#bdc3d9",
+        "list.hover.background": "#494b4d",
+        "muted.background": "#474a4c",
+        "muted.foreground": "#b4babb",
+        "overlay": "#00000066",
+        "popover.background": "#474a4c",
+        "popover.foreground": "#d2d8d9",
+        "primary.active.background": "#7175ae",
+        "primary.background": "#8d92da",
+        "primary.foreground": "#000000",
+        "primary.hover.background": "#7f83c4",
+        "progress.bar.background": "#8d92da",
+        "ring": "#8d92da",
+        "scrollbar.background": "#3d3f41",
+        "scrollbar.thumb.background": "#949697",
+        "scrollbar.thumb.hover.background": "#b4babb",
+        "secondary.active.background": "#3f4243",
+        "secondary.background": "#4f5354",
+        "secondary.foreground": "#d2d8d9",
+        "secondary.hover.background": "#474b4c",
+        "selection.background": "#595c77",
+        "sidebar.accent.background": "#595c77",
+        "sidebar.accent.foreground": "#d2d8d9",
+        "sidebar.background": "#474a4c",
+        "sidebar.border": "#949697",
+        "sidebar.foreground": "#d2d8d9",
+        "sidebar.primary.background": "#8d92da",
+        "sidebar.primary.foreground": "#000000",
+        "skeleton.background": "#4f5354",
+        "slider.background": "#8d92da",
+        "slider.thumb.background": "#000000",
+        "success.active.background": "#bad1b5",
+        "success.background": "#a9c5a2",
+        "success.foreground": "#3d3f41",
+        "success.hover.background": "#9eb898",
+        "switch.background": "#949697",
+        "switch.thumb.background": "#3d3f41",
+        "tab.active.background": "#3d3f41",
+        "tab.active.foreground": "#d2d8d9",
+        "tab.background": "#474a4c",
+        "tab.foreground": "#b4babb",
+        "tab_bar.background": "#474a4c",
+        "tab_bar.segmented.background": "#474a4c",
+        "table.active.background": "#8d92da33",
+        "table.active.border": "#8d92da",
+        "table.background": "#3d3f41",
+        "table.even.background": "#414446",
+        "table.foot.background": "#474a4c",
+        "table.foot.foreground": "#b4babb",
+        "table.head.background": "#474a4c",
+        "table.head.foreground": "#b4babb",
+        "table.hover.background": "#494b4d",
+        "table.row.border": "#949697",
+        "title_bar.background": "#474a4c",
+        "title_bar.border": "#949697",
+        "warning.active.background": "#dcc685",
+        "warning.background": "#d3b866",
+        "warning.foreground": "#3d3f41",
+        "warning.hover.background": "#c4ac62",
+        "window.border": "#949697"
+      },
+      "highlight": {
+        "editor.active_line.background": "#474a4c",
+        "editor.active_line_number": "#d2d8d9",
+        "editor.background": "#3d3f41",
+        "editor.foreground": "#d2d8d9",
+        "editor.line_number": "#b4babb",
+        "error": "#f9a4a0",
+        "error.background": "#594e4f",
+        "error.border": "#f9a4a0",
+        "hint": "#b4babb",
+        "hint.background": "#4f5153",
+        "hint.border": "#b4babb",
+        "info": "#9bc1e6",
+        "info.background": "#4b535a",
+        "info.border": "#9bc1e6",
+        "success": "#a9c5a2",
+        "success.background": "#4d5350",
+        "success.border": "#a9c5a2",
+        "syntax": {
+          "attribute": {
+            "color": "#d3b866"
+          },
+          "boolean": {
+            "color": "#d3b866"
+          },
+          "comment": {
+            "color": "#b4babb",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#b4babb",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#d3b866"
+          },
+          "constructor": {
+            "color": "#d3b866"
+          },
+          "embedded": {
+            "color": "#d2d8d9"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#d3b866"
+          },
+          "function": {
+            "color": "#9bc1e6"
+          },
+          "hint": {
+            "color": "#b4babb"
+          },
+          "keyword": {
+            "color": "#b5b9e7"
+          },
+          "label": {
+            "color": "#d3b866"
+          },
+          "link_text": {
+            "color": "#9bc1e6"
+          },
+          "link_uri": {
+            "color": "#7ec5c0",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#d3b866"
+          },
+          "operator": {
+            "color": "#7ec5c0"
+          },
+          "predictive": {
+            "color": "#b4babb"
+          },
+          "preproc": {
+            "color": "#b5b9e7"
+          },
+          "primary": {
+            "color": "#9bc1e6"
+          },
+          "property": {
+            "color": "#d2d8d9"
+          },
+          "punctuation": {
+            "color": "#b4babb"
+          },
+          "punctuation.bracket": {
+            "color": "#b4babb"
+          },
+          "punctuation.delimiter": {
+            "color": "#b4babb"
+          },
+          "punctuation.list_marker": {
+            "color": "#b4babb"
+          },
+          "punctuation.special": {
+            "color": "#7ec5c0"
+          },
+          "string": {
+            "color": "#a9c5a2"
+          },
+          "string.escape": {
+            "color": "#7ec5c0"
+          },
+          "string.regex": {
+            "color": "#7ec5c0"
+          },
+          "string.special": {
+            "color": "#7ec5c0"
+          },
+          "string.special.symbol": {
+            "color": "#7ec5c0"
+          },
+          "tag": {
+            "color": "#f9a4a0"
+          },
+          "tag.doctype": {
+            "color": "#b5b9e7"
+          },
+          "text.literal": {
+            "color": "#a9c5a2"
+          },
+          "title": {
+            "color": "#9bc1e6",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#d3b866"
+          },
+          "variable": {
+            "color": "#d2d8d9"
+          },
+          "variable.special": {
+            "color": "#f9a4a0"
+          },
+          "variant": {
+            "color": "#d3b866"
+          }
+        },
+        "warning": "#d3b866",
+        "warning.background": "#545147",
+        "warning.border": "#d3b866"
+      },
+      "mode": "dark",
+      "name": "Solarized Darcula"
+    }
+  ],
+  "url": "https://github.com/rickhanlonii"
+}

@@ -30,6 +30,7 @@ A number leads to [Decisions](#decisions).
 | Alt+I | chooses an icon theme | Done. Grackle's own |
 | Alt+F | chooses a font and its size | Done. Grackle's own |
 | Alt+H | chooses high contrast: as the desktop, on or off | Done. Grackle's own |
+| Alt+P | corrects a theme's colours where they are hard to see, or no longer | Done. Grackle's own: [decision 9](#decisions) |
 | Alt+C | matches case, or no longer | Done. Grackle's own: [decision 8](#decisions) |
 | Alt+R | searches with regular expressions, or no longer | Done. Grackle's own: [decision 8](#decisions) |
 | Alt+D | matches diacritics, so that `e` and `é` differ, or no longer | Done. Grackle's own: [decision 8](#decisions) |
@@ -99,6 +100,7 @@ The mouse does the same: Shift+click extends the selection, Ctrl+click selects o
 6. **Shift+Delete** always asks first, and says how many files.
 7. **Undo and redo** are for the trash, renaming and pasting only. Everything's Alt+Backspace for undo is left out, because it is an odd key for it. What Shift+Delete deleted can't come back. Undoing a pasted copy moves the copy to the trash, so that nothing is lost if it was changed in the meantime.
 8. **Match case, regex and diacritics** have Alt+C, Alt+R and Alt+D. Everything 1.5 has no keys for them, and in 1.4 they were Ctrl+I, Ctrl+R and Ctrl+M. In Everything, Alt+D goes to the search entry; Grackle has Ctrl+E, Ctrl+L and Ctrl+F for that.
+9. **Alt+P** turns the corrections of a theme's colours on and off. In Everything it shows the preview, which Grackle doesn't have.
 
 ## Changed since 1.4
 
@@ -116,7 +118,7 @@ Grackle doesn't have these features, or not yet:
 - F1, Ctrl+F1: help and About
 - Ctrl+Num + and Ctrl+Shift+Num +: fit the columns
 - Alt+1 to Alt+4: window sizes
-- Alt+P, Ctrl+Shift+1 to 3 and 6, Ctrl+Shift+= and Ctrl+Shift+-: preview and thumbnails
+- Alt+P (something else in Grackle: [decision 9](#decisions)), Ctrl+Shift+1 to 3 and 6, Ctrl+Shift+= and Ctrl+Shift+-: preview and thumbnails
 - Ctrl+=, Ctrl+-, Ctrl+0: zoom
 - Ctrl+1 to Ctrl+9: sorting
 - Ctrl+K, Ctrl+Shift+K, Ctrl+[ and Ctrl+]: filters

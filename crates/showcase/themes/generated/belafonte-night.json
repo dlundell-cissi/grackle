@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": "idleberg",
+  "name": "Belafonte Night",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#262730",
+        "accent.foreground": "#968c83",
+        "accordion.background": "#20111b",
+        "background": "#20111b",
+        "base.blue": "#426a79",
+        "base.blue.light": "#5f8797",
+        "base.cyan": "#989a9c",
+        "base.cyan.light": "#b7b9bb",
+        "base.green": "#858162",
+        "base.green.light": "#a39f7f",
+        "base.magenta": "#97522c",
+        "base.magenta.light": "#b76f49",
+        "base.red": "#be100e",
+        "base.red.light": "#e23f33",
+        "base.yellow": "#eaa549",
+        "base.yellow.light": "#ffca8a",
+        "border": "#746a6e",
+        "caret": "#968c83",
+        "chart.1": "#4b7180",
+        "chart.2": "#9c5b37",
+        "chart.3": "#989a9c",
+        "chart.4": "#858162",
+        "chart.5": "#eaa549",
+        "chart.bearish": "#d56462",
+        "chart.bullish": "#8b876a",
+        "chart.grid": "#746a6e",
+        "danger.active.background": "#dd8381",
+        "danger.background": "#d56462",
+        "danger.foreground": "#20111b",
+        "danger.hover.background": "#d97472",
+        "description_list.label.background": "#281a22",
+        "description_list.label.foreground": "#8f857d",
+        "drag.border": "#4b7180",
+        "drop_target.background": "#4b718033",
+        "foreground": "#968c83",
+        "group_box.background": "#281a22",
+        "group_box.foreground": "#968c83",
+        "group_box.title.foreground": "#8f857d",
+        "info.active.background": "#8da5af",
+        "info.background": "#718f9b",
+        "info.foreground": "#20111b",
+        "info.hover.background": "#7f9aa5",
+        "input.border": "#746a6e",
+        "link": "#878782",
+        "link.active": "#878782",
+        "link.hover": "#878782",
+        "list.active.background": "#4b718033",
+        "list.active.border": "#4b7180",
+        "list.background": "#20111b",
+        "list.even.background": "#24151e",
+        "list.head.background": "#281a22",
+        "list.highlight.foreground": "#968c83",
+        "list.hover.background": "#291b23",
+        "muted.background": "#281a22",
+        "muted.foreground": "#8f857d",
+        "overlay": "#00000066",
+        "popover.background": "#281a22",
+        "popover.foreground": "#968c83",
+        "primary.active.background": "#3c5a66",
+        "primary.background": "#4b7180",
+        "primary.foreground": "#ffffff",
+        "primary.hover.background": "#446673",
+        "progress.bar.background": "#4b7180",
+        "ring": "#4b7180",
+        "scrollbar.background": "#20111b",
+        "scrollbar.thumb.background": "#746a6e",
+        "scrollbar.thumb.hover.background": "#8f857d",
+        "secondary.active.background": "#261a20",
+        "secondary.background": "#2f2128",
+        "secondary.foreground": "#968c83",
+        "secondary.hover.background": "#2a1e24",
+        "selection.background": "#262730",
+        "sidebar.accent.background": "#262730",
+        "sidebar.accent.foreground": "#968c83",
+        "sidebar.background": "#281a22",
+        "sidebar.border": "#746a6e",
+        "sidebar.foreground": "#968c83",
+        "sidebar.primary.background": "#4b7180",
+        "sidebar.primary.foreground": "#ffffff",
+        "skeleton.background": "#2f2128",
+        "slider.background": "#4b7180",
+        "slider.thumb.background": "#ffffff",
+        "success.active.background": "#a29f88",
+        "success.background": "#8b876a",
+        "success.foreground": "#20111b",
+        "success.hover.background": "#979379",
+        "switch.background": "#746a6e",
+        "switch.thumb.background": "#20111b",
+        "tab.active.background": "#20111b",
+        "tab.active.foreground": "#968c83",
+        "tab.background": "#281a22",
+        "tab.foreground": "#8f857d",
+        "tab_bar.background": "#281a22",
+        "tab_bar.segmented.background": "#281a22",
+        "table.active.background": "#4b718033",
+        "table.active.border": "#4b7180",
+        "table.background": "#20111b",
+        "table.even.background": "#24151e",
+        "table.foot.background": "#281a22",
+        "table.foot.foreground": "#8f857d",
+        "table.head.background": "#281a22",
+        "table.head.foreground": "#8f857d",
+        "table.hover.background": "#291b23",
+        "table.row.border": "#746a6e",
+        "title_bar.background": "#281a22",
+        "title_bar.border": "#746a6e",
+        "warning.active.background": "#c28740",
+        "warning.background": "#eaa549",
+        "warning.foreground": "#20111b",
+        "warning.hover.background": "#d69644",
+        "window.border": "#746a6e"
+      },
+      "highlight": {
+        "editor.active_line.background": "#281a22",
+        "editor.active_line_number": "#968c83",
+        "editor.background": "#20111b",
+        "editor.foreground": "#968c83",
+        "editor.line_number": "#8f857d",
+        "error": "#d56462",
+        "error.background": "#3b1d26",
+        "error.border": "#d56462",
+        "hint": "#8f857d",
+        "hint.background": "#31222a",
+        "hint.border": "#8f857d",
+        "info": "#718f9b",
+        "info.background": "#2c242e",
+        "info.border": "#718f9b",
+        "success": "#8b876a",
+        "success.background": "#302327",
+        "success.border": "#8b876a",
+        "syntax": {
+          "attribute": {
+            "color": "#eaa549"
+          },
+          "boolean": {
+            "color": "#eaa549"
+          },
+          "comment": {
+            "color": "#8f857d",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#8f857d",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#eaa549"
+          },
+          "constructor": {
+            "color": "#eaa549"
+          },
+          "embedded": {
+            "color": "#968c83"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#eaa549"
+          },
+          "function": {
+            "color": "#718f9b"
+          },
+          "hint": {
+            "color": "#8f857d"
+          },
+          "keyword": {
+            "color": "#b17d61"
+          },
+          "label": {
+            "color": "#eaa549"
+          },
+          "link_text": {
+            "color": "#718f9b"
+          },
+          "link_uri": {
+            "color": "#989a9c",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#eaa549"
+          },
+          "operator": {
+            "color": "#989a9c"
+          },
+          "predictive": {
+            "color": "#8f857d"
+          },
+          "preproc": {
+            "color": "#b17d61"
+          },
+          "primary": {
+            "color": "#718f9b"
+          },
+          "property": {
+            "color": "#968c83"
+          },
+          "punctuation": {
+            "color": "#8f857d"
+          },
+          "punctuation.bracket": {
+            "color": "#8f857d"
+          },
+          "punctuation.delimiter": {
+            "color": "#8f857d"
+          },
+          "punctuation.list_marker": {
+            "color": "#8f857d"
+          },
+          "punctuation.special": {
+            "color": "#989a9c"
+          },
+          "string": {
+            "color": "#8b876a"
+          },
+          "string.escape": {
+            "color": "#989a9c"
+          },
+          "string.regex": {
+            "color": "#989a9c"
+          },
+          "string.special": {
+            "color": "#989a9c"
+          },
+          "string.special.symbol": {
+            "color": "#989a9c"
+          },
+          "tag": {
+            "color": "#d56462"
+          },
+          "tag.doctype": {
+            "color": "#b17d61"
+          },
+          "text.literal": {
+            "color": "#8b876a"
+          },
+          "title": {
+            "color": "#718f9b",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#eaa549"
+          },
+          "variable": {
+            "color": "#968c83"
+          },
+          "variable.special": {
+            "color": "#d56462"
+          },
+          "variant": {
+            "color": "#eaa549"
+          }
+        },
+        "warning": "#eaa549",
+        "warning.background": "#3e2722",
+        "warning.border": "#eaa549"
+      },
+      "mode": "dark",
+      "name": "Belafonte Night"
+    }
+  ],
+  "url": "https://github.com/idleberg"
+}

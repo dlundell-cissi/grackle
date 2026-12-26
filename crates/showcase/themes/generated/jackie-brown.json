@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": "Unkulunkulu",
+  "name": "Jackie Brown",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#1a566c",
+        "accent.foreground": "#ffcc2f",
+        "accordion.background": "#2c1d16",
+        "background": "#2c1d16",
+        "base.blue": "#246eb2",
+        "base.blue.light": "#0000ff",
+        "base.cyan": "#00acee",
+        "base.cyan.light": "#00e5e5",
+        "base.green": "#2baf2b",
+        "base.green.light": "#86a93e",
+        "base.magenta": "#d05ec1",
+        "base.magenta.light": "#e500e5",
+        "base.red": "#ef5734",
+        "base.red.light": "#e50000",
+        "base.yellow": "#bebf00",
+        "base.yellow.light": "#e5e500",
+        "border": "#89795f",
+        "caret": "#23ff18",
+        "chart.1": "#3a7dba",
+        "chart.2": "#d05ec1",
+        "chart.3": "#00acee",
+        "chart.4": "#2baf2b",
+        "chart.5": "#bebf00",
+        "chart.bearish": "#f17052",
+        "chart.bullish": "#2baf2b",
+        "chart.grid": "#89795f",
+        "danger.active.background": "#f48d75",
+        "danger.background": "#f17052",
+        "danger.foreground": "#2c1d16",
+        "danger.hover.background": "#dd684c",
+        "description_list.label.background": "#3b2918",
+        "description_list.label.foreground": "#b89127",
+        "drag.border": "#00acee",
+        "drop_target.background": "#00acee33",
+        "foreground": "#ffcc2f",
+        "group_box.background": "#3b2918",
+        "group_box.foreground": "#ffcc2f",
+        "group_box.title.foreground": "#b89127",
+        "info.active.background": "#85aed4",
+        "info.background": "#669ac9",
+        "info.foreground": "#2c1d16",
+        "info.hover.background": "#608eb7",
+        "input.border": "#89795f",
+        "link": "#00acee",
+        "link.active": "#00acee",
+        "link.hover": "#00acee",
+        "list.active.background": "#00acee33",
+        "list.active.border": "#00acee",
+        "list.background": "#2c1d16",
+        "list.even.background": "#322217",
+        "list.head.background": "#3b2918",
+        "list.highlight.foreground": "#00acee",
+        "list.hover.background": "#3d2b18",
+        "muted.background": "#3b2918",
+        "muted.foreground": "#b89127",
+        "overlay": "#00000066",
+        "popover.background": "#3b2918",
+        "popover.foreground": "#ffcc2f",
+        "primary.active.background": "#33bdf1",
+        "primary.background": "#00acee",
+        "primary.foreground": "#2c1d16",
+        "primary.hover.background": "#049ed8",
+        "progress.bar.background": "#00acee",
+        "ring": "#00acee",
+        "scrollbar.background": "#2c1d16",
+        "scrollbar.thumb.background": "#89795f",
+        "scrollbar.thumb.hover.background": "#b89127",
+        "secondary.active.background": "#6c521d",
+        "secondary.background": "#473319",
+        "secondary.foreground": "#ffcc2f",
+        "secondary.hover.background": "#59421b",
+        "selection.background": "#1a566c",
+        "sidebar.accent.background": "#1a566c",
+        "sidebar.accent.foreground": "#ffcc2f",
+        "sidebar.background": "#3b2918",
+        "sidebar.border": "#89795f",
+        "sidebar.foreground": "#ffcc2f",
+        "sidebar.primary.background": "#00acee",
+        "sidebar.primary.foreground": "#2c1d16",
+        "skeleton.background": "#473319",
+        "slider.background": "#00acee",
+        "slider.thumb.background": "#2c1d16",
+        "success.active.background": "#55bf55",
+        "success.background": "#2baf2b",
+        "success.foreground": "#2c1d16",
+        "success.hover.background": "#2ba029",
+        "switch.background": "#89795f",
+        "switch.thumb.background": "#2c1d16",
+        "tab.active.background": "#2c1d16",
+        "tab.active.foreground": "#ffcc2f",
+        "tab.background": "#3b2918",
+        "tab.foreground": "#b89127",
+        "tab_bar.background": "#3b2918",
+        "tab_bar.segmented.background": "#3b2918",
+        "table.active.background": "#00acee33",
+        "table.active.border": "#00acee",
+        "table.background": "#2c1d16",
+        "table.even.background": "#322217",
+        "table.foot.background": "#3b2918",
+        "table.foot.foreground": "#b89127",
+        "table.head.background": "#3b2918",
+        "table.head.foreground": "#b89127",
+        "table.hover.background": "#3d2b18",
+        "table.row.border": "#89795f",
+        "title_bar.background": "#3b2918",
+        "title_bar.border": "#89795f",
+        "warning.active.background": "#a19f04",
+        "warning.background": "#bebf00",
+        "warning.foreground": "#2c1d16",
+        "warning.hover.background": "#afaf02",
+        "window.border": "#89795f"
+      },
+      "highlight": {
+        "editor.active_line.background": "#3b2918",
+        "editor.active_line_number": "#ffcc2f",
+        "editor.background": "#2c1d16",
+        "editor.foreground": "#ffcc2f",
+        "editor.line_number": "#b89127",
+        "error": "#f17052",
+        "error.background": "#4a291f",
+        "error.border": "#f17052",
+        "hint": "#b89127",
+        "hint.background": "#412e19",
+        "hint.border": "#b89127",
+        "info": "#669ac9",
+        "info.background": "#353031",
+        "info.border": "#669ac9",
+        "success": "#2baf2b",
+        "success.background": "#2c3319",
+        "success.border": "#2baf2b",
+        "syntax": {
+          "attribute": {
+            "color": "#bebf00"
+          },
+          "boolean": {
+            "color": "#e5e500"
+          },
+          "comment": {
+            "color": "#b89127",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#b89127",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#e5e500"
+          },
+          "constructor": {
+            "color": "#bebf00"
+          },
+          "embedded": {
+            "color": "#ffcc2f"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#bebf00"
+          },
+          "function": {
+            "color": "#669ac9"
+          },
+          "hint": {
+            "color": "#b89127"
+          },
+          "keyword": {
+            "color": "#d56ec7"
+          },
+          "label": {
+            "color": "#bebf00"
+          },
+          "link_text": {
+            "color": "#669ac9"
+          },
+          "link_uri": {
+            "color": "#00acee",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#e5e500"
+          },
+          "operator": {
+            "color": "#00acee"
+          },
+          "predictive": {
+            "color": "#b89127"
+          },
+          "preproc": {
+            "color": "#d56ec7"
+          },
+          "primary": {
+            "color": "#669ac9"
+          },
+          "property": {
+            "color": "#ffcc2f"
+          },
+          "punctuation": {
+            "color": "#b89127"
+          },
+          "punctuation.bracket": {
+            "color": "#b89127"
+          },
+          "punctuation.delimiter": {
+            "color": "#b89127"
+          },
+          "punctuation.list_marker": {
+            "color": "#b89127"
+          },
+          "punctuation.special": {
+            "color": "#00acee"
+          },
+          "string": {
+            "color": "#2baf2b"
+          },
+          "string.escape": {
+            "color": "#00acee"
+          },
+          "string.regex": {
+            "color": "#00acee"
+          },
+          "string.special": {
+            "color": "#00acee"
+          },
+          "string.special.symbol": {
+            "color": "#00acee"
+          },
+          "tag": {
+            "color": "#f17052"
+          },
+          "tag.doctype": {
+            "color": "#d56ec7"
+          },
+          "text.literal": {
+            "color": "#2baf2b"
+          },
+          "title": {
+            "color": "#669ac9",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#bebf00"
+          },
+          "variable": {
+            "color": "#ffcc2f"
+          },
+          "variable.special": {
+            "color": "#f17052"
+          },
+          "variant": {
+            "color": "#e5e500"
+          }
+        },
+        "warning": "#bebf00",
+        "warning.background": "#423513",
+        "warning.border": "#bebf00"
+      },
+      "mode": "dark",
+      "name": "Jackie Brown"
+    }
+  ],
+  "url": "https://github.com/Unkulunkulu"
+}

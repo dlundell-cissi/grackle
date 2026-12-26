@@ -13,6 +13,7 @@ The names come from voidtools' [INI page](https://www.voidtools.com/support/ever
 | [Font](#font) | `font` | `font` | the desktop's | `config.toml`, Alt+F |
 | [Font size](#font-size) | `font_size`, in pixels | `font_size`, in points | the desktop's | `config.toml`, Alt+F |
 | [High contrast](#high-contrast) | none | `high_contrast` | the desktop's | `config.toml`, Alt+H |
+| [Correct colours](#correct-colours) | none | `correct_colors` | `false` | `config.toml`, Alt+P |
 | [Open with a single click](#open-with-a-single-click) | `single_click_open` | `single_click_open` | `0` | only in the code |
 | [Folders first](#folders-first) | `folders_first` | `folders_first` | `0` | only in the code |
 | [Natural sort](#natural-sort) | none | `natural_sort` | `true` | only in the code |
@@ -28,7 +29,7 @@ The names come from voidtools' [INI page](https://www.voidtools.com/support/ever
 
 ### Theme
 
-The colours of the window. `"System"` has the desktop's colours and changes with them. Any other value is the name of a theme in the Alt+T list, such as `"Dracula"`, also one of your own in `~/.local/share/plumage/themes/`. A name that isn't there means System.
+The colours of the window. `"System"` has the desktop's colours and changes with them. Any other value is the name of a theme in the Alt+T list, such as `"Dracula"`. A name that isn't there means System.
 
 Everything's `theme` is a number: 0 the system's, 1 light, 2 dark. The name fits, but Grackle needs the names of its themes as values.
 
@@ -53,6 +54,12 @@ Everything counts in pixels, Grackle in points like GNOME and KDE. 1 point is 96
 ### High contrast
 
 Makes text, lines, icons and the selection stronger, in every theme. `true` is on and `false` is off. Without it, Grackle does what the desktop asks for, and it is off if the desktop has no such setting.
+
+Everything has no name for it.
+
+### Correct colours
+
+With `false`, a theme's colours are as in its file. With `true`, they are changed where they would be hard to see. Alt+P switches it for all windows. It makes no difference to System or with high contrast.
 
 Everything has no name for it.
 
@@ -122,6 +129,6 @@ The closest name in Everything is `esc_action`, which says what Esc does: 0 noth
 ## Decided
 
 1. **Everything's name wins where it means the same**, so the search history is `search_history_enabled`. `esc_closes` keeps its own name, because the values of `esc_action` mean something else.
-2. **`icon_theme`, `high_contrast` and `natural_sort` keep their names**, since Everything has none for them.
+2. **`icon_theme`, `high_contrast`, `correct_colors` and `natural_sort` keep their names**, since Everything has none for them.
 3. **All preferences belong in `config.toml`**, also the themes.
 4. **On and off are `true` and `false`**, as is usual in TOML, and not 1 and 0 as in Everything.

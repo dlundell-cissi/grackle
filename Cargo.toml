@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/grackle", "crates/grackle-cli", "crates/grackle-index", "crates/grackle-indexd", "crates/plumage"]
+members = ["crates/grackle", "crates/grackle-cli", "crates/grackle-index", "crates/grackle-indexd", "crates/showcase", "crates/showcase/core", "crates/showcase/xtask"]
 
 [workspace.package]
 version = "0.1.0"

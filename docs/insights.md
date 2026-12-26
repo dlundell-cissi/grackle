@@ -51,11 +51,18 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 
 - **On every background either black or white has a contrast of 4.58 or more.** The two meet at a luminance of 0.179, so that is where dark ends and light begins. A limit of 0.5 would put black text's backgrounds among the dark ones.
 - **Gogh's `variant` isn't always right.** Jup, Nep and Sat call themselves dark, but black can be read better on their grey.
-- **On a background of middle brightness there is no room for a lighter and a darker shade.** A bar or a selection that is moved towards the text's colour, as usual, can take away the contrast. Then it has to go the other way (`derive.rs` in plumage).
+- **On a background of middle brightness there is no room for a lighter and a darker shade.** A bar or a selection that is moved towards the text's colour, as usual, can take away the contrast. Then it has to go the other way (`derive.rs` in showcase).
 - **The sixteen colours don't always mean what they are called.** In themes such as Mono Amber all are the same, and in others blue is grey.
 - **Text with little contrast leaves no room for a dimmed one.** About 30 of the themes have text just above 4.5, so that dimmed text with 4.5 looks the same. Where the two must be told apart, as for "Search..." in the empty entry, the dimmed one has to go below 4.5 (`hint_text` in `theme.rs`).
 - **Move a colour towards the text to make it stronger, not towards white or black**, unless it is the text itself. Otherwise it loses the theme's hue.
-- **gpui-kit's structs for a theme have private fields**, those of the base colours. They can only be set through its JSON format, so plumage builds a JSON value.
+- **gpui-kit's structs for a theme have private fields**, those of the base colours. They can only be set through its JSON format, which is what showcase's files have.
+- **gpui-kit's schema for themes isn't complete.** It lacks the keys `button.*` and `status_bar.*`, which gpui-kit reads, has `accordion.hover.background`, which it doesn't read, and doesn't refuse unknown keys. gpui-kit itself ignores those without a word.
+- **gpui-kit shows at most 20% of `list.active.background` and `table.active.background`**, whatever opacity a theme gives them. What can be read on a selected row has to be measured with that.
+- **A colour that went through GPUI's `Hsla` isn't quite the same any more.** That can push a contrast of 4.50 below the limit. Rounded to 8 bits for each channel it is the one from the file again.
+- **gpui-kit 1.1 uses `base.*.light` only in its colour picker**, as swatches beside the normal colours. "Light" means lighter there, also in light themes: its own go up by about 0.17 in OKLCH's lightness, and the dark ones by about 0.1.
+- **More lightness alone makes bright colours white.** sRGB has little chroma for a bright green or yellow that is made still lighter, so `light()` in showcase takes a smaller step for those.
+- **The code that generates files mustn't need a crate whose build checks them.** Otherwise one bad file stops the generator that could replace it. That is why `xtask` uses `showcase-core` and not `showcase`.
+- **serde_json keeps the order of keys or sorts them, depending on a feature that any crate in the build can turn on.** A generator that has to write the same bytes each time sorts them itself.
 
 ## Links
 

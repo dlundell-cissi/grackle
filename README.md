@@ -29,6 +29,7 @@ In both:
 | Alt+I | chooses an [icon theme](#icons) |
 | Alt+F | chooses a [font](#font) and its size |
 | Alt+H | chooses [high contrast](#high-contrast): as the desktop, on or off |
+| Alt+P | [corrects a theme's colours](#themes) where they are hard to see, or no longer |
 | Alt+C | [matches case](#match-case-and-regex), or no longer |
 | Alt+R | [searches with regular expressions](#match-case-and-regex), or no longer |
 | Alt+D | [tells `é` from `e`](#diacritics), or no longer |
@@ -106,11 +107,11 @@ Folders come before files when the order is ascending, like in Everything. Sorte
 
 Grackle looks like the desktop. That is the theme System: on KDE it has the colour scheme, and on GNOME the light or dark colours of GNOME's own programs with the accent colour. Where the desktop has the settings of neither, it has the colours of [gpui-kit](https://github.com/longbridge/gpui-kit), the library that draws the window. The list says which one it is. Alt+T shows a list with others. Each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
 
-The others are terminal themes from [Gogh](https://github.com/Gogh-Co/Gogh). [plumage](crates/plumage/README.md) makes the colours of a window from them, and makes those stronger that would be hard to see. The font is chosen on its own, see below.
-
-You can add your own: put a file in Gogh's format, ending in `.yml`, into `~/.local/share/plumage/themes/`. One with the name of a theme in the list replaces it. The folder is read when Grackle starts, and a file that can't be read is named in the terminal.
+Monokai Cissi is made by hand. The others are terminal themes from [Gogh](https://github.com/Gogh-Co/Gogh). [showcase](crates/showcase/README.md) makes the colours of a window from them, and makes those stronger that would be hard to see. All of them are built into Grackle; [crates/showcase/themes/README.md](crates/showcase/themes/README.md) says how to change or add one. The font is chosen on its own, see below.
 
 The choice is `theme = "Dracula"`, for example, in the same [settings file](#font) as the font. Without it, or if there is no theme with that name, it is System.
+
+A theme's colours are shown exactly as they are in its file. Alt+P corrects those that are hard to see, in all windows: text, dimmed text and highlighted letters get more contrast, a selection that is nearly the background gets stronger, and so do icons. Alt+P again turns that off. It is remembered as `correct_colors = true` in the settings file. System and high contrast are always corrected. Shades that a theme has no colour for here, such as the row under the pointer, are always mixed from its other colours.
 
 The title bar follows the theme only where Grackle draws it itself, as on GNOME.
 
@@ -232,7 +233,7 @@ scripts/build-arch-package.sh
 | `packaging/` | what is installed beside the programs: the icon in all sizes, the menu entry, the daemon's systemd unit and excludes, and the licences of the libraries |
 | `packaging/arch/` | the Arch package |
 | `scripts/build-arch-package.sh` | builds the Arch package |
-| `crates/plumage/` | the themes, as a library of its own that other programs can use |
+| `crates/showcase/` | the themes, as a library of its own that other programs can use, and `cargo xtask themes`, which makes them from Gogh's |
 | `docs/protocol.md` | how a client talks to the daemon |
 | `docs/install.md` | how to install Grackle |
 | `docs/shortcuts.md` | the keys, compared with Everything 1.5 |

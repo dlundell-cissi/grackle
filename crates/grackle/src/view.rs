@@ -91,6 +91,7 @@ actions!(
         ChooseIcons,
         ChooseFont,
         ChooseContrast,
+        ToggleCorrections,
         ToggleCase,
         ToggleRegex,
         ToggleDiacritics,
@@ -155,6 +156,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-i", ChooseIcons, c),
         KeyBinding::new("alt-f", ChooseFont, c),
         KeyBinding::new("alt-h", ChooseContrast, c),
+        KeyBinding::new("alt-p", ToggleCorrections, c),
         KeyBinding::new("alt-c", ToggleCase, c),
         KeyBinding::new("alt-r", ToggleRegex, c),
         KeyBinding::new("alt-d", ToggleDiacritics, c),
@@ -2362,6 +2364,13 @@ impl SearchView {
             .child(parts)
     }
 
+    /// In every window, because the theme is the same in all of them.
+    fn toggle_corrections(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let correct = !theme::corrects_colors(cx);
+        theme::correct_colors(correct, cx);
+        cx.global_mut::<Settings>().set_correct_colors(correct);
+    }
+
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.clear(window, cx));
         self.focus_handle(cx).focus(window, cx);
@@ -2461,6 +2470,7 @@ impl Render for SearchView {
             .on_action(|_: &ChooseIcons, window, cx| picker::icons(window, cx))
             .on_action(|_: &ChooseFont, window, cx| font_picker::open(window, cx))
             .on_action(|_: &ChooseContrast, window, cx| picker::high_contrast(window, cx))
+            .on_action(cx.listener(|this, _: &ToggleCorrections, w, cx| this.toggle_corrections(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleCase, w, cx| this.toggle_case(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleRegex, w, cx| this.toggle_regex(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleDiacritics, w, cx| this.toggle_diacritics(w, cx)))
@@ -3606,6 +3616,31 @@ mod tests {
         assert_eq!(after("alt-h home enter", cx), (false, true, None));
         cx.update(|_, cx| theme::apply(&theme::System::default(), cx));
         assert_eq!(after("alt-h", cx), (true, false, None));
+    }
+
+    #[gpui_kit::test]
+    fn switching_corrections(cx: &mut TestAppContext) {
+        let file = TempFile::new("corrections");
+        let config = file.0.with_file_name("config.toml");
+        set_up(file.store(), cx);
+        cx.update(|cx| cx.set_global(Settings::open(Some(config.clone()))));
+        let (view, cx) = open_view("few".into(), cx);
+        cx.simulate_resize(size(px(900.), px(600.)));
+        view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+        cx.run_until_parked();
+        // in the entry and in the results; what is shown is also saved
+        for (keys, on) in [("alt-p", true), ("alt-p", false), ("down down alt-p", true)] {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            let saved = Settings::open(Some(config.clone())).correct_colors;
+            assert_eq!((cx.update(|_, cx| theme::corrects_colors(cx)), saved), (on, on), "{keys}");
+            assert_eq!(std::fs::read_to_string(&config).unwrap().contains("correct_colors = true"), on);
+        }
+        view.read_with(cx, |v, cx| assert_eq!((v.input.read(cx).text(cx), v.cursor), ("few".into(), Some(1))));
+        // another theme, and the desktop, leave it as it is
+        cx.update(|_, cx| theme::choose("Dracula", cx));
+        cx.update(|_, cx| theme::apply(&theme::System::default(), cx));
+        assert!(cx.update(|_, cx| theme::corrects_colors(cx)));
     }
 
     #[gpui_kit::test]

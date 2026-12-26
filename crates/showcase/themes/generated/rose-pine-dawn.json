@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": "Rosé Pine",
+  "name": "Rose Pine Dawn",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#d5c9d5",
+        "accent.foreground": "#575279",
+        "accordion.background": "#faf4ed",
+        "background": "#faf4ed",
+        "base.blue": "#56949f",
+        "base.blue.light": "#8bcad5",
+        "base.cyan": "#d7827e",
+        "base.cyan.light": "#ffc1bd",
+        "base.green": "#286983",
+        "base.green.light": "#5d9cb8",
+        "base.magenta": "#907aa9",
+        "base.magenta.light": "#c5aee0",
+        "base.red": "#b4637a",
+        "base.red.light": "#ed97ae",
+        "base.yellow": "#ea9d34",
+        "base.yellow.light": "#ffdab0",
+        "border": "#827f80",
+        "caret": "#575279",
+        "chart.1": "#528d97",
+        "chart.2": "#907aa9",
+        "chart.3": "#b76f6b",
+        "chart.4": "#286983",
+        "chart.5": "#b07627",
+        "chart.bearish": "#995468",
+        "chart.bullish": "#286983",
+        "chart.grid": "#827f80",
+        "danger.active.background": "#7a4353",
+        "danger.background": "#995468",
+        "danger.foreground": "#faf4ed",
+        "danger.hover.background": "#8a4c5e",
+        "description_list.label.background": "#efe9e5",
+        "description_list.label.foreground": "#6b6687",
+        "drag.border": "#907aa9",
+        "drop_target.background": "#907aa933",
+        "foreground": "#575279",
+        "group_box.background": "#efe9e5",
+        "group_box.foreground": "#575279",
+        "group_box.title.foreground": "#6b6687",
+        "info.active.background": "#34595f",
+        "info.background": "#416f77",
+        "info.foreground": "#faf4ed",
+        "info.hover.background": "#3b646b",
+        "input.border": "#827f80",
+        "link": "#6e628c",
+        "link.active": "#6e628c",
+        "link.hover": "#6e628c",
+        "list.active.background": "#907aa933",
+        "list.active.border": "#907aa9",
+        "list.background": "#faf4ed",
+        "list.even.background": "#f5efea",
+        "list.head.background": "#efe9e5",
+        "list.highlight.foreground": "#655c85",
+        "list.hover.background": "#ede7e4",
+        "muted.background": "#efe9e5",
+        "muted.foreground": "#6b6687",
+        "overlay": "#00000066",
+        "popover.background": "#efe9e5",
+        "popover.foreground": "#575279",
+        "primary.active.background": "#a695ba",
+        "primary.background": "#907aa9",
+        "primary.foreground": "#000000",
+        "primary.hover.background": "#826e98",
+        "progress.bar.background": "#907aa9",
+        "ring": "#907aa9",
+        "scrollbar.background": "#faf4ed",
+        "scrollbar.thumb.background": "#827f80",
+        "scrollbar.thumb.hover.background": "#6b6687",
+        "secondary.active.background": "#ebe6e5",
+        "secondary.background": "#e6e0df",
+        "secondary.foreground": "#575279",
+        "secondary.hover.background": "#d8d2d5",
+        "selection.background": "#d5c9d5",
+        "sidebar.accent.background": "#d5c9d5",
+        "sidebar.accent.foreground": "#575279",
+        "sidebar.background": "#efe9e5",
+        "sidebar.border": "#827f80",
+        "sidebar.foreground": "#575279",
+        "sidebar.primary.background": "#907aa9",
+        "sidebar.primary.foreground": "#000000",
+        "skeleton.background": "#e6e0df",
+        "slider.background": "#907aa9",
+        "slider.thumb.background": "#000000",
+        "success.active.background": "#205469",
+        "success.background": "#286983",
+        "success.foreground": "#faf4ed",
+        "success.hover.background": "#3d778e",
+        "switch.background": "#827f80",
+        "switch.thumb.background": "#faf4ed",
+        "tab.active.background": "#faf4ed",
+        "tab.active.foreground": "#575279",
+        "tab.background": "#efe9e5",
+        "tab.foreground": "#6b6687",
+        "tab_bar.background": "#efe9e5",
+        "tab_bar.segmented.background": "#efe9e5",
+        "table.active.background": "#907aa933",
+        "table.active.border": "#907aa9",
+        "table.background": "#faf4ed",
+        "table.even.background": "#f5efea",
+        "table.foot.background": "#efe9e5",
+        "table.foot.foreground": "#6b6687",
+        "table.head.background": "#efe9e5",
+        "table.head.foreground": "#6b6687",
+        "table.hover.background": "#ede7e4",
+        "table.row.border": "#827f80",
+        "title_bar.background": "#efe9e5",
+        "title_bar.border": "#827f80",
+        "warning.active.background": "#704b19",
+        "warning.background": "#8c5e1f",
+        "warning.foreground": "#faf4ed",
+        "warning.hover.background": "#7e551c",
+        "window.border": "#827f80"
+      },
+      "highlight": {
+        "editor.active_line.background": "#efe9e5",
+        "editor.active_line_number": "#575279",
+        "editor.background": "#faf4ed",
+        "editor.foreground": "#575279",
+        "editor.line_number": "#6b6687",
+        "error": "#995468",
+        "error.background": "#ebdcd9",
+        "error.border": "#995468",
+        "hint": "#6b6687",
+        "hint.background": "#e5dfde",
+        "hint.border": "#6b6687",
+        "info": "#416f77",
+        "info.background": "#dee0db",
+        "info.border": "#416f77",
+        "success": "#286983",
+        "success.background": "#dbdfdd",
+        "success.border": "#286983",
+        "syntax": {
+          "attribute": {
+            "color": "#8c5e1f"
+          },
+          "boolean": {
+            "color": "#8c5e1f"
+          },
+          "comment": {
+            "color": "#6b6687",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#6b6687",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#8c5e1f"
+          },
+          "constructor": {
+            "color": "#8c5e1f"
+          },
+          "embedded": {
+            "color": "#575279"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#8c5e1f"
+          },
+          "function": {
+            "color": "#416f77"
+          },
+          "hint": {
+            "color": "#6b6687"
+          },
+          "keyword": {
+            "color": "#736287"
+          },
+          "label": {
+            "color": "#8c5e1f"
+          },
+          "link_text": {
+            "color": "#416f77"
+          },
+          "link_uri": {
+            "color": "#8c5552",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#8c5e1f"
+          },
+          "operator": {
+            "color": "#8c5552"
+          },
+          "predictive": {
+            "color": "#6b6687"
+          },
+          "preproc": {
+            "color": "#736287"
+          },
+          "primary": {
+            "color": "#416f77"
+          },
+          "property": {
+            "color": "#575279"
+          },
+          "punctuation": {
+            "color": "#6b6687"
+          },
+          "punctuation.bracket": {
+            "color": "#6b6687"
+          },
+          "punctuation.delimiter": {
+            "color": "#6b6687"
+          },
+          "punctuation.list_marker": {
+            "color": "#6b6687"
+          },
+          "punctuation.special": {
+            "color": "#8c5552"
+          },
+          "string": {
+            "color": "#286983"
+          },
+          "string.escape": {
+            "color": "#8c5552"
+          },
+          "string.regex": {
+            "color": "#8c5552"
+          },
+          "string.special": {
+            "color": "#8c5552"
+          },
+          "string.special.symbol": {
+            "color": "#8c5552"
+          },
+          "tag": {
+            "color": "#995468"
+          },
+          "tag.doctype": {
+            "color": "#736287"
+          },
+          "text.literal": {
+            "color": "#286983"
+          },
+          "title": {
+            "color": "#416f77",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#8c5e1f"
+          },
+          "variable": {
+            "color": "#575279"
+          },
+          "variable.special": {
+            "color": "#995468"
+          },
+          "variant": {
+            "color": "#8c5e1f"
+          }
+        },
+        "warning": "#8c5e1f",
+        "warning.background": "#eadece",
+        "warning.border": "#8c5e1f"
+      },
+      "mode": "light",
+      "name": "Rose Pine Dawn"
+    }
+  ],
+  "url": "https://github.com/orgs/rose-pine/people"
+}

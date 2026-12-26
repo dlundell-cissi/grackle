@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": null,
+  "name": "Solarized Osaka Day",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#f7d8d2",
+        "accent.foreground": "#4f6368",
+        "accordion.background": "#fdf5e0",
+        "background": "#fdf5e0",
+        "base.blue": "#268bd2",
+        "base.blue.light": "#839496",
+        "base.cyan": "#2aa198",
+        "base.cyan.light": "#93a1a1",
+        "base.green": "#859900",
+        "base.green.light": "#586e75",
+        "base.magenta": "#d33682",
+        "base.magenta.light": "#6c71c4",
+        "base.red": "#dc322f",
+        "base.red.light": "#cb4b16",
+        "base.yellow": "#b58900",
+        "base.yellow.light": "#657b83",
+        "border": "#838278",
+        "caret": "#586e74",
+        "chart.1": "#268bd2",
+        "chart.2": "#d33682",
+        "chart.3": "#269189",
+        "chart.4": "#788a00",
+        "chart.5": "#a37b00",
+        "chart.bearish": "#c62d2a",
+        "chart.bullish": "#586e75",
+        "chart.grid": "#838278",
+        "danger.active.background": "#9e2422",
+        "danger.background": "#c62d2a",
+        "danger.foreground": "#fdf5e0",
+        "danger.hover.background": "#b22926",
+        "description_list.label.background": "#f1ecd8",
+        "description_list.label.foreground": "#5a6c6f",
+        "drag.border": "#d33682",
+        "drop_target.background": "#d3368233",
+        "foreground": "#4f6368",
+        "group_box.background": "#f1ecd8",
+        "group_box.foreground": "#4f6368",
+        "group_box.title.foreground": "#5a6c6f",
+        "info.active.background": "#185986",
+        "info.background": "#1e6fa8",
+        "info.foreground": "#fdf5e0",
+        "info.hover.background": "#1b6497",
+        "input.border": "#838278",
+        "link": "#ab447a",
+        "link.active": "#ab447a",
+        "link.hover": "#ab447a",
+        "list.active.background": "#d336822f",
+        "list.active.border": "#d33682",
+        "list.background": "#fdf5e0",
+        "list.even.background": "#f8f1dc",
+        "list.head.background": "#f1ecd8",
+        "list.highlight.foreground": "#70586f",
+        "list.hover.background": "#efe9d6",
+        "muted.background": "#f1ecd8",
+        "muted.foreground": "#5a6c6f",
+        "overlay": "#00000066",
+        "popover.background": "#f1ecd8",
+        "popover.foreground": "#4f6368",
+        "primary.active.background": "#dc5e9b",
+        "primary.background": "#d33682",
+        "primary.foreground": "#000000",
+        "primary.hover.background": "#d74a8f",
+        "progress.bar.background": "#d33682",
+        "ring": "#d33682",
+        "scrollbar.background": "#fdf5e0",
+        "scrollbar.thumb.background": "#838278",
+        "scrollbar.thumb.hover.background": "#5a6c6f",
+        "secondary.active.background": "#ece9da",
+        "secondary.background": "#e7e4d1",
+        "secondary.foreground": "#4f6368",
+        "secondary.hover.background": "#e9e7d6",
+        "selection.background": "#f7d8d2",
+        "sidebar.accent.background": "#f7d8d2",
+        "sidebar.accent.foreground": "#4f6368",
+        "sidebar.background": "#f1ecd8",
+        "sidebar.border": "#838278",
+        "sidebar.foreground": "#4f6368",
+        "sidebar.primary.background": "#d33682",
+        "sidebar.primary.foreground": "#000000",
+        "skeleton.background": "#e7e4d1",
+        "slider.background": "#d33682",
+        "slider.thumb.background": "#000000",
+        "success.active.background": "#46585e",
+        "success.background": "#586e75",
+        "success.foreground": "#fdf5e0",
+        "success.hover.background": "#4f6369",
+        "switch.background": "#838278",
+        "switch.thumb.background": "#fdf5e0",
+        "tab.active.background": "#fdf5e0",
+        "tab.active.foreground": "#4f6368",
+        "tab.background": "#f1ecd8",
+        "tab.foreground": "#5a6c6f",
+        "tab_bar.background": "#f1ecd8",
+        "tab_bar.segmented.background": "#f1ecd8",
+        "table.active.background": "#d336822f",
+        "table.active.border": "#d33682",
+        "table.background": "#fdf5e0",
+        "table.even.background": "#f8f1dc",
+        "table.foot.background": "#f1ecd8",
+        "table.foot.foreground": "#5a6c6f",
+        "table.head.background": "#f1ecd8",
+        "table.head.foreground": "#5a6c6f",
+        "table.hover.background": "#efe9d6",
+        "table.row.border": "#838278",
+        "title_bar.background": "#f1ecd8",
+        "title_bar.border": "#838278",
+        "warning.active.background": "#664d00",
+        "warning.background": "#7f6000",
+        "warning.foreground": "#fdf5e0",
+        "warning.hover.background": "#725600",
+        "window.border": "#838278"
+      },
+      "highlight": {
+        "editor.active_line.background": "#f1ecd8",
+        "editor.active_line_number": "#4f6368",
+        "editor.background": "#fdf5e0",
+        "editor.foreground": "#4f6368",
+        "editor.line_number": "#5a6c6f",
+        "error": "#c62d2a",
+        "error.background": "#f5d7c5",
+        "error.border": "#c62d2a",
+        "hint": "#5a6c6f",
+        "hint.background": "#e5e0cf",
+        "hint.border": "#5a6c6f",
+        "info": "#1e6fa8",
+        "info.background": "#dce1d8",
+        "info.border": "#1e6fa8",
+        "success": "#586e75",
+        "success.background": "#e4e1d0",
+        "success.border": "#586e75",
+        "syntax": {
+          "attribute": {
+            "color": "#7f6000"
+          },
+          "boolean": {
+            "color": "#56696f"
+          },
+          "comment": {
+            "color": "#5a6c6f",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#5a6c6f",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#56696f"
+          },
+          "constructor": {
+            "color": "#7f6000"
+          },
+          "embedded": {
+            "color": "#4f6368"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#7f6000"
+          },
+          "function": {
+            "color": "#1e6fa8"
+          },
+          "hint": {
+            "color": "#5a6c6f"
+          },
+          "keyword": {
+            "color": "#be3175"
+          },
+          "label": {
+            "color": "#7f6000"
+          },
+          "link_text": {
+            "color": "#1e6fa8"
+          },
+          "link_uri": {
+            "color": "#1d716a",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#56696f"
+          },
+          "operator": {
+            "color": "#1d716a"
+          },
+          "predictive": {
+            "color": "#5a6c6f"
+          },
+          "preproc": {
+            "color": "#be3175"
+          },
+          "primary": {
+            "color": "#1e6fa8"
+          },
+          "property": {
+            "color": "#4f6368"
+          },
+          "punctuation": {
+            "color": "#5a6c6f"
+          },
+          "punctuation.bracket": {
+            "color": "#5a6c6f"
+          },
+          "punctuation.delimiter": {
+            "color": "#5a6c6f"
+          },
+          "punctuation.list_marker": {
+            "color": "#5a6c6f"
+          },
+          "punctuation.special": {
+            "color": "#1d716a"
+          },
+          "string": {
+            "color": "#5d6b00"
+          },
+          "string.escape": {
+            "color": "#1d716a"
+          },
+          "string.regex": {
+            "color": "#1d716a"
+          },
+          "string.special": {
+            "color": "#1d716a"
+          },
+          "string.special.symbol": {
+            "color": "#1d716a"
+          },
+          "tag": {
+            "color": "#c62d2a"
+          },
+          "tag.doctype": {
+            "color": "#be3175"
+          },
+          "text.literal": {
+            "color": "#5d6b00"
+          },
+          "title": {
+            "color": "#1e6fa8",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#7f6000"
+          },
+          "variable": {
+            "color": "#4f6368"
+          },
+          "variable.special": {
+            "color": "#c62d2a"
+          },
+          "variant": {
+            "color": "#56696f"
+          }
+        },
+        "warning": "#7f6000",
+        "warning.background": "#eadfbe",
+        "warning.border": "#7f6000"
+      },
+      "mode": "light",
+      "name": "Solarized Osaka Day"
+    }
+  ],
+  "url": null
+}

@@ -82,9 +82,9 @@ fn main() {
         let settings = cx.global::<settings::Settings>();
         let icon_theme = settings.icon_theme.clone().unwrap_or(icons::BUILT_IN.into());
         let chosen = settings.theme.clone().unwrap_or(theme::SYSTEM.into());
-        let (font, high_contrast) = (settings.font.clone(), settings.high_contrast);
+        let (font, high_contrast, correct) = (settings.font.clone(), settings.high_contrast, settings.correct_colors);
         icons::choose(&icon_theme, cx);
-        let theme = theme::follow_system(&chosen, font, high_contrast, cx);
+        let theme = theme::follow_system(&chosen, font, high_contrast, correct, cx);
         cx.spawn(async move |cx| {
             theme.await;
             let opened = cx.update(|cx| open_window(query, true, cx));

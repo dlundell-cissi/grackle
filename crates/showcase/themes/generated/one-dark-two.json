@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": "beatreichenbach",
+  "name": "One Dark Two",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#41607b",
+        "accent.foreground": "#e6e6e6",
+        "accordion.background": "#21252b",
+        "background": "#21252b",
+        "base.blue": "#71b9f4",
+        "base.blue.light": "#8dc7f6",
+        "base.cyan": "#62bac6",
+        "base.cyan.light": "#83dae7",
+        "base.green": "#98c379",
+        "base.green.light": "#b7e498",
+        "base.magenta": "#c88bda",
+        "base.magenta.light": "#d3a2e2",
+        "base.red": "#e27881",
+        "base.red.light": "#e68991",
+        "base.yellow": "#eac786",
+        "base.yellow.light": "#ffeac5",
+        "border": "#7f8285",
+        "caret": "#e6e6e6",
+        "chart.1": "#71b9f4",
+        "chart.2": "#c88bda",
+        "chart.3": "#62bac6",
+        "chart.4": "#98c379",
+        "chart.5": "#eac786",
+        "chart.bearish": "#e68991",
+        "chart.bullish": "#98c379",
+        "chart.grid": "#7f8285",
+        "danger.active.background": "#eba1a7",
+        "danger.background": "#e68991",
+        "danger.foreground": "#21252b",
+        "danger.hover.background": "#d27f87",
+        "description_list.label.background": "#2f3338",
+        "description_list.label.foreground": "#9b9d9f",
+        "drag.border": "#71b9f4",
+        "drop_target.background": "#71b9f433",
+        "foreground": "#e6e6e6",
+        "group_box.background": "#2f3338",
+        "group_box.foreground": "#e6e6e6",
+        "group_box.title.foreground": "#9b9d9f",
+        "info.active.background": "#619bcc",
+        "info.background": "#71b9f4",
+        "info.foreground": "#21252b",
+        "info.hover.background": "#69aae0",
+        "input.border": "#7f8285",
+        "link": "#71b9f4",
+        "link.active": "#71b9f4",
+        "link.hover": "#71b9f4",
+        "list.active.background": "#71b9f433",
+        "list.active.border": "#71b9f4",
+        "list.background": "#21252b",
+        "list.even.background": "#272b31",
+        "list.head.background": "#2f3338",
+        "list.highlight.foreground": "#71b9f4",
+        "list.hover.background": "#31343a",
+        "muted.background": "#2f3338",
+        "muted.foreground": "#9b9d9f",
+        "overlay": "#00000066",
+        "popover.background": "#2f3338",
+        "popover.foreground": "#e6e6e6",
+        "primary.active.background": "#619bcc",
+        "primary.background": "#71b9f4",
+        "primary.foreground": "#21252b",
+        "primary.hover.background": "#69aae0",
+        "progress.bar.background": "#71b9f4",
+        "ring": "#71b9f4",
+        "scrollbar.background": "#21252b",
+        "scrollbar.thumb.background": "#7f8285",
+        "scrollbar.thumb.hover.background": "#9b9d9f",
+        "secondary.active.background": "#5c6063",
+        "secondary.background": "#3a3e42",
+        "secondary.foreground": "#e6e6e6",
+        "secondary.hover.background": "#4b4f52",
+        "selection.background": "#41607b",
+        "sidebar.accent.background": "#41607b",
+        "sidebar.accent.foreground": "#e6e6e6",
+        "sidebar.background": "#2f3338",
+        "sidebar.border": "#7f8285",
+        "sidebar.foreground": "#e6e6e6",
+        "sidebar.primary.background": "#71b9f4",
+        "sidebar.primary.foreground": "#21252b",
+        "skeleton.background": "#3a3e42",
+        "slider.background": "#71b9f4",
+        "slider.thumb.background": "#21252b",
+        "success.active.background": "#80a369",
+        "success.background": "#98c379",
+        "success.foreground": "#21252b",
+        "success.hover.background": "#8cb371",
+        "switch.background": "#7f8285",
+        "switch.thumb.background": "#21252b",
+        "tab.active.background": "#21252b",
+        "tab.active.foreground": "#e6e6e6",
+        "tab.background": "#2f3338",
+        "tab.foreground": "#9b9d9f",
+        "tab_bar.background": "#2f3338",
+        "tab_bar.segmented.background": "#2f3338",
+        "table.active.background": "#71b9f433",
+        "table.active.border": "#71b9f4",
+        "table.background": "#21252b",
+        "table.even.background": "#272b31",
+        "table.foot.background": "#2f3338",
+        "table.foot.foreground": "#9b9d9f",
+        "table.head.background": "#2f3338",
+        "table.head.foreground": "#9b9d9f",
+        "table.hover.background": "#31343a",
+        "table.row.border": "#7f8285",
+        "title_bar.background": "#2f3338",
+        "title_bar.border": "#7f8285",
+        "warning.active.background": "#c2a774",
+        "warning.background": "#eac786",
+        "warning.foreground": "#21252b",
+        "warning.hover.background": "#d6b77d",
+        "window.border": "#7f8285"
+      },
+      "highlight": {
+        "editor.active_line.background": "#2f3338",
+        "editor.active_line_number": "#e6e6e6",
+        "editor.background": "#21252b",
+        "editor.foreground": "#e6e6e6",
+        "editor.line_number": "#9b9d9f",
+        "error": "#e68991",
+        "error.background": "#3f343a",
+        "error.border": "#e68991",
+        "hint": "#9b9d9f",
+        "hint.background": "#33373c",
+        "hint.border": "#9b9d9f",
+        "info": "#71b9f4",
+        "info.background": "#2d3b49",
+        "info.border": "#71b9f4",
+        "success": "#98c379",
+        "success.background": "#333d37",
+        "success.border": "#98c379",
+        "syntax": {
+          "attribute": {
+            "color": "#eac786"
+          },
+          "boolean": {
+            "color": "#edcf97"
+          },
+          "comment": {
+            "color": "#9b9d9f",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#9b9d9f",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#edcf97"
+          },
+          "constructor": {
+            "color": "#eac786"
+          },
+          "embedded": {
+            "color": "#e6e6e6"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#eac786"
+          },
+          "function": {
+            "color": "#71b9f4"
+          },
+          "hint": {
+            "color": "#9b9d9f"
+          },
+          "keyword": {
+            "color": "#c88bda"
+          },
+          "label": {
+            "color": "#eac786"
+          },
+          "link_text": {
+            "color": "#71b9f4"
+          },
+          "link_uri": {
+            "color": "#62bac6",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#edcf97"
+          },
+          "operator": {
+            "color": "#62bac6"
+          },
+          "predictive": {
+            "color": "#9b9d9f"
+          },
+          "preproc": {
+            "color": "#c88bda"
+          },
+          "primary": {
+            "color": "#71b9f4"
+          },
+          "property": {
+            "color": "#e6e6e6"
+          },
+          "punctuation": {
+            "color": "#9b9d9f"
+          },
+          "punctuation.bracket": {
+            "color": "#9b9d9f"
+          },
+          "punctuation.delimiter": {
+            "color": "#9b9d9f"
+          },
+          "punctuation.list_marker": {
+            "color": "#9b9d9f"
+          },
+          "punctuation.special": {
+            "color": "#62bac6"
+          },
+          "string": {
+            "color": "#98c379"
+          },
+          "string.escape": {
+            "color": "#62bac6"
+          },
+          "string.regex": {
+            "color": "#62bac6"
+          },
+          "string.special": {
+            "color": "#62bac6"
+          },
+          "string.special.symbol": {
+            "color": "#62bac6"
+          },
+          "tag": {
+            "color": "#e37f87"
+          },
+          "tag.doctype": {
+            "color": "#c88bda"
+          },
+          "text.literal": {
+            "color": "#98c379"
+          },
+          "title": {
+            "color": "#71b9f4",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#eac786"
+          },
+          "variable": {
+            "color": "#e6e6e6"
+          },
+          "variable.special": {
+            "color": "#e37f87"
+          },
+          "variant": {
+            "color": "#edcf97"
+          }
+        },
+        "warning": "#eac786",
+        "warning.background": "#3f3d39",
+        "warning.border": "#eac786"
+      },
+      "mode": "dark",
+      "name": "One Dark Two"
+    }
+  ],
+  "url": "https://github.com/beatreichenbach/one-dark-two"
+}

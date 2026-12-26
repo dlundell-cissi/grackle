@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": null,
+  "name": "Pro",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#004247",
+        "accent.foreground": "#f2f2f2",
+        "accordion.background": "#000000",
+        "background": "#000000",
+        "base.blue": "#2009db",
+        "base.blue.light": "#0000ff",
+        "base.cyan": "#00a6b2",
+        "base.cyan.light": "#00e5e5",
+        "base.green": "#00a600",
+        "base.green.light": "#00d900",
+        "base.magenta": "#b200b2",
+        "base.magenta.light": "#e500e5",
+        "base.red": "#990000",
+        "base.red.light": "#e50000",
+        "base.yellow": "#999900",
+        "base.yellow.light": "#e5e500",
+        "border": "#646464",
+        "caret": "#686868",
+        "chart.1": "#5847e4",
+        "chart.2": "#b200b2",
+        "chart.3": "#00a6b2",
+        "chart.4": "#00a600",
+        "chart.5": "#999900",
+        "chart.bearish": "#c26666",
+        "chart.bullish": "#00a600",
+        "chart.grid": "#646464",
+        "danger.active.background": "#ce8585",
+        "danger.background": "#c26666",
+        "danger.foreground": "#000000",
+        "danger.hover.background": "#af5c5c",
+        "description_list.label.background": "#111111",
+        "description_list.label.foreground": "#919191",
+        "drag.border": "#00a6b2",
+        "drop_target.background": "#00a6b233",
+        "foreground": "#f2f2f2",
+        "group_box.background": "#111111",
+        "group_box.foreground": "#f2f2f2",
+        "group_box.title.foreground": "#919191",
+        "info.active.background": "#9489ed",
+        "info.background": "#796be9",
+        "info.foreground": "#000000",
+        "info.hover.background": "#867aeb",
+        "input.border": "#646464",
+        "link": "#00a6b2",
+        "link.active": "#00a6b2",
+        "link.hover": "#00a6b2",
+        "list.active.background": "#00a6b233",
+        "list.active.border": "#00a6b2",
+        "list.background": "#000000",
+        "list.even.background": "#070707",
+        "list.head.background": "#111111",
+        "list.highlight.foreground": "#00a6b2",
+        "list.hover.background": "#131313",
+        "muted.background": "#111111",
+        "muted.foreground": "#919191",
+        "overlay": "#00000066",
+        "popover.background": "#111111",
+        "popover.foreground": "#f2f2f2",
+        "primary.active.background": "#00858e",
+        "primary.background": "#00a6b2",
+        "primary.foreground": "#000000",
+        "primary.hover.background": "#0095a0",
+        "progress.bar.background": "#00a6b2",
+        "ring": "#00a6b2",
+        "scrollbar.background": "#000000",
+        "scrollbar.thumb.background": "#646464",
+        "scrollbar.thumb.hover.background": "#919191",
+        "secondary.active.background": "#494949",
+        "secondary.background": "#1f1f1f",
+        "secondary.foreground": "#f2f2f2",
+        "secondary.hover.background": "#343434",
+        "selection.background": "#004247",
+        "sidebar.accent.background": "#004247",
+        "sidebar.accent.foreground": "#f2f2f2",
+        "sidebar.background": "#111111",
+        "sidebar.border": "#646464",
+        "sidebar.foreground": "#f2f2f2",
+        "sidebar.primary.background": "#00a6b2",
+        "sidebar.primary.foreground": "#000000",
+        "skeleton.background": "#1f1f1f",
+        "slider.background": "#00a6b2",
+        "slider.thumb.background": "#000000",
+        "success.active.background": "#33b833",
+        "success.background": "#00a600",
+        "success.foreground": "#000000",
+        "success.hover.background": "#009500",
+        "switch.background": "#646464",
+        "switch.thumb.background": "#000000",
+        "tab.active.background": "#000000",
+        "tab.active.foreground": "#f2f2f2",
+        "tab.background": "#111111",
+        "tab.foreground": "#919191",
+        "tab_bar.background": "#111111",
+        "tab_bar.segmented.background": "#111111",
+        "table.active.background": "#00a6b233",
+        "table.active.border": "#00a6b2",
+        "table.background": "#000000",
+        "table.even.background": "#070707",
+        "table.foot.background": "#111111",
+        "table.foot.foreground": "#919191",
+        "table.head.background": "#111111",
+        "table.head.foreground": "#919191",
+        "table.hover.background": "#131313",
+        "table.row.border": "#646464",
+        "title_bar.background": "#111111",
+        "title_bar.border": "#646464",
+        "warning.active.background": "#7a7a00",
+        "warning.background": "#999900",
+        "warning.foreground": "#000000",
+        "warning.hover.background": "#8a8a00",
+        "window.border": "#646464"
+      },
+      "highlight": {
+        "editor.active_line.background": "#111111",
+        "editor.active_line_number": "#f2f2f2",
+        "editor.background": "#000000",
+        "editor.foreground": "#f2f2f2",
+        "editor.line_number": "#919191",
+        "error": "#c26666",
+        "error.background": "#1d0f0f",
+        "error.border": "#c26666",
+        "hint": "#919191",
+        "hint.background": "#161616",
+        "hint.border": "#919191",
+        "info": "#796be9",
+        "info.background": "#121023",
+        "info.border": "#796be9",
+        "success": "#00a600",
+        "success.background": "#001900",
+        "success.border": "#00a600",
+        "syntax": {
+          "attribute": {
+            "color": "#999900"
+          },
+          "boolean": {
+            "color": "#e5e500"
+          },
+          "comment": {
+            "color": "#919191",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#919191",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#e5e500"
+          },
+          "constructor": {
+            "color": "#999900"
+          },
+          "embedded": {
+            "color": "#f2f2f2"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#999900"
+          },
+          "function": {
+            "color": "#796be9"
+          },
+          "hint": {
+            "color": "#919191"
+          },
+          "keyword": {
+            "color": "#c94dc9"
+          },
+          "label": {
+            "color": "#999900"
+          },
+          "link_text": {
+            "color": "#796be9"
+          },
+          "link_uri": {
+            "color": "#00a6b2",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#e5e500"
+          },
+          "operator": {
+            "color": "#00a6b2"
+          },
+          "predictive": {
+            "color": "#919191"
+          },
+          "preproc": {
+            "color": "#c94dc9"
+          },
+          "primary": {
+            "color": "#796be9"
+          },
+          "property": {
+            "color": "#f2f2f2"
+          },
+          "punctuation": {
+            "color": "#919191"
+          },
+          "punctuation.bracket": {
+            "color": "#919191"
+          },
+          "punctuation.delimiter": {
+            "color": "#919191"
+          },
+          "punctuation.list_marker": {
+            "color": "#919191"
+          },
+          "punctuation.special": {
+            "color": "#00a6b2"
+          },
+          "string": {
+            "color": "#00a600"
+          },
+          "string.escape": {
+            "color": "#00a6b2"
+          },
+          "string.regex": {
+            "color": "#00a6b2"
+          },
+          "string.special": {
+            "color": "#00a6b2"
+          },
+          "string.special.symbol": {
+            "color": "#00a6b2"
+          },
+          "tag": {
+            "color": "#c26666"
+          },
+          "tag.doctype": {
+            "color": "#c94dc9"
+          },
+          "text.literal": {
+            "color": "#00a600"
+          },
+          "title": {
+            "color": "#796be9",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#999900"
+          },
+          "variable": {
+            "color": "#f2f2f2"
+          },
+          "variable.special": {
+            "color": "#c26666"
+          },
+          "variant": {
+            "color": "#e5e500"
+          }
+        },
+        "warning": "#999900",
+        "warning.background": "#171700",
+        "warning.border": "#999900"
+      },
+      "mode": "dark",
+      "name": "Pro"
+    }
+  ],
+  "url": null
+}

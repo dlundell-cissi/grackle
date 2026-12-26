@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": "folke",
+  "name": "TokyoNight Moon",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#405d71",
+        "accent.foreground": "#c8d3f5",
+        "accordion.background": "#222436",
+        "background": "#222436",
+        "base.blue": "#82aaff",
+        "base.blue.light": "#b3ccff",
+        "base.cyan": "#86e1fc",
+        "base.cyan.light": "#caf2ff",
+        "base.green": "#c3e88d",
+        "base.green.light": "#ebffd1",
+        "base.magenta": "#c099ff",
+        "base.magenta.light": "#d9c4ff",
+        "base.red": "#ff757f",
+        "base.red.light": "#ffaeb0",
+        "base.yellow": "#ffc777",
+        "base.yellow.light": "#ffe5c1",
+        "border": "#7b7e8d",
+        "caret": "#c8d3f5",
+        "chart.1": "#82aaff",
+        "chart.2": "#c099ff",
+        "chart.3": "#86e1fc",
+        "chart.4": "#c3e88d",
+        "chart.5": "#ffc777",
+        "chart.bearish": "#ff757f",
+        "chart.bullish": "#c3e88d",
+        "chart.grid": "#7b7e8d",
+        "danger.active.background": "#ff9199",
+        "danger.background": "#ff757f",
+        "danger.foreground": "#222436",
+        "danger.hover.background": "#e96d78",
+        "description_list.label.background": "#2e3043",
+        "description_list.label.foreground": "#9098b4",
+        "drag.border": "#86e1fc",
+        "drop_target.background": "#86e1fc33",
+        "foreground": "#c8d3f5",
+        "group_box.background": "#2e3043",
+        "group_box.foreground": "#c8d3f5",
+        "group_box.title.foreground": "#9098b4",
+        "info.active.background": "#6f8fd7",
+        "info.background": "#82aaff",
+        "info.foreground": "#222436",
+        "info.hover.background": "#789deb",
+        "input.border": "#7b7e8d",
+        "link": "#86e1fc",
+        "link.active": "#86e1fc",
+        "link.hover": "#86e1fc",
+        "list.active.background": "#86e1fc33",
+        "list.active.border": "#86e1fc",
+        "list.background": "#222436",
+        "list.even.background": "#27293c",
+        "list.head.background": "#2e3043",
+        "list.highlight.foreground": "#86e1fc",
+        "list.hover.background": "#2f3245",
+        "muted.background": "#2e3043",
+        "muted.foreground": "#9098b4",
+        "overlay": "#00000066",
+        "popover.background": "#2e3043",
+        "popover.foreground": "#c8d3f5",
+        "primary.active.background": "#72bbd4",
+        "primary.background": "#86e1fc",
+        "primary.foreground": "#222436",
+        "primary.hover.background": "#7ccee8",
+        "progress.bar.background": "#86e1fc",
+        "ring": "#86e1fc",
+        "scrollbar.background": "#222436",
+        "scrollbar.thumb.background": "#7b7e8d",
+        "scrollbar.thumb.hover.background": "#9098b4",
+        "secondary.active.background": "#54596f",
+        "secondary.background": "#373a4e",
+        "secondary.foreground": "#c8d3f5",
+        "secondary.hover.background": "#46495f",
+        "selection.background": "#405d71",
+        "sidebar.accent.background": "#405d71",
+        "sidebar.accent.foreground": "#c8d3f5",
+        "sidebar.background": "#2e3043",
+        "sidebar.border": "#7b7e8d",
+        "sidebar.foreground": "#c8d3f5",
+        "sidebar.primary.background": "#86e1fc",
+        "sidebar.primary.foreground": "#222436",
+        "skeleton.background": "#373a4e",
+        "slider.background": "#86e1fc",
+        "slider.thumb.background": "#222436",
+        "success.active.background": "#a3c17c",
+        "success.background": "#c3e88d",
+        "success.foreground": "#222436",
+        "success.hover.background": "#b3d484",
+        "switch.background": "#7b7e8d",
+        "switch.thumb.background": "#222436",
+        "tab.active.background": "#222436",
+        "tab.active.foreground": "#c8d3f5",
+        "tab.background": "#2e3043",
+        "tab.foreground": "#9098b4",
+        "tab_bar.background": "#2e3043",
+        "tab_bar.segmented.background": "#2e3043",
+        "table.active.background": "#86e1fc33",
+        "table.active.border": "#86e1fc",
+        "table.background": "#222436",
+        "table.even.background": "#27293c",
+        "table.foot.background": "#2e3043",
+        "table.foot.foreground": "#9098b4",
+        "table.head.background": "#2e3043",
+        "table.head.foreground": "#9098b4",
+        "table.hover.background": "#2f3245",
+        "table.row.border": "#7b7e8d",
+        "title_bar.background": "#2e3043",
+        "title_bar.border": "#7b7e8d",
+        "warning.active.background": "#d3a66a",
+        "warning.background": "#ffc777",
+        "warning.foreground": "#222436",
+        "warning.hover.background": "#e9b771",
+        "window.border": "#7b7e8d"
+      },
+      "highlight": {
+        "editor.active_line.background": "#2e3043",
+        "editor.active_line_number": "#c8d3f5",
+        "editor.background": "#222436",
+        "editor.foreground": "#c8d3f5",
+        "editor.line_number": "#9098b4",
+        "error": "#ff757f",
+        "error.background": "#433041",
+        "error.border": "#ff757f",
+        "hint": "#9098b4",
+        "hint.background": "#333549",
+        "hint.border": "#9098b4",
+        "info": "#82aaff",
+        "info.background": "#303854",
+        "info.border": "#82aaff",
+        "success": "#c3e88d",
+        "success.background": "#3a4143",
+        "success.border": "#c3e88d",
+        "syntax": {
+          "attribute": {
+            "color": "#ffc777"
+          },
+          "boolean": {
+            "color": "#ffc777"
+          },
+          "comment": {
+            "color": "#9098b4",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#9098b4",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#ffc777"
+          },
+          "constructor": {
+            "color": "#ffc777"
+          },
+          "embedded": {
+            "color": "#c8d3f5"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#ffc777"
+          },
+          "function": {
+            "color": "#82aaff"
+          },
+          "hint": {
+            "color": "#9098b4"
+          },
+          "keyword": {
+            "color": "#c099ff"
+          },
+          "label": {
+            "color": "#ffc777"
+          },
+          "link_text": {
+            "color": "#82aaff"
+          },
+          "link_uri": {
+            "color": "#86e1fc",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#ffc777"
+          },
+          "operator": {
+            "color": "#86e1fc"
+          },
+          "predictive": {
+            "color": "#9098b4"
+          },
+          "preproc": {
+            "color": "#c099ff"
+          },
+          "primary": {
+            "color": "#82aaff"
+          },
+          "property": {
+            "color": "#c8d3f5"
+          },
+          "punctuation": {
+            "color": "#9098b4"
+          },
+          "punctuation.bracket": {
+            "color": "#9098b4"
+          },
+          "punctuation.delimiter": {
+            "color": "#9098b4"
+          },
+          "punctuation.list_marker": {
+            "color": "#9098b4"
+          },
+          "punctuation.special": {
+            "color": "#86e1fc"
+          },
+          "string": {
+            "color": "#c3e88d"
+          },
+          "string.escape": {
+            "color": "#86e1fc"
+          },
+          "string.regex": {
+            "color": "#86e1fc"
+          },
+          "string.special": {
+            "color": "#86e1fc"
+          },
+          "string.special.symbol": {
+            "color": "#86e1fc"
+          },
+          "tag": {
+            "color": "#ff757f"
+          },
+          "tag.doctype": {
+            "color": "#c099ff"
+          },
+          "text.literal": {
+            "color": "#c3e88d"
+          },
+          "title": {
+            "color": "#82aaff",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#ffc777"
+          },
+          "variable": {
+            "color": "#c8d3f5"
+          },
+          "variable.special": {
+            "color": "#ff757f"
+          },
+          "variant": {
+            "color": "#ffc777"
+          }
+        },
+        "warning": "#ffc777",
+        "warning.background": "#433c40",
+        "warning.border": "#ffc777"
+      },
+      "mode": "dark",
+      "name": "TokyoNight Moon"
+    }
+  ],
+  "url": "https://github.com/folke/tokyonight.nvim"
+}

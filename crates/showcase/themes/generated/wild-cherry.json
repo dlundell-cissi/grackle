@@ -1,0 +1,273 @@
+{
+  "$schema": "../.theme-schema.json",
+  "author": "mashaal",
+  "name": "Wild Cherry",
+  "themes": [
+    {
+      "colors": {
+        "accent.background": "#4e2e70",
+        "accent.foreground": "#dafaff",
+        "accordion.background": "#1f1726",
+        "background": "#1f1726",
+        "base.blue": "#883cdc",
+        "base.blue.light": "#308cba",
+        "base.cyan": "#c1b8b7",
+        "base.cyan.light": "#ff919d",
+        "base.green": "#2ab250",
+        "base.green.light": "#f4dca5",
+        "base.magenta": "#ececec",
+        "base.magenta.light": "#ae636b",
+        "base.red": "#d94085",
+        "base.red.light": "#da6bac",
+        "base.yellow": "#ffd16f",
+        "base.yellow.light": "#eac066",
+        "border": "#73737d",
+        "caret": "#dd00ff",
+        "chart.1": "#9450e0",
+        "chart.2": "#ececec",
+        "chart.3": "#c1b8b7",
+        "chart.4": "#2ab250",
+        "chart.5": "#ffd16f",
+        "chart.bearish": "#da6bac",
+        "chart.bullish": "#2ab250",
+        "chart.grid": "#73737d",
+        "danger.active.background": "#e189bd",
+        "danger.background": "#da6bac",
+        "danger.foreground": "#1f1726",
+        "danger.hover.background": "#c7639f",
+        "description_list.label.background": "#2c2735",
+        "description_list.label.foreground": "#8f9fa8",
+        "drag.border": "#9450e0",
+        "drop_target.background": "#9450e033",
+        "foreground": "#dafaff",
+        "group_box.background": "#2c2735",
+        "group_box.foreground": "#dafaff",
+        "group_box.title.foreground": "#8f9fa8",
+        "info.active.background": "#bd92ec",
+        "info.background": "#ac77e7",
+        "info.foreground": "#1f1726",
+        "info.hover.background": "#9e6dd4",
+        "input.border": "#73737d",
+        "link": "#a67be8",
+        "link.active": "#a67be8",
+        "link.hover": "#a67be8",
+        "list.active.background": "#9450e033",
+        "list.active.border": "#9450e0",
+        "list.background": "#1f1726",
+        "list.even.background": "#251e2d",
+        "list.head.background": "#2c2735",
+        "list.highlight.foreground": "#a983e9",
+        "list.hover.background": "#2e2937",
+        "muted.background": "#2c2735",
+        "muted.foreground": "#8f9fa8",
+        "overlay": "#00000066",
+        "popover.background": "#2c2735",
+        "popover.foreground": "#dafaff",
+        "primary.active.background": "#7640b3",
+        "primary.background": "#9450e0",
+        "primary.foreground": "#ffffff",
+        "primary.hover.background": "#8548ca",
+        "progress.bar.background": "#9450e0",
+        "ring": "#9450e0",
+        "scrollbar.background": "#1f1726",
+        "scrollbar.thumb.background": "#73737d",
+        "scrollbar.thumb.hover.background": "#8f9fa8",
+        "secondary.active.background": "#575c67",
+        "secondary.background": "#363441",
+        "secondary.foreground": "#dafaff",
+        "secondary.hover.background": "#464854",
+        "selection.background": "#4e2e70",
+        "sidebar.accent.background": "#4e2e70",
+        "sidebar.accent.foreground": "#dafaff",
+        "sidebar.background": "#2c2735",
+        "sidebar.border": "#73737d",
+        "sidebar.foreground": "#dafaff",
+        "sidebar.primary.background": "#9450e0",
+        "sidebar.primary.foreground": "#ffffff",
+        "skeleton.background": "#363441",
+        "slider.background": "#9450e0",
+        "slider.thumb.background": "#ffffff",
+        "success.active.background": "#55c173",
+        "success.background": "#2ab250",
+        "success.foreground": "#1f1726",
+        "success.hover.background": "#29a34c",
+        "switch.background": "#73737d",
+        "switch.thumb.background": "#1f1726",
+        "tab.active.background": "#1f1726",
+        "tab.active.foreground": "#dafaff",
+        "tab.background": "#2c2735",
+        "tab.foreground": "#8f9fa8",
+        "tab_bar.background": "#2c2735",
+        "tab_bar.segmented.background": "#2c2735",
+        "table.active.background": "#9450e033",
+        "table.active.border": "#9450e0",
+        "table.background": "#1f1726",
+        "table.even.background": "#251e2d",
+        "table.foot.background": "#2c2735",
+        "table.foot.foreground": "#8f9fa8",
+        "table.head.background": "#2c2735",
+        "table.head.foreground": "#8f9fa8",
+        "table.hover.background": "#2e2937",
+        "table.row.border": "#73737d",
+        "title_bar.background": "#2c2735",
+        "title_bar.border": "#73737d",
+        "warning.active.background": "#d2ac60",
+        "warning.background": "#ffd16f",
+        "warning.foreground": "#1f1726",
+        "warning.hover.background": "#e9be68",
+        "window.border": "#73737d"
+      },
+      "highlight": {
+        "editor.active_line.background": "#2c2735",
+        "editor.active_line_number": "#dafaff",
+        "editor.background": "#1f1726",
+        "editor.foreground": "#dafaff",
+        "editor.line_number": "#8f9fa8",
+        "error": "#da6bac",
+        "error.background": "#3b243a",
+        "error.border": "#da6bac",
+        "hint": "#8f9fa8",
+        "hint.background": "#302b3a",
+        "hint.border": "#8f9fa8",
+        "info": "#ac77e7",
+        "info.background": "#342543",
+        "info.border": "#ac77e7",
+        "success": "#2ab250",
+        "success.background": "#212e2c",
+        "success.border": "#2ab250",
+        "syntax": {
+          "attribute": {
+            "color": "#ffd16f"
+          },
+          "boolean": {
+            "color": "#eac066"
+          },
+          "comment": {
+            "color": "#8f9fa8",
+            "font_style": "italic"
+          },
+          "comment_doc": {
+            "color": "#8f9fa8",
+            "font_style": "italic"
+          },
+          "constant": {
+            "color": "#eac066"
+          },
+          "constructor": {
+            "color": "#ffd16f"
+          },
+          "embedded": {
+            "color": "#dafaff"
+          },
+          "emphasis": {
+            "font_style": "italic"
+          },
+          "emphasis.strong": {
+            "font_weight": 700
+          },
+          "enum": {
+            "color": "#ffd16f"
+          },
+          "function": {
+            "color": "#ac77e7"
+          },
+          "hint": {
+            "color": "#8f9fa8"
+          },
+          "keyword": {
+            "color": "#ececec"
+          },
+          "label": {
+            "color": "#ffd16f"
+          },
+          "link_text": {
+            "color": "#ac77e7"
+          },
+          "link_uri": {
+            "color": "#c1b8b7",
+            "font_style": "underline"
+          },
+          "number": {
+            "color": "#eac066"
+          },
+          "operator": {
+            "color": "#c1b8b7"
+          },
+          "predictive": {
+            "color": "#8f9fa8"
+          },
+          "preproc": {
+            "color": "#ececec"
+          },
+          "primary": {
+            "color": "#ac77e7"
+          },
+          "property": {
+            "color": "#dafaff"
+          },
+          "punctuation": {
+            "color": "#8f9fa8"
+          },
+          "punctuation.bracket": {
+            "color": "#8f9fa8"
+          },
+          "punctuation.delimiter": {
+            "color": "#8f9fa8"
+          },
+          "punctuation.list_marker": {
+            "color": "#8f9fa8"
+          },
+          "punctuation.special": {
+            "color": "#c1b8b7"
+          },
+          "string": {
+            "color": "#2ab250"
+          },
+          "string.escape": {
+            "color": "#c1b8b7"
+          },
+          "string.regex": {
+            "color": "#c1b8b7"
+          },
+          "string.special": {
+            "color": "#c1b8b7"
+          },
+          "string.special.symbol": {
+            "color": "#c1b8b7"
+          },
+          "tag": {
+            "color": "#e1669d"
+          },
+          "tag.doctype": {
+            "color": "#ececec"
+          },
+          "text.literal": {
+            "color": "#2ab250"
+          },
+          "title": {
+            "color": "#ac77e7",
+            "font_weight": 700
+          },
+          "type": {
+            "color": "#ffd16f"
+          },
+          "variable": {
+            "color": "#dafaff"
+          },
+          "variable.special": {
+            "color": "#e1669d"
+          },
+          "variant": {
+            "color": "#eac066"
+          }
+        },
+        "warning": "#ffd16f",
+        "warning.background": "#413331",
+        "warning.border": "#ffd16f"
+      },
+      "mode": "dark",
+      "name": "Wild Cherry"
+    }
+  ],
+  "url": "https://github.com/mashaal/wild-cherry"
+}

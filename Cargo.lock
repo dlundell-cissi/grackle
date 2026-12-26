@@ -3218,11 +3218,11 @@ dependencies = [
  "gpui-kit",
  "grackle-index",
  "jiff 1.1.1",
- "plumage",
  "raw-window-handle",
  "regex",
  "rustix",
  "serde_json",
+ "showcase",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
  "url",
@@ -5355,15 +5355,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "plumage"
-version = "0.1.0"
-dependencies = [
- "ashpd 0.13.13",
- "gpui-kit",
- "serde_json",
-]
-
-[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6289,6 +6280,23 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "showcase"
+version = "0.1.0"
+dependencies = [
+ "ashpd 0.13.13",
+ "gpui-kit",
+ "serde_json",
+ "showcase-core",
+]
+
+[[package]]
+name = "showcase-core"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "signal-hook-registry"
@@ -8287,6 +8295,15 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
+
+[[package]]
+name = "xtask"
+version = "0.1.0"
+dependencies = [
+ "serde-saphyr",
+ "serde_json",
+ "showcase-core",
+]
 
 [[package]]
 name = "xxhash-rust"
