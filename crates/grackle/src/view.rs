@@ -3546,29 +3546,30 @@ mod tests {
             (shown.0, shown.1, Settings::open(Some(config.clone())).theme)
         };
         let is = |open: bool, shown: &str, saved: Option<&str>| (open, shown.to_string(), saved.map(String::from));
+        let first = theme::names()[1].to_string();
         keys("alt-t", cx);
         assert_eq!(now(cx), is(true, "System", None));
         // it is shown at once, but only Enter keeps it
         keys("up down", cx);
-        assert_eq!(now(cx), is(true, "gpui-kit", None));
+        assert_eq!(now(cx), is(true, &first, None));
         keys("escape", cx);
         assert_eq!(now(cx), is(false, "System", None));
         keys("alt-t end", cx);
         let last = theme::names().last().unwrap().to_string();
         assert_eq!(now(cx), is(true, &last, None));
         keys("home down enter", cx);
-        assert_eq!(now(cx), is(false, "gpui-kit", Some("gpui-kit")));
+        assert_eq!(now(cx), is(false, &first, Some(&first)));
         // the next time it begins with that one, and the entry has the keyboard again
         keys("alt-t down", cx);
         assert_eq!(now(cx).1, theme::names()[2]);
         keys("escape", cx);
-        assert_eq!(now(cx), is(false, "gpui-kit", Some("gpui-kit")));
+        assert_eq!(now(cx), is(false, &first, Some(&first)));
         view.update_in(cx, |v, window, cx| assert!(v.focus_handle(cx).is_focused(window)));
         // a window that closes meanwhile keeps nothing
         keys("alt-t down", cx);
         cx.update(|window, _| window.remove_window());
         cx.run_until_parked();
-        cx.cx.update(|cx| assert_eq!(theme::current(cx), "gpui-kit"));
+        cx.cx.update(|cx| assert_eq!(theme::current(cx), first));
     }
 
     #[gpui_kit::test]

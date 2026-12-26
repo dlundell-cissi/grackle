@@ -104,11 +104,13 @@ Folders come before files when the order is ascending, like in Everything. Sorte
 
 ## Themes
 
-Grackle looks like the desktop. That is the theme System: on KDE it has the colour scheme, and on GNOME the light or dark colours of GNOME's own programs with the accent colour. Where the desktop has the settings of neither, System is the same as `gpui-kit`. The list says which one it is. Alt+T shows a list with others. Each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
+Grackle looks like the desktop. That is the theme System: on KDE it has the colour scheme, and on GNOME the light or dark colours of GNOME's own programs with the accent colour. Where the desktop has the settings of neither, it has the colours of [gpui-kit](https://github.com/longbridge/gpui-kit), the library that draws the window. The list says which one it is. Alt+T shows a list with others. Each one is shown in the window as soon as it is reached; Enter keeps it, and Esc goes back.
 
-`gpui-kit` has the colours of the [library](https://github.com/longbridge/gpui-kit) that draws the window, light or dark like the desktop. The rest come from the same project, except Dracula, which comes from [Dracula for Zed](https://github.com/dracula/zed). The font is chosen on its own, see below. Where the colours of a theme are hard to read, Grackle makes them a little stronger.
+The others are terminal themes from [Gogh](https://github.com/Gogh-Co/Gogh). [plumage](crates/plumage/README.md) makes the colours of a window from them, and makes those stronger that would be hard to see. The font is chosen on its own, see below.
 
-The choice is `theme = "Dracula"`, for example, in the same [settings file](#font) as the font. Without it, it is System.
+You can add your own: put a file in Gogh's format, ending in `.yml`, into `~/.local/share/plumage/themes/`. One with the name of a theme in the list replaces it. The folder is read when Grackle starts, and a file that can't be read is named in the terminal.
+
+The choice is `theme = "Dracula"`, for example, in the same [settings file](#font) as the font. Without it, or if there is no theme with that name, it is System.
 
 The title bar follows the theme only where Grackle draws it itself, as on GNOME.
 
@@ -230,6 +232,7 @@ scripts/build-arch-package.sh
 | `packaging/` | what is installed beside the programs: the icon in all sizes, the menu entry, the daemon's systemd unit and excludes, and the licences of the libraries |
 | `packaging/arch/` | the Arch package |
 | `scripts/build-arch-package.sh` | builds the Arch package |
+| `crates/plumage/` | the themes, as a library of its own that other programs can use |
 | `docs/protocol.md` | how a client talks to the daemon |
 | `docs/install.md` | how to install Grackle |
 | `docs/shortcuts.md` | the keys, compared with Everything 1.5 |

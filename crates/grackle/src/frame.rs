@@ -128,7 +128,7 @@ fn title_bar(title: SharedString, c: Colors, window: &mut Window, cx: &mut App) 
                 .flex()
                 .items_center()
                 .child(div().w_full().text_center().truncate().font_weight(FontWeight::BOLD).child(title))
-                .text_color(if window.is_window_active() { c.strong_text } else { c.dim_text }),
+                .text_color(if window.is_window_active() { c.text } else { c.dim_text }),
         )
         .child(
             div()
@@ -154,7 +154,7 @@ fn button(button: WindowButton, c: Colors, window: &Window, cx: &App) -> Option<
     let look = Look {
         size: size(px(24.), px(24.)),
         icon: 14.,
-        color: c.strong_text,
+        color: c.text,
         hover: c.hover,
     };
     let circle = icon_button(button.id(), icon, name, look, cx)

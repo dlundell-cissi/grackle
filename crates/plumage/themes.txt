@@ -1,0 +1,290 @@
+3024
+Aci
+Aco
+Adventure
+Adventure Time
+Afterglow
+Alien Blood
+Apprentice
+Argonaut
+Arthur
+Atom
+Aura
+Ayu
+Ayu Mirage
+Azu
+Belafonte Day
+Belafonte Night
+Bim
+Birds Of Paradise
+Blazer
+Bluloco Light
+Bluloco Zsh Light
+Borland
+Breath
+Breath Silverfox
+Breeze
+Broadcast
+Brogrammer
+C64
+Cai
+Campbell
+Catppuccin Frappé
+Catppuccin Latte
+Catppuccin Macchiato
+Catppuccin Mocha
+Chalk
+Chalkboard
+Chameleon
+Ciapre
+Clrs
+Cobalt 2
+Cobalt Neon
+Colorcli
+Crayon Pony Fish
+Dark Pastel
+Darkside
+Dehydration
+Desert
+Dimmed Monokai
+Dissonance
+Dracula
+Earthsong
+Elemental
+Elementary
+Elic
+Elio
+Espresso
+Espresso Libre
+Everblush
+Everforest
+Fairy Floss
+Fairy Floss Dark
+Fishtank
+Flat
+Flatland
+Flat Remix
+Foxnightly
+Freya
+Front End Delight
+Geohot
+Github
+Gnome Terminal
+Gogh
+Gooey
+Google
+Gotham
+Grape
+Grass
+Gruvbox Dark Hard
+Gruvbox Dark Medium Forest
+Gruvbox Dark Medium
+Gruvbox Dark Pale
+Gruvbox Dark Soft
+Gruvbox Dark
+Gruvbox Light Hard
+Gruvbox Light Medium
+Gruvbox Light Soft
+Gruvbox Light
+Gruvbox Material Dark Hard
+Gruvbox Material Dark Medium
+Gruvbox Material Dark Soft
+Gruvbox Material Dark
+Gruvbox Material Light Hard
+Gruvbox Material Light Medium
+Gruvbox Material Light Soft
+Gruvbox Material Light
+Gruvbox Material
+Hardcore
+Harper
+Hemisu Dark
+Hemisu Light
+Highway
+Hipster Green
+Homebrew
+Horizon
+Hurtado
+Hybrid
+Ibm 3270 (High Contrast)
+Ibm3270
+Ic Green Ppl
+Ic Orange Ppl
+Idle Toes
+Ir Black
+Jackie Brown
+Japanesque
+Jellybeans
+Jup
+Kanagawa
+Kibble
+Kokuban
+Laserwave
+Later This Evening
+Lavandula
+Linux Vt
+Liquid Carbon
+Liquid Carbon Transparent
+Lunaria Dark
+Lunaria Eclipse
+Lunaria Light
+Maia
+Man Page
+Mar
+Material
+Mathias
+Medallion
+Misterioso
+Molokai
+Mona Lisa
+Mono Amber
+Mono Cyan
+Mono Green
+Monokai Dark
+Monokai Pro
+Monokai Pro Ristretto
+Monokai Soda
+Mono Red
+Mono White
+Mono Yellow
+Moonfly
+Morada
+N0Tch2K
+Neon Night
+Neopolitan
+Nep
+Neutron
+Nightfly
+Nightlion V1
+Nightlion V2
+Night Owl
+Nighty
+Nord
+Novel
+Obsidian
+Ocean Dark
+Oceanic Next
+Ollie
+Omni
+One Black
+One Dark
+One Dark Classic - Cool
+One Dark Classic - Cool Light
+One Dark Classic - Dark
+One Dark Classic - Darker
+One Dark Classic - Darker Light
+One Dark Classic - Deep
+One Dark Classic - Deep Light
+One Dark Classic - Light
+One Dark Classic - Warm
+One Dark Classic - Warmer
+One Dark Classic - Warmer Light
+One Dark Classic - Warm Light
+One Dark Pro
+One Dark Two
+One Double Dark
+One Double Light
+One Half Black
+One Half Dark
+One Half Light
+One Light
+Oxocarbon Dark
+Palenight
+Pali
+Panda
+Papercolor Dark
+Papercolor Light
+Paraiso Dark
+Paul Millr
+Pencil Dark
+Pencil Light
+Peppermint
+Pixiefloss
+Pnevma
+Powershell
+Predawn
+Pro
+Purple People Eater
+Red Alert
+Red Sands
+Relaxed
+Rippedcasts
+Rosé Pine
+Rosé Pine Dawn
+Rosé Pine Moon
+Royal
+Sat
+Seafoam Pastel
+Sea Shells
+Selenized Black
+Selenized Dark
+Selenized Light
+Selenized White
+Seti
+Shaman
+Shel
+Slate
+Smyck
+Snazzy
+Soft Server
+Solarized Darcula
+Solarized Dark
+Solarized Dark Higher Contrast
+Solarized Dark Patched
+Solarized Light
+Solarized Osaka
+Solarized Osaka Dark
+Solarized Osaka Day
+Solarized Osaka Light
+Solarized Osaka Night
+Sonokai
+Spacedust
+Spacegray
+Spacegray Eighties
+Spacegray Eighties Dull
+Spring
+Square
+Srcery
+Summer Pop
+Sundried
+Sweet Eliverlara
+Sweet Terminal
+Symfonic
+Synthwave
+Synthwave Alpha
+Tango
+Teerb
+Tender
+Terminal Basic
+Terminix Dark
+Thayer Bright
+Tin
+Tokyo Night
+Tokyo Night Day
+Tokyo Night Light
+Tokyo Night Moon
+Tokyo Night Storm
+Tomorrow
+Tomorrow Night
+Tomorrow Night Blue
+Tomorrow Night Bright
+Tomorrow Night Eighties
+Toy Chest
+Treehouse
+Twilight
+Ubuntu
+Ura
+Urple
+Vag
+Vaughn
+Vibrant Ink
+Vs Code Dark+
+Vs Code Light+
+Warm Neon
+Website
+Wez
+Wild Cherry
+Wombat
+Wryan
+Wzoreck
+Xterm
+Zenburn

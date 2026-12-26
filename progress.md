@@ -299,6 +299,23 @@ What has been done, oldest first. The newest step goes at the end.
 
 58. **`dist/` is called `packaging/` again.** Daniel asked for the old name back. Only the name changed: the icons, the menu entry and the Arch package are still in there, and the package installs the same files.
 
+## 2026-12-26
+
+59. **A script that downloads themes.** `scripts/fetch-themes.sh` gets the Gogh themes named in `docs/themes.txt` and puts them in `themes/`. Names are compared without case, spaces, punctuation and é, because the list and Gogh's files don't spell them the same. Names without a theme are listed.
+
+60. **The themes come from Gogh, through a library of their own, `plumage`.** Daniel asked for it, instead of the themes from gpui-kit's repository and Dracula from Zed, which are gone. So is the entry `gpui-kit` in the list; System still has its colours where the desktop has none.
+   - The files of step 59 are in `crates/plumage` now: `themes/`, `themes.txt` and `fetch-themes.sh`. `build.rs` makes Rust data from them. It and the user's themes are read by the same few lines, because Gogh's files are so simple, so there is no YAML library at all. They gave the same as a real YAML parser for all 1288 files of Gogh.
+   - `derive()` makes the colours of a window from those of a terminal, and guarantees WCAG's contrast: 4.5 for text and 3 for lines and icons. The tests check it for every theme and for made-up ones.
+   - No theme file states a licence other than Gogh's. `themes/ATTRIBUTION.md` lists what the authors' repositories say.
+   - Own themes go into `~/.local/share/plumage/themes/`.
+   - System works as before. Only light or dark and the accent colour are now read through plumage.
+   - With these themes the icons of files are made lighter or darker where they need it, as with high contrast, and lines are stronger than before. Selected rows are a little stronger with high contrast.
+   - Tried in KDE and GNOME, with a stand-in for the portal.
+
+61. **The search entry has the theme's colours.** What is typed was plain white or black in every theme, and so were the cursor and the title in Grackle's own title bar. Daniel saw it in Cobalt Neon. All of them now have the colour of the other text, and what is selected in the entry is made to fit it.
+   - "Search..." looked like typed text in themes where the text has little contrast. In about 30 of them it was as strong, and had lost the theme's hue. It is now always clearly weaker than the text, and has the same hue in the themes. Its contrast is 4.5 where that leaves a difference, and otherwise at least 3; with high contrast it is 7.
+   - Other dimmed text keeps 4.5 everywhere. plumage now makes it stronger by moving it towards the text's colour and not towards white or black.
+
 ## Later
 
 - `grackle-cli`, and with it Kestrel's tests of live updates.

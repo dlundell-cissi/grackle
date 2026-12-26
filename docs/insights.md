@@ -47,6 +47,16 @@ What was learned while building Grackle that the code alone doesn't tell, and th
 - **Keys of gpui-kit's components win over Grackle's**, unless they are bound for the component by name, as in `SearchInput > Input`.
 - **gpui-kit's `TitleBar` doesn't fit Grackle** (1.1.0). It is 34 pixels high, with square buttons and the title to the left, unlike GNOME's. It can carry Grackle's look, and was tried so, but then its buttons, height, padding, line and background all have to be overruled, to save some 20 lines for the mouse. So `frame.rs` keeps its own.
 
+## Themes
+
+- **On every background either black or white has a contrast of 4.58 or more.** The two meet at a luminance of 0.179, so that is where dark ends and light begins. A limit of 0.5 would put black text's backgrounds among the dark ones.
+- **Gogh's `variant` isn't always right.** Jup, Nep and Sat call themselves dark, but black can be read better on their grey.
+- **On a background of middle brightness there is no room for a lighter and a darker shade.** A bar or a selection that is moved towards the text's colour, as usual, can take away the contrast. Then it has to go the other way (`derive.rs` in plumage).
+- **The sixteen colours don't always mean what they are called.** In themes such as Mono Amber all are the same, and in others blue is grey.
+- **Text with little contrast leaves no room for a dimmed one.** About 30 of the themes have text just above 4.5, so that dimmed text with 4.5 looks the same. Where the two must be told apart, as for "Search..." in the empty entry, the dimmed one has to go below 4.5 (`hint_text` in `theme.rs`).
+- **Move a colour towards the text to make it stronger, not towards white or black**, unless it is the text itself. Otherwise it loses the theme's hue.
+- **gpui-kit's structs for a theme have private fields**, those of the base colours. They can only be set through its JSON format, so plumage builds a JSON value.
+
 ## Links
 
 - **The daemon must not follow a link on the disk.** It is root, so the answer would tell a user about folders that they can't see. It follows links in its index, with the permissions of the one who asks. Something hidden on the way has to give the same answer as something that isn't there, also before a `..`.

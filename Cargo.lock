@@ -3218,6 +3218,7 @@ dependencies = [
  "gpui-kit",
  "grackle-index",
  "jiff 1.1.1",
+ "plumage",
  "raw-window-handle",
  "regex",
  "rustix",
@@ -5351,6 +5352,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51bae2ac328883f7acdfea3d66a7c35751187f870bc81f94563733a154d7a670"
 dependencies = [
  "plotters-backend",
+]
+
+[[package]]
+name = "plumage"
+version = "0.1.0"
+dependencies = [
+ "ashpd 0.13.13",
+ "gpui-kit",
+ "serde_json",
 ]
 
 [[package]]

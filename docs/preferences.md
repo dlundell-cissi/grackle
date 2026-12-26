@@ -28,7 +28,7 @@ The names come from voidtools' [INI page](https://www.voidtools.com/support/ever
 
 ### Theme
 
-The colours of the window. `"System"` has the desktop's colours and changes with them. Any other value is the name of a theme in the Alt+T list, such as `"Dracula"`.
+The colours of the window. `"System"` has the desktop's colours and changes with them. Any other value is the name of a theme in the Alt+T list, such as `"Dracula"`, also one of your own in `~/.local/share/plumage/themes/`. A name that isn't there means System.
 
 Everything's `theme` is a number: 0 the system's, 1 light, 2 dark. The name fits, but Grackle needs the names of its themes as values.
 

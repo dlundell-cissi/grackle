@@ -1,0 +1,21 @@
+[package]
+name = "plumage"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Colour themes for user interfaces, made from Gogh's terminal themes, with guaranteed contrast"
+
+# nothing is taken from Grackle's workspace, because this is to become a repository of its own
+
+[features]
+# colours for gpui-kit
+gpui = ["dep:gpui-kit", "dep:serde_json"]
+# whether the desktop is light or dark, and its accent colour, from xdg-desktop-portal
+portal = ["dep:ashpd"]
+
+[dependencies]
+gpui-kit = { version = "1.1", default-features = false, features = ["gpui-pre", "component"], optional = true }
+serde_json = { version = "1", optional = true }
+# the version GPUI uses, so that it is built once
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"], optional = true }

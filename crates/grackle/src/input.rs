@@ -232,7 +232,7 @@ impl Render for SearchInput {
             .p_0()
             .gap(px(6.))
             .text_size(px(theme::sizes(cx).text))
-            .text_color(c.strong_text);
+            .text_color(c.text);
         div()
             .when(!self.for_name, |d| d.key_context("SearchInput"))
             .cursor(CursorStyle::IBeam)
@@ -263,7 +263,7 @@ impl Render for SearchInput {
                         .flex()
                         .items_center()
                         .whitespace_nowrap()
-                        .text_color(c.dim_text)
+                        .text_color(c.hint_text)
                         .child("Search..."),
                 )
             })
